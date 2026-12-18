@@ -67,9 +67,9 @@ void pane_free(Pane *p)
         arc_close(p->arc);
         p->arc = NULL;
     }
-    if (p->ftp) {
-        ftp_close(p->ftp);
-        p->ftp = NULL;
+    if (p->rem) {
+        rem_close(p->rem);
+        p->rem = NULL;
     }
     for (i = 0; i < p->hcount; i++)
         FreeVec(p->hist[i]);
@@ -289,8 +289,8 @@ static void read_volume(Pane *p)
     BPTR lock;
 
     p->voltxt[0] = 0;
-    if (p->ftp) {
-        snprintf(p->voltxt, sizeof(p->voltxt), "FTP %s", p->ftp->url.host);
+    if (p->rem) {
+        snprintf(p->voltxt, sizeof(p->voltxt), "%s %s", rem_proto_name(p->rem), p->rem->url.host);
         return;
     }
     lock = Lock(p->path, SHARED_LOCK);
@@ -354,7 +354,7 @@ void pane_status(Pane *p, char *buf, ULONG len)
 
 void pane_notify_start(Pane *p)
 {
-    if (p->notifying || !p->path[0] || !znotifyport || p->ftp)
+    if (p->notifying || !p->path[0] || !znotifyport || p->rem)
         return;
     memset(&p->nr, 0, sizeof(p->nr));
     p->nr.nr_Name = (STRPTR)(p->arc ? p->arc->path : p->path);
@@ -465,7 +465,7 @@ static ZArc *open_archive(Pane *p, const char *path, BOOL quiet)
 static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
 {
     ZUrl u;
-    ZFtp *f = NULL;
+    ZRemote *f = NULL;
     ZListing nl;
     char err[160];
     LONG e;
@@ -475,17 +475,12 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
         fail("Cannot open", path, "This is not a valid address.");
         return FALSE;
     }
-    if (Stricmp((STRPTR)u.scheme, (STRPTR)"ftp")) {
-        fail("Cannot open", path, "SFTP is not available in this version.");
-        return FALSE;
-    }
-    if (p->ftp && !Stricmp((STRPTR)p->ftp->url.host, (STRPTR)u.host) &&
-        p->ftp->url.port == u.port && !strcmp(p->ftp->url.user, u.user))
-        f = p->ftp;
+    if (rem_same(p->rem, &u))
+        f = p->rem;
     gui_busy(TRUE);
     for (tries = 0; tries < 3; tries++) {
         if (!f) {
-            if (!(f = ftp_open_url(&u, err, sizeof(err)))) {
+            if (!(f = rem_open(&u, err, sizeof(err)))) {
                 if (!strncmp(err, "Login failed", 12) && tries < 2) {
                     char prompt[200];
                     snprintf(prompt, sizeof(prompt), "Password for %s@%s:", u.user, u.host);
@@ -503,21 +498,21 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
             net_pass_put(&u);
         }
         listing_init(&nl);
-        e = ftp_list(f, u.path, &nl);
+        e = rem_list(f, u.path, &nl);
         if (!e)
             break;
         listing_free(&nl);
-        if (f->code == 0) {
+        if (f->lost) {
             /* the connection was lost: reconnect once */
-            if (f != p->ftp) ftp_close(f);
-            else { ftp_close(p->ftp); p->ftp = NULL; }
+            if (f != p->rem) rem_close(f);
+            else { rem_close(p->rem); p->rem = NULL; }
             f = NULL;
             continue;
         }
-        if (f != p->ftp)
-            ftp_close(f);
         gui_busy(FALSE);
-        fail("Cannot open", u.path, f->reply);
+        fail("Cannot open", u.path, f->error);
+        if (f != p->rem)
+            rem_close(f);
         return FALSE;
     }
     if (!f) {
@@ -530,9 +525,9 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
         arc_close(p->arc);
         p->arc = NULL;
     }
-    if (p->ftp && p->ftp != f)
-        ftp_close(p->ftp);
-    p->ftp = f;
+    if (p->rem && p->rem != f)
+        rem_close(p->rem);
+    p->rem = f;
     url_format(&f->url, u.path, p->path, sizeof(p->path));
     if (addhist)
         hist_push(p, p->path);
@@ -569,10 +564,10 @@ BOOL pane_go(Pane *p, const char *path, BOOL addhist)
 {
     if (url_is_remote(path))
         return go_remote(p, path, addhist);
-    if (p->ftp) {
+    if (p->rem) {
         /* leaving the server */
-        ftp_close(p->ftp);
-        p->ftp = NULL;
+        rem_close(p->rem);
+        p->rem = NULL;
     }
     return pane_go_local(p, path, addhist);
 }
@@ -660,10 +655,10 @@ static BOOL pane_go_local(Pane *p, const char *path, BOOL addhist)
 /* read the current location again (archives are re-read from disk) */
 static LONG reread(Pane *p, ZListing *nl)
 {
-    if (p->ftp) {
+    if (p->rem) {
         char rp[ZPATH_MAX];
         pane_remote_path(p, NULL, rp, sizeof(rp));
-        return ftp_list(p->ftp, rp, nl);
+        return rem_list(p->rem, rp, nl);
     }
     if (p->arc) {
         LONG err;
@@ -784,7 +779,7 @@ void pane_parent(Pane *p)
 
     xstrlcpy(child, path_file(p->path), sizeof(child));
     up[0] = 0;
-    if (p->ftp) {
+    if (p->rem) {
         ZUrl u;
         char rp[ZPATH_MAX];
         url_parse(p->path, &u);
@@ -793,7 +788,7 @@ void pane_parent(Pane *p)
         xstrlcpy(rp, u.path, sizeof(rp));
         path_parent(rp);
         if (!rp[0]) strcpy(rp, "/");
-        url_format(&p->ftp->url, rp, up, sizeof(up));
+        url_format(&p->rem->url, rp, up, sizeof(up));
         if (pane_go(p, up, TRUE) && child[0])
             select_name(p, child);
         return;
@@ -857,7 +852,7 @@ static void open_entry(Pane *p, ZEntry *e)
         pane_go(p, full, TRUE);
         return;
     }
-    if (p->ftp) {
+    if (p->rem) {
         /* download to T: and open that */
         char rp[ZPATH_MAX], tmp[ZPATH_MAX];
         BOOL abort = FALSE;
@@ -868,12 +863,12 @@ static void open_entry(Pane *p, ZEntry *e)
         pane_remote_path(p, e->name, rp, sizeof(rp));
         gui_busy(TRUE);
         if ((fh = Open((STRPTR)tmp, MODE_NEWFILE))) {
-            LONG err = ftp_get(p->ftp, rp, fh, &abort, &bytes);
+            LONG err = rem_get(p->rem, rp, fh, &abort, &bytes);
             Close(fh);
             gui_busy(FALSE);
             if (err) {
                 DeleteFile((STRPTR)tmp);
-                fail("Cannot download", e->name, p->ftp->reply);
+                fail("Cannot download", e->name, p->rem->error);
                 return;
             }
         } else {
@@ -968,7 +963,7 @@ void pane_idle(Pane *p)
 {
     ULONG budget = 12, changed = 0;
 
-    if (p->arc || p->ftp)
+    if (p->arc || p->rem)
         return;
 
     while (budget && p->sniffpos < p->lst.count) {
@@ -1017,7 +1012,7 @@ static BOOL dir_date(const char *path, struct DateStamp *ds)
 void pane_poll(Pane *p)
 {
     struct DateStamp ds;
-    if (!p->path[0] || p->ftp)
+    if (!p->path[0] || p->rem)
         return;
     if (dir_date(p->arc ? p->arc->path : p->path, &ds) && CompareDates(&ds, &p->ddate) != 0) {
         if (p->ddate.ds_Days || p->ddate.ds_Minute || p->ddate.ds_Tick)
