@@ -1,0 +1,46 @@
+# Zorro - cross build with bebbo's amiga-gcc + NDK 3.2 (libnix)
+PREFIX  ?= $(HOME)/opt/amiga
+CC      := $(PREFIX)/bin/m68k-amigaos-gcc
+VASM    := $(PREFIX)/bin/vasmm68k_mot
+CPU     ?= 68020
+CFLAGS  := $(EXTRA) -O2 -m$(CPU) -noixemul -fomit-frame-pointer -Wall -Wno-pointer-sign \
+           -Wno-missing-braces -Isrc
+LDFLAGS := -noixemul -s
+LIBS    := -lamiga
+ASFLAGS := -Fhunk -m$(CPU) -quiet -I$(PREFIX)/m68k-amigaos/ndk-include
+
+SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c
+OBJS := $(addprefix build/,$(SRCS:.c=.o))
+ASMS := $(wildcard src/asm/*.s)
+AOBJS := $(patsubst src/asm/%.s,build/%.o,$(ASMS))
+ifeq ($(ASMS),)
+CFLAGS += -DNO_ASM
+endif
+
+TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
+
+all: Zorro
+
+Zorro: $(OBJS) $(AOBJS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LIBS)
+	@ls -l $@ | awk '{print "Zorro:", $$5, "bytes"}'
+
+build/%.o: src/%.c src/zorro.h src/cmd.h src/icons16.h | build
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+build/%.o: src/asm/%.s | build
+	$(VASM) $(ASFLAGS) -o $@ $<
+
+build:
+	mkdir -p build
+
+src/icons16.c src/icons16.h: tools/mkicons.py
+	$(HOME)/Amiga/tools/venv/bin/python -I tools/mkicons.py
+
+test: Zorro
+	cp Zorro $(TESTDIR)/Zorro
+
+clean:
+	rm -rf build Zorro
+
+.PHONY: all test clean

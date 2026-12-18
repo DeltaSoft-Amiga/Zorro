@@ -1,0 +1,19 @@
+/* Zorro - command ids shared by menus, keys, toolbar and ARexx */
+#ifndef ZORRO_CMD_H
+#define ZORRO_CMD_H
+
+enum {
+    CMD_NONE,
+    CMD_OPEN, CMD_LOCATION, CMD_ABOUT, CMD_QUIT, CMD_CLOSE,
+    CMD_SELALL, CMD_SELNONE,
+    CMD_REFRESH, CMD_TOGGLEINFO,
+    CMD_UNSPLIT, CMD_SPLITV, CMD_SPLITH, CMD_SPLIT_TOGGLE, CMD_SPLIT_ORIENT,
+    CMD_SORT_NAME, CMD_SORT_SIZE, CMD_SORT_TYPE, CMD_SORT_DATE,
+    CMD_BACK, CMD_FWD, CMD_PARENT, CMD_HOME, CMD_SWITCHPANE,
+    CMD_COUNT
+};
+
+BOOL gui_command(ULONG cmd);
+ULONG cmd_from_name(const char *name);
+
+#endif

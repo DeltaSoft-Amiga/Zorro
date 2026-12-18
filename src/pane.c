@@ -1,0 +1,725 @@
+/*
+ * Zorro - a pane: one location shown in a listbrowser.
+ */
+#include <exec/memory.h>
+#include <dos/dos.h>
+#include <dos/dosextens.h>
+#include <dos/notify.h>
+#include <workbench/workbench.h>
+#include <gadgets/listbrowser.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/intuition.h>
+#include <proto/utility.h>
+#include <proto/listbrowser.h>
+#include <proto/wb.h>
+#include <clib/alib_protos.h>
+#include <string.h>
+#include <stdio.h>
+
+#include "zorro.h"
+
+#define NCOLS 5
+
+/* ------------------------------------------------------------------ */
+
+void pane_init(Pane *p, int id)
+{
+    memset(p, 0, sizeof(*p));
+    p->id = id;
+    NewList(&p->lbnodes);
+    listing_init(&p->lst);
+    p->view = VIEW_LIST;
+    p->sortby = SORT_NAME;
+}
+
+static void free_nodes(Pane *p)
+{
+    struct Node *n;
+    while ((n = RemHead(&p->lbnodes)))
+        FreeListBrowserNode(n);
+}
+
+void pane_detach(Pane *p)
+{
+    if (p->lb)
+        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+                       LISTBROWSER_Labels, ~0UL, TAG_DONE);
+}
+
+void pane_attach(Pane *p)
+{
+    if (p->lb)
+        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+                       LISTBROWSER_Labels, (ULONG)&p->lbnodes, TAG_DONE);
+}
+
+void pane_free(Pane *p)
+{
+    int i;
+    pane_notify_stop(p);
+    pane_detach(p);
+    free_nodes(p);
+    listing_free(&p->lst);
+    for (i = 0; i < p->hcount; i++)
+        FreeVec(p->hist[i]);
+    p->hcount = p->hpos = 0;
+}
+
+/* (re)create the listbrowser nodes from the sorted listing */
+static void build_nodes(Pane *p)
+{
+    ULONG i;
+
+    free_nodes(p);
+    for (i = 0; i < p->lst.count; i++) {
+        ZEntry *e = p->lst.ent[i];
+        struct Node *n;
+        e->lbnode = NULL;
+        if (e->kind == KIND_INFO && !p->showinfo)
+            continue;
+        n = AllocListBrowserNode(NCOLS,
+                LBNA_UserData, (ULONG)e,
+                LBNA_Column, 0,
+                    LBNCA_RenderHook, (ULONG)icon_hook(),
+                    LBNCA_HookHeight, 16,
+                LBNA_Column, 1,
+                    LBNCA_Text, (ULONG)e->name,
+                LBNA_Column, 2,
+                    LBNCA_Text, (ULONG)e->sizetxt,
+                    LBNCA_Justification, LCJ_RIGHT,
+                LBNA_Column, 3,
+                    LBNCA_Text, (ULONG)kind_name(e->kind),
+                LBNA_Column, 4,
+                    LBNCA_Text, (ULONG)e->datetxt,
+                TAG_DONE);
+        if (!n)
+            break;
+        AddTail(&p->lbnodes, n);
+        e->lbnode = n;
+    }
+}
+
+static struct Node *node_at(Pane *p, LONG idx)
+{
+    struct Node *n;
+    LONG i = 0;
+    if (idx < 0)
+        return NULL;
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++)
+        if (i == idx)
+            return n;
+    return NULL;
+}
+
+static LONG node_count(Pane *p)
+{
+    struct Node *n;
+    LONG i = 0;
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ)
+        i++;
+    return i;
+}
+
+static BOOL node_selected(struct Node *n)
+{
+    ULONG s = 0;
+    GetListBrowserNodeAttrs(n, LBNA_Selected, (ULONG)&s, TAG_DONE);
+    return s != 0;
+}
+
+static ZEntry *node_entry(struct Node *n)
+{
+    ZEntry *e = NULL;
+    if (n)
+        GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
+    return e;
+}
+
+/* the keyboard cursor; follows the last clicked row */
+ZEntry *pane_cursor(Pane *p)
+{
+    return node_entry(node_at(p, p->cursor));
+}
+
+ULONG pane_selected_count(Pane *p)
+{
+    struct Node *n;
+    ULONG c = 0;
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ)
+        if (node_selected(n))
+            c++;
+    return c;
+}
+
+/* called after a mouse click in the listbrowser */
+void pane_clicked(Pane *p, BOOL shift)
+{
+    LONG sel = -1;
+    GetAttr(LISTBROWSER_Selected, p->lb, (ULONG *)&sel);
+    if (sel >= 0) {
+        p->cursor = sel;
+        if (!shift)
+            p->anchor = sel;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* selection helpers                                                   */
+
+/* re-show the list with the top row chosen so that 'idx' is visible */
+static void show_row(Pane *p, LONG idx)
+{
+    LONG top = 0, vis = 0, total = node_count(p);
+
+    if (!p->lb)
+        return;
+    GetAttr(LISTBROWSER_Top, p->lb, (ULONG *)&top);
+    GetAttr(LISTBROWSER_VPropVisible, p->lb, (ULONG *)&vis);
+    if (vis <= 0)
+        vis = 1;
+    if (idx >= 0) {
+        if (idx < top)
+            top = idx;
+        else if (idx >= top + vis)
+            top = idx - vis + 1;
+    }
+    if (top > total - vis) top = total - vis;
+    if (top < 0) top = 0;
+    SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+                   LISTBROWSER_Labels, (ULONG)&p->lbnodes,
+                   LISTBROWSER_Top, top,
+                   TAG_DONE);
+}
+
+void pane_select_all(Pane *p, BOOL on)
+{
+    struct Node *n;
+    pane_detach(p);
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ)
+        SetListBrowserNodeAttrs(n, LBNA_Selected, on, TAG_DONE);
+    show_row(p, -1);
+}
+
+/* select rows [a..b] (any order) and nothing else; the cursor goes to 'cur' */
+static void select_range(Pane *p, LONG a, LONG b, LONG cur)
+{
+    struct Node *n;
+    LONG i = 0;
+    if (a > b) { LONG t = a; a = b; b = t; }
+    pane_detach(p);
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++)
+        SetListBrowserNodeAttrs(n, LBNA_Selected, i >= a && i <= b, TAG_DONE);
+    p->cursor = cur;
+    show_row(p, cur);
+}
+
+static void select_only(Pane *p, LONG idx)
+{
+    if (idx < 0 || idx >= node_count(p))
+        return;
+    p->anchor = idx;
+    select_range(p, idx, idx, idx);
+}
+
+static void select_name(Pane *p, const char *name)
+{
+    struct Node *n;
+    LONG i = 0;
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++) {
+        ZEntry *e = node_entry(n);
+        if (e && !Stricmp(e->name, name)) {
+            select_only(p, i);
+            return;
+        }
+    }
+}
+
+void pane_move_cursor(Pane *p, LONG delta, BOOL extend)
+{
+    LONG idx, cnt = node_count(p);
+
+    if (!cnt || !p->lb)
+        return;
+    idx = p->cursor;
+    if (idx < 0 || idx >= cnt)
+        idx = delta > 0 ? -1 : cnt;
+    idx += delta;
+    if (idx < 0) idx = 0;
+    if (idx >= cnt) idx = cnt - 1;
+
+    if (extend) {
+        if (p->anchor < 0 || p->anchor >= cnt)
+            p->anchor = p->cursor >= 0 && p->cursor < cnt ? p->cursor : idx;
+        select_range(p, p->anchor, idx, idx);
+    } else
+        select_only(p, idx);
+}
+
+/* jump to the first entry whose name starts with prefix */
+void pane_typeahead(Pane *p, const char *prefix)
+{
+    struct Node *n;
+    LONG i = 0, len = strlen(prefix);
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++) {
+        ZEntry *e = node_entry(n);
+        if (e && !Strnicmp(e->name, prefix, len)) {
+            select_only(p, i);
+            return;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* volume info for the status bar                                      */
+
+static void read_volume(Pane *p)
+{
+    static struct InfoData id __attribute__((aligned(4)));
+    BPTR lock = Lock(p->path, SHARED_LOCK);
+
+    p->voltxt[0] = 0;
+    if (!lock)
+        return;
+    if (Info(lock, &id) && id.id_NumBlocks) {
+        ULONG bpb = id.id_BytesPerBlock;
+        ULONG freeb = id.id_NumBlocks - id.id_NumBlocksUsed;
+        char f[24], t[24];
+        /* in KB to stay inside 32 bits, then format */
+        ULONG fk = (freeb / 4) * (bpb / 256), tk = (id.id_NumBlocks / 4) * (bpb / 256);
+        if (fk < 0x400000UL) fmt_size(f, sizeof(f), fk * 1024); else snprintf(f, sizeof(f), "%u.%u GB", fk >> 20, ((fk >> 10) & 1023) * 10 >> 10);
+        if (tk < 0x400000UL) fmt_size(t, sizeof(t), tk * 1024); else snprintf(t, sizeof(t), "%u.%u GB", tk >> 20, ((tk >> 10) & 1023) * 10 >> 10);
+        snprintf(p->voltxt, sizeof(p->voltxt), "%s free of %s", f, t);
+    }
+    UnLock(lock);
+}
+
+void pane_status(Pane *p, char *buf, ULONG len)
+{
+    struct Node *n;
+    ULONG nsel = 0, selsize = 0, nshown = 0, ndirs = 0, nfiles = 0, total = 0;
+    char a[24], b[24];
+
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ) {
+        ZEntry *e = NULL;
+        GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
+        nshown++;
+        if (e) {
+            if (e->dtype > 0) ndirs++; else { nfiles++; total += e->size; }
+        }
+        if (node_selected(n)) {
+            nsel++;
+            if (e) selsize += e->size;
+        }
+    }
+    if (p->lst.error) {
+        char err[80];
+        Fault(p->lst.error, NULL, err, sizeof(err));
+        snprintf(buf, len, "Cannot read %s: %s", p->path, err);
+        return;
+    }
+    fmt_size(a, sizeof(a), total);
+    if (nsel) {
+        fmt_size(b, sizeof(b), selsize);
+        snprintf(buf, len, "%u selected (%s)  |  %u items  |  %s",
+                 nsel, b, nshown, p->voltxt);
+    } else
+        snprintf(buf, len, "%u items: %u folders, %u files (%s)  |  %s",
+                 nshown, ndirs, nfiles, a, p->voltxt);
+}
+
+/* ------------------------------------------------------------------ */
+/* notification                                                        */
+
+void pane_notify_start(Pane *p)
+{
+    if (p->notifying || !p->path[0] || !znotifyport)
+        return;
+    memset(&p->nr, 0, sizeof(p->nr));
+    p->nr.nr_Name = (STRPTR)p->path;
+    p->nr.nr_Flags = NRF_SEND_MESSAGE;
+    p->nr.nr_stuff.nr_Msg.nr_Port = znotifyport;
+    p->nr.nr_UserData = (ULONG)p;
+    if (StartNotify(&p->nr))
+        p->notifying = TRUE;
+}
+
+void pane_notify_stop(Pane *p)
+{
+    if (p->notifying) {
+        EndNotify(&p->nr);
+        p->notifying = FALSE;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* history                                                             */
+
+static void hist_push(Pane *p, const char *path)
+{
+    char *s;
+    int i;
+
+    if (p->hcount && !strcmp(p->hist[p->hpos], path))
+        return;
+    /* drop the forward part */
+    for (i = p->hpos + 1; i < p->hcount; i++)
+        FreeVec(p->hist[i]);
+    if (p->hcount)
+        p->hcount = p->hpos + 1;
+    if (p->hcount == ZHIST_MAX) {
+        FreeVec(p->hist[0]);
+        memmove(&p->hist[0], &p->hist[1], (ZHIST_MAX - 1) * sizeof(char *));
+        p->hcount--;
+    }
+    if ((s = AllocVec(strlen(path) + 1, MEMF_ANY))) {
+        strcpy(s, path);
+        p->hist[p->hcount] = s;
+        p->hpos = p->hcount++;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* navigation                                                          */
+
+static BOOL canonical(const char *in, char *out, ULONG len, BOOL *isdir)
+{
+    BPTR lock;
+    static struct FileInfoBlock fib __attribute__((aligned(4)));
+    BOOL ok = FALSE;
+
+    if (!(lock = Lock((STRPTR)in, SHARED_LOCK)))
+        return FALSE;
+    if (Examine(lock, &fib)) {
+        *isdir = fib.fib_DirEntryType > 0;
+        ok = NameFromLock(lock, out, len);
+    }
+    UnLock(lock);
+    return ok;
+}
+
+static void apply_listing(Pane *p, ZListing *nl)
+{
+    pane_detach(p);
+    free_nodes(p);
+    listing_free(&p->lst);
+    p->lst = *nl;
+    listing_sort(&p->lst, p->sortby, p->sortrev);
+    build_nodes(p);
+    p->sniffpos = 0;
+    p->cursor = p->anchor = -1;
+}
+
+BOOL pane_go(Pane *p, const char *path, BOOL addhist)
+{
+    char canon[ZPATH_MAX];
+    BOOL isdir = FALSE;
+    ZListing nl;
+    LONG err;
+
+    if (!canonical(path, canon, sizeof(canon), &isdir)) {
+        char msg[ZPATH_MAX + 80], f[80];
+        Fault(IoErr(), NULL, f, sizeof(f));
+        snprintf(msg, sizeof(msg), "Cannot open \"%s\":\n%s", path, f);
+        gui_message("Zorro", msg);
+        return FALSE;
+    }
+    if (!isdir)
+        return FALSE;
+
+    DBG("go %s", canon);
+    gui_busy(TRUE);
+    listing_init(&nl);
+    err = listing_read(&nl, canon);
+    DBG("read %d entries err %d", nl.count, err);
+    if (err && nl.count == 0) {
+        char msg[ZPATH_MAX + 80], f[80];
+        listing_free(&nl);
+        gui_busy(FALSE);
+        Fault(err, NULL, f, sizeof(f));
+        snprintf(msg, sizeof(msg), "Cannot read \"%s\":\n%s", canon, f);
+        gui_message("Zorro", msg);
+        return FALSE;
+    }
+
+    pane_notify_stop(p);
+    apply_listing(p, &nl);
+    DBG("applied");
+    xstrlcpy(p->path, canon, sizeof(p->path));
+    if (addhist)
+        hist_push(p, p->path);
+    read_volume(p);
+    if (p->lb)
+        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
+                       LISTBROWSER_Top, 0,
+                       LISTBROWSER_Selected, -1,
+                       TAG_DONE);
+    memset(&p->ddate, 0, sizeof(p->ddate));
+    pane_notify_start(p);
+    DBG("notify %d", p->notifying);
+    p->dirty = FALSE;
+    gui_busy(FALSE);
+    gui_update_location();
+    gui_update_status();
+    return TRUE;
+}
+
+/* re-read the current location, keeping selection and scroll position */
+void pane_refresh(Pane *p, BOOL keepsel)
+{
+    ZListing nl;
+    struct Node *n;
+    char **sel = NULL;
+    ULONG nsel = 0, i, top = 0;
+    char curname[ZNAME_MAX] = "";
+    ZEntry *cur;
+
+    if (!p->path[0])
+        return;
+    listing_init(&nl);
+    if (listing_read(&nl, p->path) && nl.count == 0) {
+        listing_free(&nl);
+        /* the directory is gone: go to the parent */
+        {
+            char up[ZPATH_MAX];
+            xstrlcpy(up, p->path, sizeof(up));
+            if (path_parent(up))
+                pane_go(p, up, TRUE);
+        }
+        return;
+    }
+
+    if (keepsel && p->lb) {
+        GetAttr(LISTBROWSER_Top, p->lb, &top);
+        if ((cur = pane_cursor(p)))
+            xstrlcpy(curname, cur->name, sizeof(curname));
+        nsel = pane_selected_count(p);
+        if (nsel && (sel = AllocVec(nsel * sizeof(char *), MEMF_ANY | MEMF_CLEAR))) {
+            i = 0;
+            for (n = p->lbnodes.lh_Head; n->ln_Succ && i < nsel; n = n->ln_Succ)
+                if (node_selected(n)) {
+                    ZEntry *e = NULL;
+                    GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
+                    if (e && (sel[i] = AllocVec(strlen(e->name) + 1, MEMF_ANY)))
+                        strcpy(sel[i++], e->name);
+                }
+            nsel = i;
+        } else
+            nsel = 0;
+    }
+
+    apply_listing(p, &nl);
+
+    /* restore selection */
+    if (nsel) {
+        for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ) {
+            ZEntry *e = NULL;
+            GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
+            for (i = 0; e && i < nsel; i++)
+                if (sel[i] && !strcmp(sel[i], e->name)) {
+                    SetListBrowserNodeAttrs(n, LBNA_Selected, TRUE, TAG_DONE);
+                    break;
+                }
+        }
+        for (i = 0; i < nsel; i++)
+            if (sel[i]) FreeVec(sel[i]);
+    }
+    if (sel)
+        FreeVec(sel);
+
+    read_volume(p);
+    if (curname[0]) {
+        LONG i2 = 0;
+        for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i2++) {
+            ZEntry *e = node_entry(n);
+            if (e && !strcmp(e->name, curname)) { p->cursor = p->anchor = i2; break; }
+        }
+    }
+    if (p->lb)
+        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
+                       LISTBROWSER_Top, top,
+                       TAG_DONE);
+    p->dirty = FALSE;
+    gui_update_status();
+}
+
+void pane_back(Pane *p)
+{
+    if (p->hpos > 0) {
+        p->hpos--;
+        if (!pane_go(p, p->hist[p->hpos], FALSE))
+            p->hpos++;
+    }
+}
+
+void pane_forward(Pane *p)
+{
+    if (p->hpos + 1 < p->hcount) {
+        p->hpos++;
+        if (!pane_go(p, p->hist[p->hpos], FALSE))
+            p->hpos--;
+    }
+}
+
+void pane_parent(Pane *p)
+{
+    char up[ZPATH_MAX], child[ZNAME_MAX];
+    BPTR lock, parent;
+
+    xstrlcpy(child, path_file(p->path), sizeof(child));
+    up[0] = 0;
+    if ((lock = Lock(p->path, SHARED_LOCK))) {
+        if ((parent = ParentDir(lock))) {
+            NameFromLock(parent, up, sizeof(up));
+            UnLock(parent);
+        }
+        UnLock(lock);
+    }
+    if (!up[0]) {
+        xstrlcpy(up, p->path, sizeof(up));
+        if (!path_parent(up))
+            return;
+    }
+    if (pane_go(p, up, TRUE) && child[0])
+        select_name(p, child);
+}
+
+void pane_set_sort(Pane *p, int by)
+{
+    if (p->sortby == by)
+        p->sortrev = !p->sortrev;
+    else {
+        p->sortby = by;
+        p->sortrev = FALSE;
+    }
+    pane_detach(p);
+    listing_sort(&p->lst, p->sortby, p->sortrev);
+    {
+        /* reorder the existing nodes to match, keeping their selection */
+        ULONG i;
+        struct List tmp;
+        NewList(&tmp);
+        for (i = 0; i < p->lst.count; i++) {
+            struct Node *n = p->lst.ent[i]->lbnode;
+            if (n) {
+                Remove(n);
+                AddTail(&tmp, n);
+            }
+        }
+        while (!IsListEmpty(&tmp))
+            AddTail(&p->lbnodes, RemHead(&tmp));
+    }
+    if (p->lb)
+        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
+                       LISTBROWSER_SortColumn, p->sortby + 1,
+                       TAG_DONE);
+}
+
+/* ------------------------------------------------------------------ */
+/* opening                                                             */
+
+static void open_entry(Pane *p, ZEntry *e)
+{
+    char full[ZPATH_MAX];
+    path_join(full, sizeof(full), p->path, e->name);
+    if (e->dtype > 0) {
+        pane_go(p, full, TRUE);
+        return;
+    }
+    /* exactly what a double-click on Workbench would do */
+    if (!OpenWorkbenchObjectA(full, NULL)) {
+        char msg[ZPATH_MAX + 64];
+        snprintf(msg, sizeof(msg), "Workbench could not open\n\"%s\".", e->name);
+        gui_message("Zorro", msg);
+    }
+}
+
+void pane_open_selected(Pane *p)
+{
+    struct Node *n;
+    ZEntry *files[16];
+    int nf = 0, i;
+    ZEntry *dir = NULL, *cur = pane_cursor(p);
+
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ) {
+        ZEntry *e = NULL;
+        if (!node_selected(n))
+            continue;
+        GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
+        if (!e) continue;
+        if (e->dtype > 0) { if (!dir) dir = e; }
+        else if (nf < 16) files[nf++] = e;
+    }
+    if (!dir && !nf && cur) {
+        if (cur->dtype > 0) dir = cur; else files[nf++] = cur;
+    }
+    for (i = 0; i < nf; i++)
+        open_entry(p, files[i]);
+    if (dir && !nf)
+        open_entry(p, dir);           /* entering a folder replaces the listing */
+}
+
+/* ------------------------------------------------------------------ */
+/* idle work: refine kinds of unknown files, a few per call            */
+
+void pane_idle(Pane *p)
+{
+    ULONG budget = 12, changed = 0;
+
+    while (budget && p->sniffpos < p->lst.count) {
+        ZEntry *e = p->lst.ent[p->sniffpos++];
+        if (e->kind != KIND_FILE || (e->flags & ZEF_SNIFFED))
+            continue;
+        budget--;
+        if (sniff_kind(e, p->path) && e->kind != KIND_FILE && e->lbnode)
+            changed++;
+    }
+    if (changed && p->lb) {
+        ULONG top = 0;
+        ULONG i;
+        GetAttr(LISTBROWSER_Top, p->lb, &top);
+        pane_detach(p);
+        for (i = 0; i < p->lst.count; i++) {
+            ZEntry *e = p->lst.ent[i];
+            if (e->lbnode && (e->flags & ZEF_SNIFFED))
+                SetListBrowserNodeAttrs(e->lbnode, LBNA_Column, 3,
+                                        LBNCA_Text, (ULONG)kind_name(e->kind), TAG_DONE);
+        }
+        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
+                       LISTBROWSER_Top, top, TAG_DONE);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* polling fallback for file systems without notification             */
+
+static BOOL dir_date(const char *path, struct DateStamp *ds)
+{
+    static struct FileInfoBlock fib __attribute__((aligned(4)));
+    BPTR l = Lock((STRPTR)path, SHARED_LOCK);
+    BOOL ok = FALSE;
+    if (l) {
+        if (Examine(l, &fib)) {
+            *ds = fib.fib_Date;
+            ok = TRUE;
+        }
+        UnLock(l);
+    }
+    return ok;
+}
+
+void pane_poll(Pane *p)
+{
+    struct DateStamp ds;
+    if (!p->path[0] || p->notifying)
+        return;
+    if (dir_date(p->path, &ds) && CompareDates(&ds, &p->ddate) != 0) {
+        if (p->ddate.ds_Days || p->ddate.ds_Minute || p->ddate.ds_Tick)
+            pane_refresh(p, TRUE);
+        p->ddate = ds;
+    }
+}

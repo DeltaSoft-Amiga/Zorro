@@ -1,0 +1,191 @@
+/*
+ * Zorro - small helpers: formatting, strings, paths.
+ */
+#include <exec/memory.h>
+#include <utility/date.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/utility.h>
+#include <string.h>
+#include <stdio.h>
+
+#include "zorro.h"
+
+/* ------------------------------------------------------------------ */
+
+LONG xstrlcpy(char *d, const char *s, LONG n)
+{
+    LONG i = 0;
+    if (n <= 0)
+        return 0;
+    while (i < n - 1 && s[i]) {
+        d[i] = s[i];
+        i++;
+    }
+    d[i] = 0;
+    return i;
+}
+
+/* "512 B", "12.3 KB", "4.0 MB", "1.2 GB" */
+void fmt_size(char *buf, ULONG len, ULONG b)
+{
+    if (b < 1024)
+        snprintf(buf, len, "%u B", b);
+    else if (b < 1024UL * 1024UL)
+        snprintf(buf, len, "%u.%u KB", b >> 10, ((b & 1023) * 10) >> 10);
+    else if (b < 1024UL * 1024UL * 1024UL)
+        snprintf(buf, len, "%u.%u MB", b >> 20, (((b >> 10) & 1023) * 10) >> 10);
+    else
+        snprintf(buf, len, "%u.%u GB", b >> 30, (((b >> 20) & 1023) * 10) >> 10);
+}
+
+/* "Today 14:03", "Yesterday 09:12", "2026-12-01 18:44" */
+void fmt_date(char *buf, ULONG len, const struct DateStamp *ds)
+{
+    struct ClockData cd;
+    struct DateStamp now;
+    ULONG secs = ds->ds_Days * 86400UL + ds->ds_Minute * 60UL + ds->ds_Tick / TICKS_PER_SECOND;
+
+    DateStamp(&now);
+    Amiga2Date(secs, &cd);
+    if (ds->ds_Days == now.ds_Days)
+        snprintf(buf, len, "Today %02u:%02u", cd.hour, cd.min);
+    else if (ds->ds_Days + 1 == now.ds_Days)
+        snprintf(buf, len, "Yesterday %02u:%02u", cd.hour, cd.min);
+    else
+        snprintf(buf, len, "%04u-%02u-%02u %02u:%02u",
+                 cd.year, cd.month, cd.mday, cd.hour, cd.min);
+}
+
+/* ------------------------------------------------------------------ */
+/* natural, case-insensitive compare (ISO-8859-1)                      */
+
+static const UBYTE lower_tab[256] = {
+#define R(x) x,x+1,x+2,x+3,x+4,x+5,x+6,x+7,x+8,x+9,x+10,x+11,x+12,x+13,x+14,x+15
+    R(0x00), R(0x10), R(0x20), R(0x30),
+    0x40, 'a','b','c','d','e','f','g','h','i','j','k','l','m','n','o',
+    'p','q','r','s','t','u','v','w','x','y','z', 0x5B,0x5C,0x5D,0x5E,0x5F,
+    R(0x60), R(0x70), R(0x80), R(0x90), R(0xA0), R(0xB0),
+    0xE0,0xE1,0xE2,0xE3,0xE4,0xE5,0xE6,0xE7,0xE8,0xE9,0xEA,0xEB,0xEC,0xED,0xEE,0xEF,
+    0xF0,0xF1,0xF2,0xF3,0xF4,0xF5,0xF6,0xD7,0xF8,0xF9,0xFA,0xFB,0xFC,0xFD,0xFE,0xDF,
+    R(0xE0), R(0xF0)
+#undef R
+};
+
+#ifdef NO_ASM
+int natcmp(const char *a, const char *b)
+{
+    const UBYTE *p = (const UBYTE *)a, *q = (const UBYTE *)b;
+
+    for (;;) {
+        UBYTE c = *p, d = *q;
+        if (c >= '0' && c <= '9' && d >= '0' && d <= '9') {
+            /* compare whole numbers: skip zeros, longer run wins */
+            const UBYTE *s1, *s2;
+            LONG n1, n2;
+            while (*p == '0') p++;
+            while (*q == '0') q++;
+            s1 = p; s2 = q;
+            while (*p >= '0' && *p <= '9') p++;
+            while (*q >= '0' && *q <= '9') q++;
+            n1 = p - s1; n2 = q - s2;
+            if (n1 != n2)
+                return n1 < n2 ? -1 : 1;
+            while (s1 < p) {
+                if (*s1 != *s2)
+                    return *s1 < *s2 ? -1 : 1;
+                s1++; s2++;
+            }
+            continue;
+        }
+        c = lower_tab[c];
+        d = lower_tab[d];
+        if (c != d)
+            return c < d ? -1 : 1;
+        if (!c)
+            return 0;
+        p++; q++;
+    }
+}
+#else
+/* src/asm/natcmp.s uses the same table */
+const UBYTE *zlower_tab = lower_tab;
+#endif
+
+BOOL str_endsi(const char *s, const char *suffix)
+{
+    LONG ls = strlen(s), lx = strlen(suffix), i;
+    if (lx > ls)
+        return FALSE;
+    s += ls - lx;
+    for (i = 0; i < lx; i++)
+        if (lower_tab[(UBYTE)s[i]] != lower_tab[(UBYTE)suffix[i]])
+            return FALSE;
+    return TRUE;
+}
+
+STRPTR pool_strdup(APTR pool, const char *s)
+{
+    LONG n = strlen(s) + 1;
+    STRPTR d = AllocPooled(pool, n);
+    if (d)
+        CopyMem((APTR)s, d, n);
+    return d;
+}
+
+/* ------------------------------------------------------------------ */
+/* paths                                                               */
+
+void path_join(char *dst, ULONG len, const char *dir, const char *name)
+{
+    LONG n = xstrlcpy(dst, dir, len);
+    if (n > 0 && dst[n - 1] != ':' && dst[n - 1] != '/' && n < (LONG)len - 1) {
+        dst[n++] = '/';
+        dst[n] = 0;
+    }
+    xstrlcpy(dst + n, name, len - n);
+}
+
+const char *path_file(const char *path)
+{
+    const char *s = path, *last = path;
+    for (; *s; s++)
+        if (*s == ':' || *s == '/')
+            last = s + 1;
+    return last;
+}
+
+/* string based parent: "A:b/c" -> "A:b", "A:b" -> "A:", "A:" -> FALSE */
+BOOL path_parent(char *path)
+{
+    LONG n = strlen(path);
+    if (n == 0 || path[n - 1] == ':')
+        return FALSE;
+    if (path[n - 1] == '/')
+        path[--n] = 0;
+    while (n > 0 && path[n - 1] != '/' && path[n - 1] != ':')
+        n--;
+    if (n > 0 && path[n - 1] == '/')
+        n--;
+    path[n] = 0;
+    return TRUE;
+}
+
+#ifdef ZDEBUG
+#include <stdarg.h>
+void zdbg(const char *fmt, ...)
+{
+    char buf[256];
+    va_list ap;
+    BPTR fh;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if ((fh = Open((STRPTR)"Work:zorro.debug", MODE_READWRITE))) {
+        Seek(fh, 0, OFFSET_END);
+        FPuts(fh, (STRPTR)buf);
+        FPutC(fh, '\n');
+        Close(fh);
+    }
+}
+#endif

@@ -1,0 +1,883 @@
+/*
+ * Zorro - main window: toolbar, places, panes, status bar, menus, keys.
+ */
+#include <exec/memory.h>
+#include <intuition/intuition.h>
+#include <intuition/gadgetclass.h>
+#include <intuition/icclass.h>
+#include <libraries/gadtools.h>
+#include <devices/inputevent.h>
+#include <classes/window.h>
+#include <gadgets/layout.h>
+#include <gadgets/listbrowser.h>
+#include <gadgets/button.h>
+#include <gadgets/string.h>
+#include <images/bevel.h>
+#include <reaction/reaction_macros.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/intuition.h>
+#include <proto/graphics.h>
+#include <proto/gadtools.h>
+#include <proto/keymap.h>
+#include <proto/utility.h>
+#include <proto/window.h>
+#include <proto/layout.h>
+#include <proto/listbrowser.h>
+#include <proto/button.h>
+#include <proto/string.h>
+#include <clib/alib_protos.h>
+#include <string.h>
+#include <stdio.h>
+
+#include "zorro.h"
+#include "icons16.h"
+#include "cmd.h"
+
+enum {
+    GID_BACK = 1, GID_FWD, GID_UP, GID_HOME, GID_REFRESH, GID_PATH,
+    GID_SPLIT, GID_VLIST, GID_VGRID, GID_HIDDEN,
+    GID_STATUS, GID_ROOT, GID_MAIN, GID_PANES,
+    GID_LB0 = 50, GID_LB1, GID_HDR0 = 60, GID_HDR1,
+    GID_PLACES = 100
+};
+
+struct Screen   *zscr;
+struct DrawInfo *zdri;
+struct Window   *zwin;
+Object          *zwinobj;
+Pane             zpane[ZPANES];
+int              zactive;
+int              zsplit;
+
+static Object *root, *mainrow, *panesgrp, *pathstr, *statusbtn;
+static Object *tbimg[10];
+static Object *tbbtn[10];
+static struct Menu *menus;
+static APTR    vi;
+static char    wintitle[ZPATH_MAX + 16];
+static char    statustxt[256];
+static char    hdrtxt[ZPANES][ZPATH_MAX + 8];
+static int     busy;
+
+/* typeahead */
+static char    tabuf[32];
+static ULONG   talast;
+
+/* per-pane column layout (the listbrowser updates widths when dragged) */
+static struct ColumnInfo colsrc[] = {
+    { 22,  (STRPTR)"",      CIF_FIXED },
+    { 50,  (STRPTR)"Name",  CIF_WEIGHTED | CIF_DRAGGABLE | CIF_SORTABLE },
+    { 70,  (STRPTR)"Size",  CIF_FIXED | CIF_DRAGGABLE | CIF_SORTABLE | CIF_RIGHT },
+    { 80,  (STRPTR)"Type",  CIF_FIXED | CIF_DRAGGABLE | CIF_SORTABLE },
+    { 130, (STRPTR)"Modified", CIF_FIXED | CIF_DRAGGABLE | CIF_SORTABLE },
+    { -1,  (STRPTR)~0, -1 }
+};
+static struct ColumnInfo cols[ZPANES][6];
+static LONG lbname[ZPANES];     /* name column width (see fit_columns) */
+static LONG lbgw[ZPANES];       /* pane width it was computed for */
+
+/* fixed column widths from the screen font, so nothing gets clipped */
+static void measure_columns(void)
+{
+    struct RastPort rp;
+    static const char *samples[3][3] = {
+        { "999.9 MB", "Size", NULL },
+        { "Disk image", "Document", "Program" },
+        { "2026-12-31 23:59", "Yesterday 23:59", "Modified" },
+    };
+    int c, i;
+    InitRastPort(&rp);
+    SetFont(&rp, zscr->RastPort.Font);
+    for (c = 0; c < 3; c++) {
+        WORD w = 0;
+        for (i = 0; i < 3 && samples[c][i]; i++) {
+            WORD l = TextLength(&rp, (STRPTR)samples[c][i], strlen(samples[c][i]));
+            if (l > w) w = l;
+        }
+        colsrc[2 + c].ci_Width = w + 28;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* menus                                                               */
+
+static struct NewMenu newmenu[] = {
+    { NM_TITLE, (STRPTR)"Project",           0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Open",              0, 0, 0, (APTR)CMD_OPEN },
+    {  NM_ITEM, (STRPTR)"Open Location...", (STRPTR)"L", 0, 0, (APTR)CMD_LOCATION },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"About Zorro...",    0, 0, 0, (APTR)CMD_ABOUT },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Quit",             (STRPTR)"Q", 0, 0, (APTR)CMD_QUIT },
+    { NM_TITLE, (STRPTR)"Edit",              0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Select All",       (STRPTR)"A", 0, 0, (APTR)CMD_SELALL },
+    {  NM_ITEM, (STRPTR)"Select None",       0, 0, 0, (APTR)CMD_SELNONE },
+    { NM_TITLE, (STRPTR)"View",              0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Reload",           (STRPTR)"R", 0, 0, (APTR)CMD_REFRESH },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Show Icon Files",  (STRPTR)"H", CHECKIT | MENUTOGGLE, 0, (APTR)CMD_TOGGLEINFO },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Single Pane",       0, CHECKIT | CHECKED, 6 | 8, (APTR)CMD_UNSPLIT },
+    {  NM_ITEM, (STRPTR)"Split Side by Side",0, CHECKIT, 5 | 16, (APTR)CMD_SPLITV },
+    {  NM_ITEM, (STRPTR)"Split Top/Bottom",  0, CHECKIT, 3 | 8 << 1, (APTR)CMD_SPLITH },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Sort by",           0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"Name",              0, 0, 0, (APTR)CMD_SORT_NAME },
+    {   NM_SUB, (STRPTR)"Size",              0, 0, 0, (APTR)CMD_SORT_SIZE },
+    {   NM_SUB, (STRPTR)"Type",              0, 0, 0, (APTR)CMD_SORT_TYPE },
+    {   NM_SUB, (STRPTR)"Date",              0, 0, 0, (APTR)CMD_SORT_DATE },
+    { NM_TITLE, (STRPTR)"Go",                0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Back",              0, 0, 0, (APTR)CMD_BACK },
+    {  NM_ITEM, (STRPTR)"Forward",           0, 0, 0, (APTR)CMD_FWD },
+    {  NM_ITEM, (STRPTR)"Parent Folder",     0, 0, 0, (APTR)CMD_PARENT },
+    {  NM_ITEM, (STRPTR)"System",            0, 0, 0, (APTR)CMD_HOME },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Other Pane",        0, 0, 0, (APTR)CMD_SWITCHPANE },
+    {  NM_END,  0, 0, 0, 0, 0 }
+};
+
+/* the split items are a mutually exclusive group (items 5..7 of View) */
+static void fix_mutex(void)
+{
+    struct NewMenu *nm;
+    int i = 0;
+    for (nm = newmenu; nm->nm_Type != NM_END; nm++) {
+        ULONG c = (ULONG)nm->nm_UserData;
+        if (c == CMD_UNSPLIT || c == CMD_SPLITV || c == CMD_SPLITH) {
+            /* items within View: Reload=0 bar=1 ShowIcons=2 bar=3 4 5 6 */
+            nm->nm_MutualExclude = (1 << 4 | 1 << 5 | 1 << 6) & ~(1 << (4 + i));
+            i++;
+        }
+    }
+}
+
+static struct MenuItem *find_item(ULONG cmd)
+{
+    struct Menu *m;
+    struct MenuItem *it;
+    for (m = menus; m; m = m->NextMenu)
+        for (it = m->FirstItem; it; it = it->NextItem)
+            if ((ULONG)GTMENUITEM_USERDATA(it) == cmd)
+                return it;
+    return NULL;
+}
+
+static void menu_check(ULONG cmd, BOOL on)
+{
+    struct MenuItem *it = find_item(cmd);
+    if (!it)
+        return;
+    if (zwin) ClearMenuStrip(zwin);
+    if (on) it->Flags |= CHECKED; else it->Flags &= ~CHECKED;
+    if (zwin) ResetMenuStrip(zwin, menus);
+}
+
+/* ------------------------------------------------------------------ */
+/* building blocks                                                     */
+
+static Object *tool(int idx, ULONG id, int icon, const char *hint)
+{
+    tbimg[idx] = icon_image(icon);
+    return tbbtn[idx] = ButtonObject,
+        GA_ID, id,
+        GA_RelVerify, TRUE,
+        BUTTON_RenderImage, (ULONG)tbimg[idx],
+        BUTTON_BevelStyle, BVS_THIN,
+        BUTTON_Transparent, TRUE,
+    End;
+
+}
+
+static Object *make_lb(int i)
+{
+    Pane *p = &zpane[i];
+    LONG virt, gw;
+    memcpy(cols[i], colsrc, sizeof(colsrc));
+    cols[i][1].ci_Flags = CIF_FIXED | CIF_DRAGGABLE | CIF_SORTABLE;
+    cols[i][1].ci_Width = lbname[i];
+    virt = 22 + lbname[i] + cols[i][2].ci_Width + cols[i][3].ci_Width + cols[i][4].ci_Width;
+    /* only scroll sideways when the columns do not fit */
+    gw = lbgw[i];
+    if (gw && virt <= gw - 34)
+        virt = 0;
+    p->lb = ListBrowserObject,
+        LISTBROWSER_VirtualWidth, virt,
+        GA_ID, GID_LB0 + i,
+        GA_RelVerify, TRUE,
+        LISTBROWSER_ColumnInfo, (ULONG)cols[i],
+        LISTBROWSER_ColumnTitles, TRUE,
+        LISTBROWSER_TitleClickable, TRUE,
+        LISTBROWSER_SortColumn, p->sortby + 1,
+        LISTBROWSER_Labels, (ULONG)&p->lbnodes,
+        LISTBROWSER_MultiSelect, TRUE,
+        LISTBROWSER_ShowSelected, TRUE,
+        LISTBROWSER_Striping, LBS_ROWS,
+        LISTBROWSER_AutoWheel, TRUE,
+        LISTBROWSER_HorizontalProp, TRUE,
+        LISTBROWSER_Spacing, 1,
+    End;
+    return p->lb;
+}
+
+static void set_header(int i)
+{
+    Pane *p = &zpane[i];
+    if (!p->header)
+        return;
+    snprintf(hdrtxt[i], sizeof(hdrtxt[i]), "%s %s", i == zactive ? "\273" : " ", p->path);
+    SetGadgetAttrs((struct Gadget *)p->header, zwin, NULL,
+                   GA_Text, (ULONG)hdrtxt[i],
+                   BUTTON_SoftStyle, i == zactive ? FSF_BOLD : FS_NORMAL,
+                   TAG_DONE);
+}
+
+static Object *make_panegroup(int i)
+{
+    Pane *p = &zpane[i];
+    if (zsplit == SPLIT_NONE) {
+        p->header = NULL;
+        return make_lb(i);
+    }
+    snprintf(hdrtxt[i], sizeof(hdrtxt[i]), "%s %s", i == zactive ? "\273" : " ", p->path);
+    return VLayoutObject,
+        LAYOUT_SpaceInner, FALSE,
+        LAYOUT_AddChild, p->header = ButtonObject,
+            GA_ID, GID_HDR0 + i,
+            GA_RelVerify, TRUE,
+            GA_Text, (ULONG)hdrtxt[i],
+            BUTTON_Justification, BCJ_LEFT,
+            BUTTON_BevelStyle, BVS_THIN,
+            BUTTON_SoftStyle, i == zactive ? FSF_BOLD : FS_NORMAL,
+        End,
+        CHILD_WeightedHeight, 0,
+        LAYOUT_AddChild, make_lb(i),
+    End;
+}
+
+static Object *make_panes(void)
+{
+    int i;
+    for (i = 0; i < ZPANES; i++) {
+        zpane[i].lb = NULL;
+        zpane[i].header = NULL;
+    }
+    if (zsplit == SPLIT_NONE)
+        return panesgrp = VLayoutObject,
+            GA_ID, GID_PANES,
+            LAYOUT_SpaceOuter, FALSE,
+            LAYOUT_AddChild, make_panegroup(zactive),
+        End;
+    return panesgrp = LayoutObject,
+        GA_ID, GID_PANES,
+        LAYOUT_Orientation, zsplit == SPLIT_VERT ? LAYOUT_ORIENT_HORIZ : LAYOUT_ORIENT_VERT,
+        LAYOUT_SpaceOuter, FALSE,
+        LAYOUT_AddChild, make_panegroup(0),
+        CHILD_WeightBar, TRUE,
+        LAYOUT_AddChild, make_panegroup(1),
+    End;
+}
+
+/* Column layout: when a pane is too narrow for all columns, the name
+ * column gets a fixed width (at least half the pane) and the list scrolls
+ * sideways. The 3.2 listbrowser only honours widths given at creation, so
+ * a change rebuilds the pane gadgets. lbname[i] is 0 for "fit to width". */
+
+static LONG name_width(LONG gw)
+{
+    LONG avail = gw - 22 - 34;              /* icon column, scroller, borders */
+    LONG fixed = colsrc[2].ci_Width + colsrc[3].ci_Width + colsrc[4].ci_Width;
+    LONG name = avail - fixed;
+    if (name < avail / 2)
+        name = avail / 2;                   /* narrow: scroll sideways */
+    return name < 120 ? 120 : name;
+}
+
+/* estimate pane widths before the layout exists */
+static void estimate_columns(LONG inner)
+{
+    LONG w = inner * 8 / 10 - 8;
+    int i;
+    if (zsplit == SPLIT_VERT)
+        w /= 2;
+    for (i = 0; i < ZPANES; i++) {
+        lbname[i] = name_width(w);
+        lbgw[i] = w;
+    }
+}
+
+static void rebuild_panes(void);
+
+/* after a resize: rebuild if a pane changed between fit and scroll mode */
+static void fit_columns(void)
+{
+    int i;
+    BOOL change = FALSE;
+    for (i = 0; i < ZPANES; i++) {
+        struct Gadget *g = (struct Gadget *)zpane[i].lb;
+        LONG n;
+        if (!g || g->Width <= 0)
+            continue;
+        n = name_width(g->Width);
+        if (n - lbname[i] > 6 || lbname[i] - n > 6) {
+            lbname[i] = n;
+            lbgw[i] = g->Width;
+            change = TRUE;
+        }
+    }
+    if (change)
+        rebuild_panes();
+}
+
+/* ------------------------------------------------------------------ */
+
+void gui_busy(BOOL on)
+{
+    busy += on ? 1 : -1;
+    if (!zwin)
+        return;
+    if (busy > 0)
+        SetWindowPointer(zwin, WA_BusyPointer, TRUE, WA_PointerDelay, TRUE, TAG_DONE);
+    else {
+        busy = 0;
+        SetWindowPointer(zwin, TAG_DONE);
+    }
+}
+
+void gui_message(const char *title, const char *text)
+{
+    struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)title, (STRPTR)"%s", (STRPTR)"OK" };
+    EasyRequest(zwin, &es, NULL, (ULONG)text);
+}
+
+void gui_update_location(void)
+{
+    Pane *p = &zpane[zactive];
+    int i;
+    if (!zwin)
+        return;
+    {
+        /* "Prefs - Zorro", or "WorkBenchP32 - Zorro" at a volume root */
+        const char *f = path_file(p->path);
+        if (f[0])
+            snprintf(wintitle, sizeof(wintitle), "%s - Zorro", f);
+        else {
+            int l = strlen(p->path);
+            snprintf(wintitle, sizeof(wintitle), "%.*s - Zorro", l > 0 ? l - 1 : 0, p->path);
+        }
+    }
+    SetAttrs(zwinobj, WA_Title, (ULONG)wintitle, TAG_DONE);
+    SetGadgetAttrs((struct Gadget *)pathstr, zwin, NULL, STRINGA_TextVal, (ULONG)p->path, TAG_DONE);
+    SetGadgetAttrs((struct Gadget *)tbbtn[0], zwin, NULL, GA_Disabled, p->hpos <= 0, TAG_DONE);
+    SetGadgetAttrs((struct Gadget *)tbbtn[1], zwin, NULL, GA_Disabled, p->hpos + 1 >= p->hcount, TAG_DONE);
+    for (i = 0; i < ZPANES; i++)
+        set_header(i);
+}
+
+void gui_update_status(void)
+{
+    if (!zwin)
+        return;
+    pane_status(&zpane[zactive], statustxt, sizeof(statustxt));
+    SetGadgetAttrs((struct Gadget *)statusbtn, zwin, NULL, GA_Text, (ULONG)statustxt, TAG_DONE);
+}
+
+void gui_set_active(int i)
+{
+    if (i == zactive || (zsplit == SPLIT_NONE))
+        return;
+    zactive = i;
+    gui_update_location();
+    gui_update_status();
+}
+
+static void rebuild_panes(void)
+{
+    Object *np;
+    int i;
+    for (i = 0; i < ZPANES; i++)
+        pane_detach(&zpane[i]);
+    SetGadgetAttrs((struct Gadget *)mainrow, zwin, NULL, LAYOUT_RemoveChild, (ULONG)panesgrp, TAG_DONE);
+    np = make_panes();
+    SetGadgetAttrs((struct Gadget *)mainrow, zwin, NULL,
+                   LAYOUT_AddChild, (ULONG)np,
+                   CHILD_WeightedWidth, 80,
+                   TAG_DONE);
+    for (i = 0; i < ZPANES; i++)
+        if (zpane[i].lb)
+            pane_attach(&zpane[i]);
+    DoMethod(zwinobj, WM_RETHINK);
+    /* the estimate may be off: correct once with the real widths */
+    for (i = 0; i < ZPANES; i++) {
+        struct Gadget *g = (struct Gadget *)zpane[i].lb;
+        if (g && g->Width > 0) {
+            LONG n = name_width(g->Width);
+            if (n - lbname[i] > 6 || lbname[i] - n > 6) {
+                lbname[i] = n;
+                lbgw[i] = g->Width;
+                rebuild_panes();
+                return;
+            }
+        }
+    }
+}
+
+void gui_set_split(int mode)
+{
+    int i;
+
+    if (mode == zsplit)
+        return;
+    for (i = 0; i < ZPANES; i++)
+        pane_detach(&zpane[i]);
+    zsplit = mode;
+
+    /* the second pane starts where the first one is */
+    if (mode != SPLIT_NONE) {
+        int other = zactive ^ 1;
+        if (!zpane[other].path[0])
+            pane_go(&zpane[other], zpane[zactive].path, TRUE);
+    }
+
+    estimate_columns(zwin->Width - zwin->BorderLeft - zwin->BorderRight);
+    rebuild_panes();
+    menu_check(CMD_UNSPLIT, mode == SPLIT_NONE);
+    menu_check(CMD_SPLITV, mode == SPLIT_VERT);
+    menu_check(CMD_SPLITH, mode == SPLIT_HORIZ);
+    gui_update_location();
+    gui_update_status();
+}
+
+/* ------------------------------------------------------------------ */
+
+BOOL gui_open(void)
+{
+    ULONG w, h;
+
+    if (!(zscr = LockPubScreen(NULL)))
+        return FALSE;
+    zdri = GetScreenDrawInfo(zscr);
+    DBG("screen locked");
+    icons_init(zscr);
+    DBG("icons ok");
+
+    measure_columns();
+    fix_mutex();
+    if ((vi = GetVisualInfo(zscr, TAG_DONE)) &&
+        (menus = CreateMenus(newmenu, GTMN_FrontPen, 0, TAG_DONE)))
+        LayoutMenus(menus, vi, GTMN_NewLookMenus, TRUE, TAG_DONE);
+
+    w = zscr->Width * 6 / 10;
+    h = zscr->Height * 7 / 10;
+    if (w < 560) w = zscr->Width;
+    if (h < 300) h = zscr->Height - zscr->BarHeight - 1;
+    estimate_columns(w);
+
+    zwinobj = WindowObject,
+        WA_Title, (ULONG)"Zorro",
+        WA_ScreenTitle, (ULONG)"Zorro " ZORRO_VERSION " - File Manager",
+        WA_PubScreen, (ULONG)zscr,
+        WA_InnerWidth, w,
+        WA_InnerHeight, h,
+        WA_DragBar, TRUE,
+        WA_DepthGadget, TRUE,
+        WA_SizeGadget, TRUE,
+        WA_CloseGadget, TRUE,
+        WA_Activate, TRUE,
+        WA_NewLookMenus, TRUE,
+        WA_SizeBBottom, TRUE,
+        WA_IDCMP, IDCMP_RAWKEY | IDCMP_MENUPICK | IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE,
+        WINDOW_Position, WPOS_CENTERSCREEN,
+        WINDOW_IconifyGadget, TRUE,
+        WINDOW_IconTitle, (ULONG)"Zorro",
+        WINDOW_MenuStrip, (ULONG)menus,
+        WINDOW_GadgetHelp, TRUE,
+        WINDOW_ParentGroup, root = VLayoutObject,
+            GA_ID, GID_ROOT,
+            LAYOUT_SpaceOuter, TRUE,
+            LAYOUT_DeferLayout, TRUE,
+
+            /* toolbar */
+            LAYOUT_AddChild, HLayoutObject,
+                LAYOUT_SpaceInner, FALSE,
+                LAYOUT_AddChild, tool(0, GID_BACK, ZI_TB_BACK, "Back (Alt+Left)"), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(1, GID_FWD, ZI_TB_FORWARD, "Forward (Alt+Right)"), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(2, GID_UP, ZI_TB_UP, "Parent folder (Alt+Up)"), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(3, GID_HOME, ZI_TB_HOME, "System (Alt+Home)"), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(4, GID_REFRESH, ZI_TB_REFRESH, "Reload (F5)"), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, pathstr = StringObject,
+                    GA_ID, GID_PATH,
+                    GA_RelVerify, TRUE,
+                    GA_TabCycle, TRUE,
+                    STRINGA_MaxChars, ZPATH_MAX - 1,
+                    STRINGA_TextVal, (ULONG)"",
+                End,
+                CHILD_WeightedWidth, 100,
+                CHILD_MinWidth, 120,
+                LAYOUT_AddChild, tool(5, GID_SPLIT, ZI_TB_SPLIT, "Split view (F3)"), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(6, GID_VLIST, ZI_TB_LIST, "List view (Ctrl+1)"), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(7, GID_VGRID, ZI_TB_GRID, "Icon view (Ctrl+2)"), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(8, GID_HIDDEN, ZI_TB_HIDDEN, "Show icon files (Ctrl+H)"), CHILD_WeightedWidth, 0,
+            End,
+            CHILD_WeightedHeight, 0,
+
+            /* places | panes */
+            LAYOUT_AddChild, mainrow = HLayoutObject,
+                GA_ID, GID_MAIN,
+                LAYOUT_SpaceOuter, FALSE,
+                LAYOUT_AddChild, places_create(),
+                CHILD_WeightedWidth, 20,
+                CHILD_WeightBar, TRUE,
+                LAYOUT_AddChild, make_panes(),
+                CHILD_WeightedWidth, 80,
+            End,
+
+            /* status bar */
+            LAYOUT_AddChild, statusbtn = ButtonObject,
+                GA_ID, GID_STATUS,
+                GA_ReadOnly, TRUE,
+                GA_Text, (ULONG)"",
+                BUTTON_Justification, BCJ_LEFT,
+                BUTTON_BevelStyle, BVS_NONE,
+            End,
+            CHILD_WeightedHeight, 0,
+        End,
+    End;
+
+    DBG("winobj %x", zwinobj);
+    if (!zwinobj || !(zwin = RA_OpenWindow(zwinobj)))
+        return FALSE;
+    SetGadgetAttrs((struct Gadget *)tbbtn[7], zwin, NULL, GA_Disabled, TRUE, TAG_DONE);
+    fit_columns();
+    return TRUE;
+}
+
+void gui_close(void)
+{
+    int i;
+    for (i = 0; i < ZPANES; i++)
+        pane_detach(&zpane[i]);
+    if (zwinobj) {
+        DisposeObject(zwinobj);
+        zwinobj = NULL;
+        zwin = NULL;
+    }
+    for (i = 0; i < 10; i++)
+        if (tbimg[i]) { DisposeObject(tbimg[i]); tbimg[i] = NULL; }
+    if (menus) FreeMenus(menus);
+    if (vi) FreeVisualInfo(vi);
+    icons_free();
+    if (zdri) FreeScreenDrawInfo(zscr, zdri);
+    if (zscr) UnlockPubScreen(NULL, zscr);
+    zscr = NULL;
+}
+
+ULONG gui_sigmask(void)
+{
+    ULONG sig = 0;
+    if (zwinobj)
+        GetAttr(WINDOW_SigMask, zwinobj, &sig);
+    return sig;
+}
+
+/* ------------------------------------------------------------------ */
+/* commands                                                            */
+
+static void activate_path(void)
+{
+    ActivateLayoutGadget((struct Gadget *)root, zwin, NULL, (ULONG)pathstr);
+}
+
+static void toggle_info(void)
+{
+    int i;
+    for (i = 0; i < ZPANES; i++) {
+        zpane[i].showinfo = !zpane[i].showinfo;
+        if (zpane[i].path[0])
+            pane_refresh(&zpane[i], TRUE);
+    }
+    menu_check(CMD_TOGGLEINFO, zpane[0].showinfo);
+}
+
+BOOL gui_command(ULONG cmd)
+{
+    Pane *p = &zpane[zactive];
+
+    switch (cmd) {
+    case CMD_OPEN:       pane_open_selected(p); break;
+    case CMD_LOCATION:   activate_path(); break;
+    case CMD_QUIT:       return FALSE;
+    case CMD_CLOSE:      return FALSE;
+    case CMD_SELALL:     pane_select_all(p, TRUE); gui_update_status(); break;
+    case CMD_SELNONE:    pane_select_all(p, FALSE); gui_update_status(); break;
+    case CMD_REFRESH:    pane_refresh(p, TRUE); places_refresh(); break;
+    case CMD_TOGGLEINFO: toggle_info(); break;
+    case CMD_UNSPLIT:    gui_set_split(SPLIT_NONE); break;
+    case CMD_SPLITV:     gui_set_split(SPLIT_VERT); break;
+    case CMD_SPLITH:     gui_set_split(SPLIT_HORIZ); break;
+    case CMD_SPLIT_TOGGLE: gui_set_split(zsplit == SPLIT_NONE ? SPLIT_VERT : SPLIT_NONE); break;
+    case CMD_SPLIT_ORIENT: gui_set_split(zsplit == SPLIT_HORIZ ? SPLIT_VERT : SPLIT_HORIZ); break;
+    case CMD_SORT_NAME:  pane_set_sort(p, SORT_NAME); break;
+    case CMD_SORT_SIZE:  pane_set_sort(p, SORT_SIZE); break;
+    case CMD_SORT_TYPE:  pane_set_sort(p, SORT_TYPE); break;
+    case CMD_SORT_DATE:  pane_set_sort(p, SORT_DATE); break;
+    case CMD_BACK:       pane_back(p); break;
+    case CMD_FWD:        pane_forward(p); break;
+    case CMD_PARENT:     pane_parent(p); break;
+    case CMD_HOME:       pane_go(p, "SYS:", TRUE); break;
+    case CMD_SWITCHPANE:
+        if (zsplit != SPLIT_NONE) gui_set_active(zactive ^ 1);
+        break;
+    case CMD_ABOUT:
+        gui_message("About Zorro",
+            "Zorro " ZORRO_VERSION " (" ZORRO_DATE ")\n"
+            "A modern file manager for AmigaOS 3.2\n\n"
+            "Keys: Ctrl+L location, F5 reload, F3 split,\n"
+            "Alt+Left/Right history, Backspace parent,\n"
+            "Tab other pane, Ctrl+H icon files, Ctrl+Q quit");
+        break;
+    }
+    return TRUE;
+}
+
+/* ------------------------------------------------------------------ */
+/* keyboard                                                            */
+
+#define K_UP      0x4C
+#define K_DOWN    0x4D
+#define K_RIGHT   0x4E
+#define K_LEFT    0x4F
+#define K_F1      0x50
+#define K_DEL     0x46
+#define K_BS      0x41
+#define K_RET     0x44
+#define K_ENTER   0x43
+#define K_TAB     0x42
+#define K_ESC     0x45
+#define K_PGUP    0x48
+#define K_PGDN    0x49
+#define K_HOME    0x70
+#define K_END     0x71
+
+#define Q_SHIFT   (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)
+#define Q_CTRL    IEQUALIFIER_CONTROL
+#define Q_ALT     (IEQUALIFIER_LALT | IEQUALIFIER_RALT)
+#define Q_AMIGA   (IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)
+
+static UBYTE key_char(UWORD code, UWORD qual)
+{
+    struct InputEvent ie;
+    UBYTE buf[4];
+    memset(&ie, 0, sizeof(ie));
+    ie.ie_Class = IECLASS_RAWKEY;
+    ie.ie_Code = code;
+    ie.ie_Qualifier = qual & Q_SHIFT;
+    if (MapRawKey(&ie, (STRPTR)buf, sizeof(buf), NULL) == 1)
+        return buf[0];
+    return 0;
+}
+
+static LONG page_rows(Pane *p)
+{
+    ULONG vis = 10;
+    struct Gadget *g = (struct Gadget *)p->lb;
+    struct TextFont *tf = zwin->RPort->Font;
+    if (g && tf && g->Height > 0)
+        vis = g->Height / (tf->tf_YSize > 16 ? tf->tf_YSize + 1 : 17);
+    return vis > 2 ? vis - 2 : 1;
+}
+
+BOOL gui_rawkey(UWORD code, UWORD qual)
+{
+    Pane *p = &zpane[zactive];
+    BOOL shift = (qual & Q_SHIFT) != 0;
+    BOOL ctrl = (qual & Q_CTRL) != 0;
+    BOOL alt = (qual & Q_ALT) != 0;
+    BOOL ramiga = (qual & Q_AMIGA) != 0;
+    UBYTE ch;
+
+    if (code & IECODE_UP_PREFIX)
+        return TRUE;
+
+    /* function keys */
+    if (code >= K_F1 && code <= K_F1 + 9) {
+        int f = code - K_F1 + 1;
+        if (f == 4 && alt)       return gui_command(CMD_CLOSE);
+        if (f == 5)              return gui_command(CMD_REFRESH);
+        if (f == 3 && ctrl)      return gui_command(CMD_SPLIT_ORIENT);
+        if (f == 3)              return gui_command(CMD_SPLIT_TOGGLE);
+        if (f == 1)              return gui_command(CMD_ABOUT);
+        return TRUE;
+    }
+
+    switch (code) {
+    case K_UP:
+        if (alt) return gui_command(CMD_PARENT);
+        pane_move_cursor(p, -1, shift); gui_update_status(); return TRUE;
+    case K_DOWN:
+        if (alt) { pane_open_selected(p); return TRUE; }
+        pane_move_cursor(p, 1, shift); gui_update_status(); return TRUE;
+    case K_LEFT:
+        if (alt) return gui_command(CMD_BACK);
+        return TRUE;
+    case K_RIGHT:
+        if (alt) return gui_command(CMD_FWD);
+        return TRUE;
+    case K_PGUP:  pane_move_cursor(p, -page_rows(p), shift); gui_update_status(); return TRUE;
+    case K_PGDN:  pane_move_cursor(p, page_rows(p), shift); gui_update_status(); return TRUE;
+    case K_HOME:
+        if (alt) return gui_command(CMD_HOME);
+        pane_move_cursor(p, -0x7FFF, shift); gui_update_status(); return TRUE;
+    case K_END:   pane_move_cursor(p, 0x7FFF, shift); gui_update_status(); return TRUE;
+    case K_RET:
+    case K_ENTER: return gui_command(CMD_OPEN);
+    case K_BS:    return gui_command(CMD_PARENT);
+    case K_TAB:   return gui_command(CMD_SWITCHPANE);
+    case K_ESC:   tabuf[0] = 0; return gui_command(CMD_SELNONE);
+    }
+
+    ch = key_char(code, qual);
+    if (!ch)
+        return TRUE;
+
+    if (ctrl || ramiga) {
+        if (ch >= 'A' && ch <= 'Z') ch += 32;
+        switch (ch) {
+        case 'a': return gui_command(CMD_SELALL);
+        case 'h': return gui_command(CMD_TOGGLEINFO);
+        case 'l': return gui_command(CMD_LOCATION);
+        case 'r': return gui_command(CMD_REFRESH);
+        case 'q': return gui_command(CMD_QUIT);
+        case 'w': return gui_command(CMD_CLOSE);
+        case '1': return TRUE;                   /* list view: the only view yet */
+        }
+        return TRUE;
+    }
+    if (alt)
+        return TRUE;
+
+    /* typeahead: letters typed within a second build a prefix */
+    if (ch > 32) {
+        ULONG len = strlen(tabuf);
+        if (zticks - talast > 10)
+            len = 0;
+        talast = zticks;
+        if (len < sizeof(tabuf) - 1) {
+            tabuf[len] = ch;
+            tabuf[len + 1] = 0;
+        }
+        pane_typeahead(p, tabuf);
+        gui_update_status();
+    }
+    return TRUE;
+}
+
+/* ------------------------------------------------------------------ */
+/* IDCMP results                                                       */
+
+static void listbrowser_event(int i)
+{
+    Pane *p = &zpane[i];
+    ULONG ev = 0, col = 0;
+
+    if (zsplit != SPLIT_NONE && i != zactive)
+        gui_set_active(i);
+    GetAttr(LISTBROWSER_RelEvent, p->lb, &ev);
+    {
+        ULONG qual = 0;
+        GetAttr(WINDOW_Qualifier, zwinobj, &qual);
+        pane_clicked(p, (qual & Q_SHIFT) != 0);
+    }
+    switch (ev) {
+    case LBRE_DOUBLECLICK:
+        pane_open_selected(p);
+        break;
+    case LBRE_TITLECLICK:
+        GetAttr(LISTBROWSER_RelColumn, p->lb, &col);
+        if (col >= 1 && col <= 4)
+            pane_set_sort(p, col - 1);
+        break;
+    default:
+        gui_update_status();
+        break;
+    }
+}
+
+BOOL gui_handle(ULONG result, UWORD code)
+{
+    ULONG id = result & WMHI_GADGETMASK;
+
+    switch (result & WMHI_CLASSMASK) {
+    case WMHI_CLOSEWINDOW:
+        return FALSE;
+
+    case WMHI_RAWKEY: {
+        ULONG qual = 0;
+        GetAttr(WINDOW_Qualifier, zwinobj, &qual);
+        return gui_rawkey(code, (UWORD)qual);
+    }
+
+    case WMHI_MENUPICK: {
+        UWORD num = code;
+        while (num != MENUNULL) {
+            struct MenuItem *it = ItemAddress(menus, num);
+            if (!it)
+                break;
+            if (!gui_command((ULONG)GTMENUITEM_USERDATA(it)))
+                return FALSE;
+            num = it->NextSelect;
+        }
+        break;
+    }
+
+    case WMHI_GADGETUP:
+        switch (id) {
+        case GID_BACK:    gui_command(CMD_BACK); break;
+        case GID_FWD:     gui_command(CMD_FWD); break;
+        case GID_UP:      gui_command(CMD_PARENT); break;
+        case GID_HOME:    gui_command(CMD_HOME); break;
+        case GID_REFRESH: gui_command(CMD_REFRESH); break;
+        case GID_SPLIT:   gui_command(CMD_SPLIT_TOGGLE); break;
+        case GID_HIDDEN:  gui_command(CMD_TOGGLEINFO); break;
+        case GID_PATH: {
+            STRPTR s = NULL;
+            GetAttr(STRINGA_TextVal, pathstr, (ULONG *)&s);
+            if (s && *s)
+                pane_go(&zpane[zactive], s, TRUE);
+            break;
+        }
+        case GID_PLACES: {
+            char path[ZPATH_MAX];
+            if (places_path(code, path, sizeof(path)))
+                pane_go(&zpane[zactive], path, TRUE);
+            SetGadgetAttrs((struct Gadget *)zplaces, zwin, NULL, LISTBROWSER_Selected, -1, TAG_DONE);
+            break;
+        }
+        case GID_HDR0:
+        case GID_HDR1:
+            gui_set_active(id - GID_HDR0);
+            break;
+        case GID_LB0:
+        case GID_LB1:
+            listbrowser_event(id - GID_LB0);
+            break;
+        }
+        break;
+
+    case WMHI_NEWSIZE:
+        fit_columns();
+        break;
+
+    case WMHI_ICONIFY:
+        RA_Iconify(zwinobj);
+        zwin = NULL;
+        break;
+
+    case WMHI_UNICONIFY:
+        zwin = RA_OpenWindow(zwinobj);
+        if (!zwin)
+            return FALSE;
+        break;
+    }
+    return TRUE;
+}
