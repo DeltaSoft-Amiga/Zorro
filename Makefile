@@ -9,7 +9,7 @@ LDFLAGS := -noixemul -s
 LIBS    := -lamiga
 ASFLAGS := -Fhunk -m$(CPU) -quiet -I$(PREFIX)/m68k-amigaos/ndk-include
 
-SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c
+SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c
 OBJS := $(addprefix build/,$(SRCS:.c=.o))
 ASMS := $(wildcard src/asm/*.s)
 AOBJS := $(patsubst src/asm/%.s,build/%.o,$(ASMS))
@@ -25,7 +25,7 @@ Zorro: $(OBJS) $(AOBJS)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LIBS)
 	@ls -l $@ | awk '{print "Zorro:", $$5, "bytes"}'
 
-build/%.o: src/%.c src/zorro.h src/cmd.h src/fileops.h src/archive.h src/icons16.h | build
+build/%.o: src/%.c src/zorro.h src/cmd.h src/fileops.h src/archive.h src/net.h src/icons16.h | build
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 build/%.o: src/asm/%.s | build

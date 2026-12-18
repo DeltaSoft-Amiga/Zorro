@@ -25,10 +25,12 @@
 #include <stdarg.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "zorro.h"
 #include "fileops.h"
 #include "archive.h"
+#include "net.h"
 #include "xad/xad_inline.h"
 #include <dos/dostags.h>
 
@@ -182,6 +184,8 @@ static ZArc *job_arc(ZJob *j, const char *path, char *inner, ULONG ilen)
     char ap[ZPATH_MAX];
     LONG err;
     BPTR l;
+    if (url_is_remote(path))
+        return NULL;
     if ((l = Lock((STRPTR)path, SHARED_LOCK))) {
         UnLock(l);
         return NULL;                    /* a real file or folder */
@@ -196,6 +200,231 @@ static ZArc *job_arc(ZJob *j, const char *path, char *inner, ULONG ilen)
     return j->arc;
 }
 
+static BOOL may_replace(ZJob *j, const char *dst);
+
+/* ---- servers ------------------------------------------------------ */
+
+/* the job's connection to the server of url; rpath gets the remote path */
+static ZFtp *job_ftp(ZJob *j, const char *url, char *rpath, ULONG rlen)
+{
+    ZUrl u;
+    char err[160];
+    if (!url_parse(url, &u))
+        return NULL;
+    xstrlcpy(rpath, u.path, rlen);
+    if (j->ftp && !Stricmp((STRPTR)j->ftp->url.host, (STRPTR)u.host) &&
+        j->ftp->url.port == u.port && !strcmp(j->ftp->url.user, u.user))
+        return j->ftp;
+    if (j->ftp)
+        ftp_close(j->ftp);
+    if (!(j->ftp = ftp_open_url(&u, err, sizeof(err))))
+        ask(j, "Zorro", "OK", "Cannot connect to \"%s\":\n%s", u.host, err);
+    return j->ftp;
+}
+
+static void join_remote(char *out, ULONG len, const char *dir, const char *name)
+{
+    if (!strcmp(dir, "/"))
+        snprintf(out, len, "/%s", name);
+    else
+        snprintf(out, len, "%s/%s", dir, name);
+}
+
+static void scan_remote(ZJob *j, ZFtp *f, const char *rpath, int depth)
+{
+    ZListing l;
+    ULONG i;
+    if (depth > 32 || j->abort)
+        return;
+    if (!ftp_isdir(f, rpath)) {
+        /* a single file: SIZE gives its length */
+        j->total_files++;
+        if (ftp_cmd(f, "SIZE %s", rpath) == 213)
+            j->total_bytes += strtoul(f->reply + 4, NULL, 10);
+        return;
+    }
+    listing_init(&l);
+    if (!ftp_list(f, rpath, &l))
+        for (i = 0; i < l.count; i++) {
+            ZEntry *e = l.ent[i];
+            j->total_files++;
+            if (e->dtype > 0) {
+                char sub[ZPATH_MAX];
+                join_remote(sub, sizeof(sub), rpath, e->name);
+                scan_remote(j, f, sub, depth + 1);
+            } else
+                j->total_bytes += e->size;
+        }
+    listing_free(&l);
+}
+
+static BOOL download(ZJob *j, ZFtp *f, const char *rpath, const char *dstdir, int depth)
+{
+    char dst[ZPATH_MAX];
+    BPTR fh, l;
+    LONG err;
+
+    if (depth > 32 || j->abort)
+        return FALSE;
+    path_join(dst, sizeof(dst), dstdir, path_file(rpath));
+    set_current(j, rpath);
+    if (ftp_isdir(f, rpath)) {
+        ZListing ls;
+        ULONG i;
+        BOOL ok = TRUE;
+        if ((l = CreateDir((STRPTR)dst)))
+            UnLock(l);
+        else if (IoErr() != ERROR_OBJECT_EXISTS)
+            return report(j, IoErr(), "Cannot create", dst);
+        j->files_done++;
+        listing_init(&ls);
+        if (ftp_list(f, rpath, &ls)) {
+            listing_free(&ls);
+            return report(j, ERROR_OBJECT_NOT_FOUND, "Cannot read", rpath);
+        }
+        for (i = 0; i < ls.count && ok && !j->abort; i++) {
+            char sub[ZPATH_MAX];
+            join_remote(sub, sizeof(sub), rpath, ls.ent[i]->name);
+            ok = download(j, f, sub, dst, depth + 1);
+        }
+        listing_free(&ls);
+        return ok;
+    }
+    if ((l = Lock((STRPTR)dst, SHARED_LOCK))) {
+        UnLock(l);
+        if (!may_replace(j, dst)) {
+            j->files_done++;
+            return !j->abort;
+        }
+    }
+    if (!(fh = Open((STRPTR)dst, MODE_NEWFILE)))
+        return report(j, IoErr(), "Cannot create", dst);
+    err = ftp_get(f, rpath, fh, &j->abort, &j->bytes_done);
+    Close(fh);
+    j->files_done++;
+    if (err) {
+        DeleteFile((STRPTR)dst);
+        if (j->abort)
+            return FALSE;
+        if (ask(j, "Zorro", "Skip|Cancel", "Cannot download\n\"%s\"\n\n%s", rpath, f->reply) != 1) {
+            j->abort = TRUE;
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static BOOL upload(ZJob *j, ZFtp *f, const char *src, const char *rdir, int depth)
+{
+    struct FileInfoBlock *fib;
+    char rpath[ZPATH_MAX];
+    BPTR l, fh;
+    BOOL ok = TRUE;
+
+    if (depth > 32 || j->abort)
+        return FALSE;
+    if (!(fib = AllocDosObject(DOS_FIB, NULL)))
+        return FALSE;
+    if (!(l = Lock((STRPTR)src, SHARED_LOCK)) || !Examine(l, fib)) {
+        LONG e = IoErr();
+        if (l) UnLock(l);
+        FreeDosObject(DOS_FIB, fib);
+        return report(j, e, "Cannot read", src);
+    }
+    join_remote(rpath, sizeof(rpath), rdir, fib->fib_FileName);
+    set_current(j, src);
+    if (fib->fib_DirEntryType > 0) {
+        ftp_cmd(f, "MKD %s", rpath);            /* fine if it exists */
+        j->files_done++;
+        while (ok && !j->abort && ExNext(l, fib)) {
+            char sub[ZPATH_MAX];
+            path_join(sub, sizeof(sub), src, fib->fib_FileName);
+            ok = upload(j, f, sub, rpath, depth + 1);
+        }
+        UnLock(l);
+        FreeDosObject(DOS_FIB, fib);
+        return ok;
+    }
+    UnLock(l);
+    FreeDosObject(DOS_FIB, fib);
+    if (j->policy != POL_REPLACE_ALL && ftp_cmd(f, "SIZE %s", rpath) == 213) {
+        char shown[ZPATH_MAX];
+        url_format(&f->url, rpath, shown, sizeof(shown));
+        if (!may_replace(j, shown)) {
+            j->files_done++;
+            return !j->abort;
+        }
+    }
+    if (!(fh = Open((STRPTR)src, MODE_OLDFILE)))
+        return report(j, IoErr(), "Cannot open", src);
+    if (ftp_put(f, rpath, fh, &j->abort, &j->bytes_done)) {
+        Close(fh);
+        if (j->abort)
+            return FALSE;
+        if (ask(j, "Zorro", "Skip|Cancel", "Cannot upload\n\"%s\"\n\n%s", path_file(src), f->reply) != 1) {
+            j->abort = TRUE;
+            return FALSE;
+        }
+    } else
+        Close(fh);
+    j->files_done++;
+    return TRUE;
+}
+
+static BOOL delete_remote(ZJob *j, ZFtp *f, const char *rpath, int depth)
+{
+    set_current(j, rpath);
+    if (depth > 32 || j->abort)
+        return FALSE;
+    if (ftp_isdir(f, rpath)) {
+        ZListing ls;
+        ULONG i;
+        listing_init(&ls);
+        if (!ftp_list(f, rpath, &ls))
+            for (i = 0; i < ls.count && !j->abort; i++) {
+                char sub[ZPATH_MAX];
+                join_remote(sub, sizeof(sub), rpath, ls.ent[i]->name);
+                delete_remote(j, f, sub, depth + 1);
+            }
+        listing_free(&ls);
+        if (ftp_cmd(f, "RMD %s", rpath) / 100 != 2)
+            goto fail;
+    } else if (ftp_cmd(f, "DELE %s", rpath) / 100 != 2)
+        goto fail;
+    j->files_done++;
+    return TRUE;
+fail:
+    if (ask(j, "Zorro", "Skip|Cancel", "Cannot delete\n\"%s\"\n\n%s", rpath, f->reply) != 1)
+        j->abort = TRUE;
+    return FALSE;
+}
+
+/* copy one source, to or from a server; FALSE if neither end is remote */
+static BOOL remote_copy(ZJob *j, const char *src, BOOL *ok)
+{
+    char rp[ZPATH_MAX], rd[ZPATH_MAX];
+    ZFtp *f;
+    BOOL rs = url_is_remote(src), rdst = url_is_remote(j->dest);
+    if (!rs && !rdst)
+        return FALSE;
+    *ok = FALSE;
+    if (rs && rdst) {
+        ask(j, "Zorro", "OK", "Copying between two servers is not supported.\nCopy to a local folder first.");
+        j->abort = TRUE;
+    } else if (rs) {
+        if ((f = job_ftp(j, src, rp, sizeof(rp))))
+            *ok = download(j, f, rp, j->dest, 0);
+        else
+            j->abort = TRUE;
+    } else {
+        if ((f = job_ftp(j, j->dest, rd, sizeof(rd))))
+            *ok = upload(j, f, src, rd, 0);
+        else
+            j->abort = TRUE;
+    }
+    return TRUE;
+}
+
 static BOOL in_tree(const char *name, const char *inner, LONG n)
 {
     return n == 0 || (!Strnicmp((STRPTR)name, (STRPTR)inner, n) && (name[n] == 0 || name[n] == '/'));
@@ -208,6 +437,14 @@ static void scan(ZJob *j, const char *path, int depth)
     char inner[ZPATH_MAX];
     ZArc *a;
 
+    if (url_is_remote(path)) {
+        ZFtp *f = job_ftp(j, path, inner, sizeof(inner));
+        if (f)
+            scan_remote(j, f, inner, 0);
+        else
+            j->abort = TRUE;
+        return;
+    }
     if ((a = job_arc(j, path, inner, sizeof(inner)))) {
         struct xadFileInfo *fi;
         LONG n = strlen(inner);
@@ -515,8 +752,9 @@ static BOOL companion(ZJob *j, ULONG idx, char *buf, ULONG len)
 {
     ULONG i;
     BPTR l;
-    if (str_endsi(j->src[idx], ".info"))
-        return FALSE;
+    if (str_endsi(j->src[idx], ".info") || url_is_remote(j->src[idx]) ||
+        (j->dest[0] && url_is_remote(j->dest)))
+        return FALSE;               /* icons stay home on servers */
     snprintf(buf, len, "%s.info", j->src[idx]);
     for (i = 0; i < j->nsrc; i++)
         if (!Stricmp((STRPTR)j->src[i], (STRPTR)buf))
@@ -557,7 +795,11 @@ static void worker(void)
     for (i = 0; i < j->nsrc && !j->abort; i++) {
         BOOL hasinfo = companion(j, i, info, sizeof(info));
         switch (j->op) {
-        case OP_COPY:
+        case OP_COPY: {
+            BOOL ok;
+            if (remote_copy(j, j->src[i], &ok))
+                break;
+        }
             if (copy_tree(j, j->src[i], j->dest, 0) && hasinfo)
                 copy_tree(j, info, j->dest, 0);
             break;
@@ -567,6 +809,21 @@ static void worker(void)
             set_current(j, j->src[i]);
             if (!Stricmp((STRPTR)dst, (STRPTR)j->src[i]))
                 break;                          /* same place */
+            {
+                BOOL ok;
+                if (remote_copy(j, j->src[i], &ok)) {
+                    char rp[ZPATH_MAX];
+                    ZFtp *f;
+                    if (ok && !j->abort) {
+                        if (url_is_remote(j->src[i])) {
+                            if ((f = job_ftp(j, j->src[i], rp, sizeof(rp))))
+                                delete_remote(j, f, rp, 0);
+                        } else
+                            delete_tree(j, j->src[i], 0);
+                    }
+                    break;
+                }
+            }
             if (Rename((STRPTR)j->src[i], (STRPTR)dst)) {
                 if (hasinfo) {
                     char dinfo[ZPATH_MAX + 8];
@@ -647,6 +904,13 @@ static void worker(void)
             break;
         }
         case OP_DELETE:
+            if (url_is_remote(j->src[i])) {
+                char rp[ZPATH_MAX];
+                ZFtp *f = job_ftp(j, j->src[i], rp, sizeof(rp));
+                if (f) delete_remote(j, f, rp, 0);
+                else j->abort = TRUE;
+                break;
+            }
             if (delete_tree(j, j->src[i], 0) && hasinfo)
                 delete_tree(j, info, 0);
             break;
@@ -660,6 +924,11 @@ static void worker(void)
         arc_close(j->arc);
         j->arc = NULL;
     }
+    if (j->ftp) {
+        ftp_close(j->ftp);
+        j->ftp = NULL;
+    }
+    zsock_close();
 
     Forbid();
     j->finished = TRUE;
@@ -844,6 +1113,19 @@ void fileops_rename(Pane *p)
         gui_message("Zorro", "A name cannot contain \"/\" or \":\".");
         return;
     }
+    if (p->ftp) {
+        pane_remote_path(p, e->name, from, sizeof(from));
+        pane_remote_path(p, name, to, sizeof(to));
+        if (ftp_cmd(p->ftp, "RNFR %s", from) != 350 || ftp_cmd(p->ftp, "RNTO %s", to) / 100 != 2) {
+            char msg[ZPATH_MAX + 128];
+            snprintf(msg, sizeof(msg), "Cannot rename \"%s\":\n%s", e->name, p->ftp->reply);
+            gui_message("Zorro", msg);
+            return;
+        }
+        pane_refresh(p, TRUE);
+        pane_typeahead(p, name);
+        return;
+    }
     path_join(from, sizeof(from), p->path, e->name);
     path_join(to, sizeof(to), p->path, name);
     if (!Rename((STRPTR)from, (STRPTR)to)) {
@@ -869,6 +1151,18 @@ void fileops_mkdir(Pane *p)
     BPTR l;
     if (!gui_ask("Zorro - New Folder", "Folder name:", name, sizeof(name)) || !name[0])
         return;
+    if (p->ftp) {
+        pane_remote_path(p, name, path, sizeof(path));
+        if (ftp_cmd(p->ftp, "MKD %s", path) != 257) {
+            char msg[ZPATH_MAX + 128];
+            snprintf(msg, sizeof(msg), "Cannot create \"%s\":\n%s", name, p->ftp->reply);
+            gui_message("Zorro", msg);
+            return;
+        }
+        pane_refresh(p, TRUE);
+        pane_typeahead(p, name);
+        return;
+    }
     path_join(path, sizeof(path), p->path, name);
     if (!(l = CreateDir((STRPTR)path))) {
         char f[96], msg[ZPATH_MAX + 128];

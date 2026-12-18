@@ -323,6 +323,8 @@ static void load(void)
     xstrlcpy(icomment, e->comment ? (char *)e->comment : "", sizeof(icomment));
     xstrlcpy(isize, e->sizetxt, sizeof(isize));
     xstrlcpy(idate, e->datetxt, sizeof(idate));
+    if (p->arc || p->ftp)
+        goto show;                      /* details only: no local file */
     if (!(e->flags & ZEF_SNIFFED) && e->kind == KIND_FILE)
         sniff_kind(&info, p->path);
 

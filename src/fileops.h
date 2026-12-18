@@ -21,6 +21,7 @@ typedef struct ZJob {
     volatile BOOL  abort, finished;
     int     policy;
     struct ZArc *arc;            /* archive being read (worker side) */
+    struct ZFtp *ftp;            /* server connection (worker side) */
     LONG    rc;                  /* OP_PACK: return code of the packer */
     APTR    buf;
     ULONG   bufsize;

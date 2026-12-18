@@ -1,0 +1,733 @@
+/*
+ * Zorro - networking with any bsdsocket.library stack (Roadshow, AmiTCP,
+ * Miami...), and a small FTP client.
+ *
+ * bsdsocket.library bases belong to the task that opened them, so the
+ * main task and the worker each get their own (zsock_base()).
+ */
+#include <exec/memory.h>
+#include <dos/dos.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/utility.h>
+#include <proto/locale.h>
+#include <string.h>
+#include <stdio.h>
+#include <stdarg.h>
+
+#include "zorro.h"
+#include "net.h"
+
+#define BSDSOCKET_BASE_NAME zsock_base()
+#include <proto/bsdsocket.h>
+#include <sys/ioctl.h>
+#include <sys/filio.h>
+
+/* ------------------------------------------------------------------ */
+/* per-task socket bases                                               */
+
+#define MAXTASKS 4
+static struct { struct Task *task; struct Library *base; } socks[MAXTASKS];
+
+struct Library *zsock_base(void)
+{
+    struct Task *me = FindTask(NULL);
+    int i;
+    for (i = 0; i < MAXTASKS; i++)
+        if (socks[i].task == me)
+            return socks[i].base;
+    return NULL;
+}
+
+BOOL zsock_open(void)
+{
+    struct Task *me = FindTask(NULL);
+    int i, freei = -1;
+    for (i = 0; i < MAXTASKS; i++) {
+        if (socks[i].task == me)
+            return TRUE;
+        if (!socks[i].task && freei < 0)
+            freei = i;
+    }
+    if (freei < 0)
+        return FALSE;
+    if (!(socks[freei].base = OpenLibrary((STRPTR)"bsdsocket.library", 4)))
+        return FALSE;
+    socks[freei].task = me;
+    return TRUE;
+}
+
+void zsock_close(void)
+{
+    struct Task *me = FindTask(NULL);
+    int i;
+    for (i = 0; i < MAXTASKS; i++)
+        if (socks[i].task == me) {
+            CloseLibrary(socks[i].base);
+            socks[i].task = NULL;
+            socks[i].base = NULL;
+        }
+}
+
+/* ------------------------------------------------------------------ */
+/* URLs                                                                */
+
+BOOL url_is_remote(const char *s)
+{
+    return !Strnicmp((STRPTR)s, (STRPTR)"ftp://", 6) || !Strnicmp((STRPTR)s, (STRPTR)"sftp://", 7);
+}
+
+BOOL url_parse(const char *s, ZUrl *u)
+{
+    const char *p, *at, *slash, *colon;
+    memset(u, 0, sizeof(*u));
+    if (!(p = strstr(s, "://")))
+        return FALSE;
+    if (p - s >= (LONG)sizeof(u->scheme))
+        return FALSE;
+    memcpy(u->scheme, s, p - s);
+    u->scheme[p - s] = 0;
+    p += 3;
+    slash = strchr(p, '/');
+    if (!slash)
+        slash = p + strlen(p);
+    /* user[:pass]@ (the last '@' before the path) */
+    at = NULL;
+    {
+        const char *q;
+        for (q = p; q < slash; q++)
+            if (*q == '@') at = q;
+    }
+    if (at) {
+        const char *c = memchr(p, ':', at - p);
+        LONG ul = (c ? c : at) - p;
+        if (ul >= (LONG)sizeof(u->user)) ul = sizeof(u->user) - 1;
+        memcpy(u->user, p, ul);
+        if (c) {
+            LONG pl = at - c - 1;
+            if (pl >= (LONG)sizeof(u->pass)) pl = sizeof(u->pass) - 1;
+            memcpy(u->pass, c + 1, pl);
+        }
+        p = at + 1;
+    }
+    colon = memchr(p, ':', slash - p);
+    {
+        LONG hl = (colon ? colon : slash) - p;
+        if (hl <= 0 || hl >= (LONG)sizeof(u->host))
+            return FALSE;
+        memcpy(u->host, p, hl);
+    }
+    u->port = colon ? atoi(colon + 1) : (!Stricmp(u->scheme, (STRPTR)"sftp") ? 22 : 21);
+    if (*slash)
+        xstrlcpy(u->path, slash, sizeof(u->path));
+    else
+        strcpy(u->path, "/");
+    /* no trailing slash except for the root */
+    {
+        LONG n = strlen(u->path);
+        while (n > 1 && u->path[n - 1] == '/')
+            u->path[--n] = 0;
+    }
+    if (!u->user[0])
+        strcpy(u->user, "anonymous");
+    return TRUE;
+}
+
+void url_format(const ZUrl *u, const char *path, char *out, ULONG len)
+{
+    BOOL defport = u->port == (!Stricmp((STRPTR)u->scheme, (STRPTR)"sftp") ? 22 : 21);
+    char port[8] = "";
+    if (!defport)
+        snprintf(port, sizeof(port), ":%u", (unsigned)u->port);
+    if (!strcmp(u->user, "anonymous"))
+        snprintf(out, len, "%s://%s%s%s", u->scheme, u->host, port, path);
+    else
+        snprintf(out, len, "%s://%s@%s%s%s", u->scheme, u->user, u->host, port, path);
+}
+
+/* ------------------------------------------------------------------ */
+/* sockets with timeouts                                               */
+
+static BOOL wait_sock(LONG s, BOOL forwrite, int secs)
+{
+    fd_set fds;
+    struct timeval tv;
+    ULONG sig = SIGBREAKF_CTRL_C;
+    FD_ZERO(&fds);
+    FD_SET(s, &fds);
+    tv.tv_secs = secs;
+    tv.tv_micro = 0;
+    return WaitSelect(s + 1, forwrite ? NULL : &fds, forwrite ? &fds : NULL, NULL, &tv, &sig) > 0;
+}
+
+static LONG tcp_connect(ULONG addr, UWORD port, char *err, ULONG errlen)
+{
+    struct sockaddr_in sa;
+    LONG s, one = 1, zero = 0;
+
+    if ((s = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+        snprintf(err, errlen, "Cannot create a socket");
+        return -1;
+    }
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_len = sizeof(sa);
+    sa.sin_family = AF_INET;
+    sa.sin_port = port;                 /* m68k is big endian: htons() is a no-op */
+    sa.sin_addr.s_addr = addr;
+    IoctlSocket(s, FIONBIO, (char *)&one);
+    if (connect(s, (struct sockaddr *)&sa, sizeof(sa)) < 0 && Errno() != EINPROGRESS) {
+        snprintf(err, errlen, "Connection refused");
+        CloseSocket(s);
+        return -1;
+    }
+    if (!wait_sock(s, TRUE, NET_TIMEOUT)) {
+        snprintf(err, errlen, "Connection timed out");
+        CloseSocket(s);
+        return -1;
+    }
+    {
+        LONG e = 0, el = sizeof(e);
+        getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &el);
+        if (e) {
+            snprintf(err, errlen, "Connection failed (error %d)", (int)e);
+            CloseSocket(s);
+            return -1;
+        }
+    }
+    IoctlSocket(s, FIONBIO, (char *)&zero);
+    return s;
+}
+
+static ULONG resolve(const char *host)
+{
+    struct hostent *h;
+    ULONG a = inet_addr((STRPTR)host);
+    if (a != INADDR_NONE)
+        return a;
+    if ((h = gethostbyname((STRPTR)host)) && h->h_addr_list[0])
+        return *(ULONG *)h->h_addr_list[0];
+    return INADDR_NONE;
+}
+
+static LONG send_all(LONG s, const void *buf, LONG len)
+{
+    const char *p = buf;
+    while (len > 0) {
+        LONG n;
+        if (!wait_sock(s, TRUE, NET_TIMEOUT))
+            return -1;
+        if ((n = send(s, (APTR)p, len, 0)) <= 0)
+            return -1;
+        p += n;
+        len -= n;
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* FTP control connection                                              */
+
+static int read_line(ZFtp *f, char *line, int max)
+{
+    int n = 0;
+    for (;;) {
+        if (f->rpos >= f->rlen) {
+            if (!wait_sock(f->ctrl, FALSE, NET_TIMEOUT))
+                return -1;
+            f->rlen = recv(f->ctrl, f->rbuf, sizeof(f->rbuf), 0);
+            f->rpos = 0;
+            if (f->rlen <= 0)
+                return -1;
+        }
+        {
+            char c = f->rbuf[f->rpos++];
+            if (c == '\n') {
+                if (n && line[n - 1] == '\r') n--;
+                line[n] = 0;
+                return n;
+            }
+            if (n < max - 1)
+                line[n++] = c;
+        }
+    }
+}
+
+/* read a (possibly multi-line) reply; returns the code */
+static int get_reply(ZFtp *f)
+{
+    char line[512];
+    int code;
+    if (read_line(f, line, sizeof(line)) < 0) {
+        strcpy(f->reply, "Connection lost");
+        return f->code = 0;
+    }
+    code = atoi(line);
+    if (strlen(line) > 3 && line[3] == '-') {
+        char end[5];
+        snprintf(end, sizeof(end), "%.3s ", line);
+        do {
+            if (read_line(f, line, sizeof(line)) < 0) {
+                strcpy(f->reply, "Connection lost");
+                return f->code = 0;
+            }
+        } while (strncmp(line, end, 4));
+    }
+    xstrlcpy(f->reply, line, sizeof(f->reply));
+    return f->code = code;
+}
+
+int ftp_cmd(ZFtp *f, const char *fmt, ...)
+{
+    char buf[ZPATH_MAX + 16];
+    va_list ap;
+    int n;
+    va_start(ap, fmt);
+    n = vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
+    va_end(ap);
+    if (n > (int)sizeof(buf) - 3) n = sizeof(buf) - 3;
+    buf[n++] = '\r';
+    buf[n++] = '\n';
+    DBG("ftp> %.*s", n - 2, buf);
+    if (send_all(f->ctrl, buf, n) < 0) {
+        strcpy(f->reply, "Connection lost");
+        return f->code = 0;
+    }
+    get_reply(f);
+    DBG("ftp< %s", f->reply);
+    return f->code;
+}
+
+ZFtp *ftp_connect(const ZUrl *u, char *err, ULONG errlen)
+{
+    ZFtp *f;
+    ULONG addr;
+    int c;
+
+    if (!zsock_open()) {
+        snprintf(err, errlen, "No TCP/IP stack is running (bsdsocket.library)");
+        return NULL;
+    }
+    if (!(f = AllocVec(sizeof(ZFtp), MEMF_ANY | MEMF_CLEAR)))
+        return NULL;
+    f->url = *u;
+    f->ctrl = -1;
+    if ((addr = resolve(u->host)) == INADDR_NONE) {
+        snprintf(err, errlen, "Unknown host \"%s\"", u->host);
+        goto fail;
+    }
+    f->peer = addr;
+    if ((f->ctrl = tcp_connect(addr, u->port, err, errlen)) < 0)
+        goto fail;
+    if (get_reply(f) != 220) {
+        snprintf(err, errlen, "%s", f->reply);
+        goto fail;
+    }
+    c = ftp_cmd(f, "USER %s", u->user);
+    if (c == 331)
+        c = ftp_cmd(f, "PASS %s", u->pass[0] ? u->pass : (!strcmp(u->user, "anonymous") ? "zorro@amiga" : ""));
+    if (c != 230) {
+        snprintf(err, errlen, "Login failed: %s", f->reply);
+        goto fail;
+    }
+    ftp_cmd(f, "TYPE I");
+    /* does the server speak MLSD (exact sizes and dates)? */
+    if (ftp_cmd(f, "FEAT") == 211) {
+        /* get_reply() keeps only the last line; ask again cheaply */
+        f->mlsd = TRUE;
+    }
+    return f;
+fail:
+    if (f->ctrl >= 0)
+        CloseSocket(f->ctrl);
+    FreeVec(f);
+    return NULL;
+}
+
+void ftp_close(ZFtp *f)
+{
+    if (!f)
+        return;
+    if (f->ctrl >= 0) {
+        ftp_cmd(f, "QUIT");
+        CloseSocket(f->ctrl);
+    }
+    FreeVec(f);
+}
+
+/* open a passive data connection */
+static LONG data_conn(ZFtp *f)
+{
+    char err[64], *p;
+    UWORD port = 0;
+    if (ftp_cmd(f, "EPSV") == 229 && (p = strstr(f->reply, "(|||"))) {
+        port = atoi(p + 4);
+    } else if (f->code && ftp_cmd(f, "PASV") == 227 && (p = strchr(f->reply, '('))) {
+        int h[6];
+        if (sscanf(p + 1, "%d,%d,%d,%d,%d,%d", &h[0], &h[1], &h[2], &h[3], &h[4], &h[5]) == 6)
+            port = (h[4] << 8) | h[5];
+    }
+    if (!port)
+        return -1;
+    /* always the server's address: works behind NAT */
+    return tcp_connect(f->peer, port, err, sizeof(err));
+}
+
+/* ------------------------------------------------------------------ */
+/* listings                                                            */
+
+static const char *months = "JanFebMarAprMayJunJulAugSepOctNovDec";
+
+/* seconds to add to UTC for local time (from Locale prefs) */
+static LONG utc_shift(void)
+{
+    static BOOL done;
+    static LONG shift;
+    if (!done) {
+        struct Locale *loc = OpenLocale(NULL);
+        if (loc) {
+            shift = -loc->loc_GMTOffset * 60;
+            CloseLocale(loc);
+        }
+        done = TRUE;
+    }
+    return shift;
+}
+
+static void set_date_utc(ZEntry *e, int y, int mo, int d, int h, int mi);
+
+static void set_date(ZEntry *e, int y, int mo, int d, int h, int mi)
+{
+    struct ClockData cd;
+    memset(&cd, 0, sizeof(cd));
+    cd.year = y; cd.month = mo; cd.mday = d; cd.hour = h; cd.min = mi;
+    if (y >= 1978 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+        ULONG secs = Date2Amiga(&cd);
+        e->date.ds_Days = secs / 86400;
+        e->date.ds_Minute = (secs % 86400) / 60;
+        e->date.ds_Tick = 0;
+    }
+}
+
+static ZEntry *new_entry(ZListing *l, const char *name, BOOL dir)
+{
+    ZEntry *e;
+    if (!name[0] || !strcmp(name, ".") || !strcmp(name, ".."))
+        return NULL;
+    if (!(e = AllocPooled(l->pool, sizeof(ZEntry))))
+        return NULL;
+    memset(e, 0, sizeof(*e));
+    e->name = pool_strdup(l->pool, name);
+    e->dtype = dir ? ST_USERDIR : ST_FILE;
+    return e;
+}
+
+static BOOL finish_entry(ZListing *l, ZEntry *e)
+{
+    char tmp[32];
+    if (!e || !e->name)
+        return FALSE;
+    e->kind = kind_from_name(e->name, e->dtype, e->prot);
+    if (e->dtype > 0) {
+        e->sizetxt = (STRPTR)"";
+        l->ndirs++;
+    } else {
+        fmt_size(tmp, sizeof(tmp), e->size);
+        e->sizetxt = pool_strdup(l->pool, tmp);
+        l->nfiles++;
+        l->totalsize += e->size;
+    }
+    if (e->date.ds_Days) {
+        fmt_date(tmp, sizeof(tmp), &e->date);
+        e->datetxt = pool_strdup(l->pool, tmp);
+    } else
+        e->datetxt = (STRPTR)"";
+    if (!e->sizetxt || !e->datetxt)
+        return FALSE;
+    if (l->count == l->cap) {
+        ULONG ncap = l->cap ? l->cap * 2 : 128;
+        ZEntry **n = AllocPooled(l->pool, ncap * sizeof(ZEntry *));
+        if (!n) return FALSE;
+        if (l->ent) CopyMemQuick(l->ent, n, l->count * sizeof(ZEntry *));
+        l->ent = n;
+        l->cap = ncap;
+    }
+    l->ent[l->count++] = e;
+    return TRUE;
+}
+
+/* "type=dir;size=123;modify=20261218204244; name" */
+static void parse_mlsd(ZListing *l, char *line)
+{
+    char *name = strstr(line, "; ");
+    char *f;
+    ZEntry *e;
+    BOOL dir = FALSE;
+    ULONG size = 0;
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0;
+    if (!name)
+        return;
+    *name = 0;
+    name += 2;
+    for (f = line; f && *f; ) {
+        char *next = strchr(f, ';');
+        if (next) *next++ = 0;
+        if (!Strnicmp((STRPTR)f, (STRPTR)"type=", 5)) {
+            if (!Stricmp((STRPTR)f + 5, (STRPTR)"cdir") || !Stricmp((STRPTR)f + 5, (STRPTR)"pdir"))
+                return;
+            dir = !Stricmp((STRPTR)f + 5, (STRPTR)"dir");
+        } else if (!Strnicmp((STRPTR)f, (STRPTR)"size=", 5))
+            size = strtoul(f + 5, NULL, 10);
+        else if (!Strnicmp((STRPTR)f, (STRPTR)"modify=", 7))
+            sscanf(f + 7, "%4d%2d%2d%2d%2d", &y, &mo, &d, &h, &mi);
+        f = next;
+    }
+    if ((e = new_entry(l, name, dir))) {
+        e->size = dir ? 0 : size;
+        set_date_utc(e, y, mo, d, h, mi);
+        finish_entry(l, e);
+    }
+}
+
+static void set_date_utc(ZEntry *e, int y, int mo, int d, int h, int mi)
+{
+    LONG secs;
+    set_date(e, y, mo, d, h, mi);
+    if (!e->date.ds_Days)
+        return;
+    secs = e->date.ds_Days * 86400 + e->date.ds_Minute * 60 + utc_shift();
+    if (secs < 0) secs = 0;
+    e->date.ds_Days = secs / 86400;
+    e->date.ds_Minute = (secs % 86400) / 60;
+}
+
+/* unix "drwxr-xr-x 2 u g 4096 Dec 18 20:42 name" or DOS "12-18-26 08:42PM <DIR> name" */
+static void parse_list(ZListing *l, char *line)
+{
+    char perm[16], mon[8], tm[8];
+    int links, day, n = 0;
+    char user[64], group[64];
+    ULONG size;
+    ZEntry *e;
+
+    if (sscanf(line, "%15s %d %63s %63s %u %7s %d %7s %n", perm, &links, user, group,
+               (unsigned *)&size, mon, &day, tm, &n) == 8 && n > 0) {
+        char *name = line + n, *m;
+        BOOL dir = perm[0] == 'd', link = perm[0] == 'l';
+        struct DateStamp now;
+        int y, h = 0, mi = 0, mo;
+        if (link && (m = strstr(name, " -> ")))
+            *m = 0;                     /* show links by their name */
+        m = strstr(months, mon);
+        mo = m ? (m - months) / 3 + 1 : 0;
+        DateStamp(&now);
+        if (strchr(tm, ':')) {
+            struct ClockData cd;
+            Amiga2Date(now.ds_Days * 86400, &cd);
+            y = cd.year;
+            if (mo > cd.month) y--;     /* "Dec 18 20:42" seen in January */
+            sscanf(tm, "%d:%d", &h, &mi);
+        } else
+            y = atoi(tm);
+        if ((e = new_entry(l, name, dir))) {
+            e->size = dir ? 0 : size;
+            set_date(e, y, mo, day, h, mi);
+            finish_entry(l, e);
+        }
+        return;
+    }
+    {
+        int mo, d, y, h, mi;
+        char ap[3], what[32];
+        if (sscanf(line, "%d-%d-%d %d:%d%2s %31s %n", &mo, &d, &y, &h, &mi, ap, what, &n) == 7 && n > 0) {
+            BOOL dir = !strcmp(what, "<DIR>");
+            if ((ap[0] == 'P' || ap[0] == 'p') && h < 12) h += 12;
+            if ((ap[0] == 'A' || ap[0] == 'a') && h == 12) h = 0;
+            if (y < 100) y += y < 70 ? 2000 : 1900;
+            if ((e = new_entry(l, line + n, dir))) {
+                e->size = dir ? 0 : strtoul(what, NULL, 10);
+                set_date(e, y, mo, d, h, mi);
+                finish_entry(l, e);
+            }
+        }
+    }
+}
+
+LONG ftp_list(ZFtp *f, const char *path, ZListing *l)
+{
+    LONG ds;
+    char *buf, line[600];
+    LONG blen = 0, bcap = 8192, n;
+    BOOL mlsd = f->mlsd;
+    int c;
+
+    listing_free(l);
+    if (!(l->pool = CreatePool(MEMF_ANY, 16384, 4096)))
+        return l->error = ERROR_NO_FREE_STORE;
+    if (!(buf = AllocVec(bcap, MEMF_ANY)))
+        return l->error = ERROR_NO_FREE_STORE;
+again:
+    if ((ds = data_conn(f)) < 0) {
+        FreeVec(buf);
+        return l->error = ERROR_OBJECT_NOT_FOUND;
+    }
+    c = mlsd ? ftp_cmd(f, "MLSD %s", path) : ftp_cmd(f, "LIST -a %s", path);
+    if (c != 150 && c != 125) {
+        CloseSocket(ds);
+        if (mlsd && c >= 500 && c != 550) {
+            mlsd = f->mlsd = FALSE;     /* no MLSD: plain LIST */
+            goto again;
+        }
+        FreeVec(buf);
+        return l->error = ERROR_OBJECT_NOT_FOUND;
+    }
+    /* read everything, then parse line by line */
+    for (;;) {
+        if (blen == bcap) {
+            char *nb = AllocVec(bcap * 2, MEMF_ANY);
+            if (!nb) break;
+            CopyMem(buf, nb, blen);
+            FreeVec(buf);
+            buf = nb;
+            bcap *= 2;
+        }
+        if (!wait_sock(ds, FALSE, NET_TIMEOUT))
+            break;
+        if ((n = recv(ds, buf + blen, bcap - blen, 0)) <= 0)
+            break;
+        blen += n;
+    }
+    CloseSocket(ds);
+    get_reply(f);                       /* 226 */
+    {
+        LONG i = 0;
+        while (i < blen) {
+            LONG k = 0;
+            while (i < blen && buf[i] != '\n') {
+                if (buf[i] != '\r' && k < (LONG)sizeof(line) - 1)
+                    line[k++] = buf[i];
+                i++;
+            }
+            i++;
+            line[k] = 0;
+            if (k) {
+                if (mlsd) parse_mlsd(l, line);
+                else parse_list(l, line);
+            }
+        }
+    }
+    FreeVec(buf);
+    return l->error = 0;
+}
+
+BOOL ftp_isdir(ZFtp *f, const char *rpath)
+{
+    char old[ZPATH_MAX] = "/", *q;
+    BOOL d;
+    if (ftp_cmd(f, "PWD") == 257 && (q = strchr(f->reply, '"'))) {
+        char *e = strchr(q + 1, '"');
+        if (e) { *e = 0; xstrlcpy(old, q + 1, sizeof(old)); }
+    }
+    d = ftp_cmd(f, "CWD %s", rpath) == 250;
+    if (d)
+        ftp_cmd(f, "CWD %s", old);
+    return d;
+}
+
+static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL upload,
+                     volatile BOOL *abort, volatile ULONG *bytes)
+{
+    LONG ds, n, err = 0;
+    char *buf;
+    int c;
+
+    if (!(buf = AllocVec(32768, MEMF_ANY)))
+        return ERROR_NO_FREE_STORE;
+    if ((ds = data_conn(f)) < 0) {
+        FreeVec(buf);
+        return ERROR_OBJECT_NOT_FOUND;
+    }
+    c = ftp_cmd(f, "%s %s", cmd, rpath);
+    if (c != 150 && c != 125) {
+        CloseSocket(ds);
+        FreeVec(buf);
+        return c == 550 ? ERROR_OBJECT_NOT_FOUND : ERROR_WRITE_PROTECTED;
+    }
+    if (upload) {
+        while (!*abort && (n = Read(fh, buf, 32768)) > 0) {
+            if (send_all(ds, buf, n) < 0) { err = ERROR_WRITE_PROTECTED; break; }
+            *bytes += n;
+        }
+        if (n < 0) err = IoErr();
+    } else {
+        for (;;) {
+            if (*abort) break;
+            if (!wait_sock(ds, FALSE, NET_TIMEOUT)) { err = ERROR_NOT_A_DOS_DISK; break; }
+            if ((n = recv(ds, buf, 32768, 0)) <= 0) break;
+            if (Write(fh, buf, n) != n) { err = IoErr(); break; }
+            *bytes += n;
+        }
+    }
+    CloseSocket(ds);
+    FreeVec(buf);
+    if (*abort) {
+        ftp_cmd(f, "ABOR");
+        return ERROR_BREAK;
+    }
+    if (get_reply(f) != 226 && f->code != 250 && !err)
+        err = ERROR_WRITE_PROTECTED;
+    return err;
+}
+
+LONG ftp_get(ZFtp *f, const char *rpath, BPTR out, volatile BOOL *abort, volatile ULONG *bytes)
+{
+    return transfer(f, "RETR", rpath, out, FALSE, abort, bytes);
+}
+
+LONG ftp_put(ZFtp *f, const char *rpath, BPTR in, volatile BOOL *abort, volatile ULONG *bytes)
+{
+    return transfer(f, "STOR", rpath, in, TRUE, abort, bytes);
+}
+
+/* ------------------------------------------------------------------ */
+/* passwords given during this session (never written to disk)        */
+
+#define NPASS 8
+static struct { char host[128]; char user[64]; char pass[64]; } pcache[NPASS];
+
+const char *net_pass_get(const ZUrl *u)
+{
+    int i;
+    for (i = 0; i < NPASS; i++)
+        if (pcache[i].host[0] && !Stricmp((STRPTR)pcache[i].host, (STRPTR)u->host) &&
+            !strcmp(pcache[i].user, u->user))
+            return pcache[i].pass;
+    return NULL;
+}
+
+void net_pass_put(const ZUrl *u)
+{
+    static int next;
+    int i;
+    for (i = 0; i < NPASS; i++)
+        if (!Stricmp((STRPTR)pcache[i].host, (STRPTR)u->host) && !strcmp(pcache[i].user, u->user))
+            break;
+    if (i == NPASS)
+        i = next++ % NPASS;
+    xstrlcpy(pcache[i].host, u->host, sizeof(pcache[i].host));
+    xstrlcpy(pcache[i].user, u->user, sizeof(pcache[i].user));
+    xstrlcpy(pcache[i].pass, u->pass, sizeof(pcache[i].pass));
+}
+
+void net_pass_clear(void)
+{
+    memset(pcache, 0, sizeof(pcache));
+}
+
+/* connect using the session password cache; FALSE + err if it fails */
+ZFtp *ftp_open_url(ZUrl *u, char *err, ULONG errlen)
+{
+    const char *pw;
+    if (!u->pass[0] && (pw = net_pass_get(u)))
+        xstrlcpy(u->pass, pw, sizeof(u->pass));
+    return ftp_connect(u, err, errlen);
+}

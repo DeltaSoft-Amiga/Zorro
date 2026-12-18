@@ -19,6 +19,7 @@
 
 #include "zorro.h"
 #include "icons16.h"
+#include "net.h"
 
 #define MAX_PLACES 48
 
@@ -136,7 +137,12 @@ static void collect(void)
                 add_place("Bookmarks", "", -1);
                 first = FALSE;
             }
-            add_place(path_file(line)[0] ? path_file(line) : line, line, ZI_BOOKMARK);
+            if (url_is_remote(line)) {
+                ZUrl u;
+                if (url_parse(line, &u))
+                    add_place(u.host, line, ZI_NETWORK);
+            } else
+                add_place(path_file(line)[0] ? path_file(line) : line, line, ZI_BOOKMARK);
         }
         Close(fh);
     }

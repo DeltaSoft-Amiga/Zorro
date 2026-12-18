@@ -21,6 +21,7 @@
 #include "cmd.h"
 #include "fileops.h"
 #include "archive.h"
+#include "net.h"
 
 static const char vers[] __attribute__((used)) =
     "$VER: Zorro " ZORRO_VERSION " (" ZORRO_DATE ") File manager for AmigaOS 3.2";
@@ -235,6 +236,8 @@ out:
     places_free();
     timer_close();
     arc_unmount_all();
+    zsock_close();
+    net_pass_clear();
     arc_cleanup();
     if (znotifyport) {
         struct Message *m;
