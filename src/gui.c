@@ -154,6 +154,8 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"System",            0, 0, 0, (APTR)CMD_HOME },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Other Pane",        0, 0, 0, (APTR)CMD_SWITCHPANE },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Connect to Server...", (STRPTR)"K", 0, 0, (APTR)CMD_CONNECT },
     {  NM_END,  0, 0, 0, 0, 0 }
 };
 
@@ -364,8 +366,19 @@ void gui_busy(BOOL on)
     }
 }
 
+BOOL zrexx_quiet;           /* errors during ARexx commands don't block */
+char zlasterr[256];
+
 void gui_message(const char *title, const char *text)
 {
+    xstrlcpy(zlasterr, text, sizeof(zlasterr));
+    if (zrexx_quiet) {
+        char *s;
+        for (s = zlasterr; *s; s++)
+            if (*s == '\n') *s = ' ';
+        gui_flash(zlasterr);
+        return;
+    }
     struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)title, (STRPTR)"%s", (STRPTR)"OK" };
     EasyRequest(zwin, &es, NULL, (ULONG)text);
 }
@@ -726,6 +739,12 @@ BOOL gui_command(ULONG cmd)
     case CMD_EXTRACT:    fileops_extract(p); break;
     case CMD_COMPRESS:   fileops_compress(p); break;
     case CMD_OPENWB:     pane_open_wb(p); break;
+    case CMD_CONNECT: {
+        static char url[ZPATH_MAX] = "ftp://";
+        if (gui_ask("Zorro - Connect to Server", "Address (ftp://user@host/path):", url, sizeof(url)) && url[6])
+            pane_go(p, url, TRUE);
+        break;
+    }
     case CMD_SWITCHPANE:
         if (zsplit != SPLIT_NONE) gui_set_active(zactive ^ 1);
         break;
@@ -999,7 +1018,7 @@ BOOL gui_handle(ULONG result, UWORD code)
 /* ------------------------------------------------------------------ */
 /* a small modal text requester                                        */
 
-BOOL gui_ask(const char *title, const char *prompt, char *buf, ULONG len)
+static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG len, BOOL secret)
 {
     Object *wo, *str, *lay;
     struct Window *w;
@@ -1022,6 +1041,7 @@ BOOL gui_ask(const char *title, const char *prompt, char *buf, ULONG len)
                 GA_RelVerify, TRUE,
                 STRINGA_TextVal, (ULONG)buf,
                 STRINGA_MaxChars, len - 1,
+                secret ? STRINGA_HookType : TAG_IGNORE, SHK_PASSWORD,
             End,
             CHILD_Label, LabelObject, LABEL_Text, (ULONG)prompt, End,
             CHILD_MinWidth, 320,
@@ -1077,3 +1097,12 @@ BOOL gui_ask(const char *title, const char *prompt, char *buf, ULONG len)
     return ok;
 }
 
+BOOL gui_ask(const char *title, const char *prompt, char *buf, ULONG len)
+{
+    return ask_common(title, prompt, buf, len, FALSE);
+}
+
+BOOL gui_ask_secret(const char *title, const char *prompt, char *buf, ULONG len)
+{
+    return ask_common(title, prompt, buf, len, TRUE);
+}

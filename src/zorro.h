@@ -96,6 +96,7 @@ typedef struct Pane {
     LONG     cursor, anchor;    /* keyboard cursor and shift-select anchor (row) */
     /* inside an archive: path is "<archive>/<inner>" for display */
     struct ZArc *arc;
+    struct ZFtp *ftp;           /* remote location (path is the URL) */
     char     inner[ZPATH_MAX];
     /* volume information for the status bar */
     char     voltxt[64];
@@ -164,6 +165,7 @@ void   pane_forward(Pane *p);
 void   pane_parent(Pane *p);
 void   pane_open_selected(Pane *p);
 void   pane_open_wb(Pane *p);
+void   pane_remote_path(Pane *p, const char *name, char *out, ULONG len);
 void   pane_attach(Pane *p);
 void   pane_detach(Pane *p);
 void   pane_select_all(Pane *p, BOOL on);
@@ -206,10 +208,13 @@ void   gui_set_active(int pane);
 void   gui_set_split(int mode);
 BOOL   gui_handle(ULONG result, UWORD code);    /* FALSE = quit */
 BOOL   gui_rawkey(UWORD code, UWORD qual);       /* FALSE = quit */
+extern BOOL zrexx_quiet;
+extern char zlasterr[256];
 void   gui_message(const char *title, const char *text);
 void   gui_busy(BOOL on);
 void   gui_flash(const char *msg);          /* short message in the status bar */
 BOOL   gui_ask(const char *title, const char *prompt, char *buf, ULONG len);
+BOOL   gui_ask_secret(const char *title, const char *prompt, char *buf, ULONG len);
 void   gui_job_progress(void);
 ULONG  gui_sigmask(void);
 

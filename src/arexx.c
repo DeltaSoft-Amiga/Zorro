@@ -38,7 +38,7 @@ static const char *cmd_names[CMD_COUNT] = {
     "BACK", "FORWARD", "PARENT", "HOME", "SWITCH",
     "COPY", "CUT", "PASTE", "DELETE", "RENAME", "MKDIR",
     "COPYOTHER", "MOVEOTHER", "ABORT", "PREVIEW",
-    "EXTRACT", "COMPRESS", "OPENWB"
+    "EXTRACT", "COMPRESS", "OPENWB", "CONNECT"
 };
 
 ULONG cmd_from_name(const char *name)
@@ -63,7 +63,10 @@ static Pane *arg_pane(ULONG *arg)
 RXF(rx_go)
 {
     Pane *p = arg_pane((ULONG *)ac->ac_ArgList[1]);
+    zlasterr[0] = 0;
+    zrexx_quiet = TRUE;
     ac->ac_RC = pane_go(p, (STRPTR)ac->ac_ArgList[0], TRUE) ? 0 : 10;
+    zrexx_quiet = FALSE;
 }
 
 RXF(rx_cmd)
@@ -73,6 +76,12 @@ RXF(rx_cmd)
     if (!gui_command(c))
         zquit_request = TRUE;
     ac->ac_RC = 0;
+}
+
+RXF(rx_error)
+{
+    xstrlcpy(rxresult, zlasterr, sizeof(rxresult));
+    ac->ac_Result = rxresult;
 }
 
 RXF(rx_path)
@@ -135,6 +144,7 @@ static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"KEY",    7, (APTR)rx_key,    (STRPTR)"CODE/A/N,QUAL/N", 0, NULL, 0, 0, NULL },
     { (STRPTR)"ACTIVATE", 9, (APTR)rx_activate, NULL,              0, NULL, 0, 0, NULL },
     { (STRPTR)"QUIT",   8, (APTR)rx_quit,   NULL,                    0, NULL, 0, 0, NULL },
+    { (STRPTR)"ERROR",  10, (APTR)rx_error, NULL,                    0, NULL, 0, 0, NULL },
     { NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL }
 };
 
