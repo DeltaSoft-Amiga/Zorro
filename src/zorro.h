@@ -1,0 +1,206 @@
+/*
+ * Zorro - a modern file manager for AmigaOS 3.2+
+ * Shared definitions.
+ */
+#ifndef ZORRO_H
+#define ZORRO_H
+
+#include <exec/types.h>
+#include <exec/lists.h>
+#include <exec/nodes.h>
+#include <dos/dos.h>
+#include <dos/notify.h>
+#include <intuition/intuition.h>
+#include <intuition/classusr.h>
+
+#define ZORRO_NAME     "Zorro"
+#define ZORRO_VERSION  "0.1"
+#define ZORRO_DATE     "18.12.2026"
+
+#define ZPATH_MAX      512
+#define ZNAME_MAX      108
+#define ZHIST_MAX      32
+#define ZPANES         2
+
+/* ------------------------------------------------------------------ */
+/* file kinds (also index the built-in icons through kind_icon())      */
+
+enum {
+    KIND_DIR, KIND_FILE, KIND_TEXT, KIND_IMAGE, KIND_AUDIO, KIND_VIDEO,
+    KIND_ARCHIVE, KIND_DISKIMAGE, KIND_EXEC, KIND_SCRIPT, KIND_LIBRARY,
+    KIND_FONT, KIND_DOCUMENT, KIND_INFO, KIND_LINKDIR,
+    KIND_COUNT
+};
+
+/* ------------------------------------------------------------------ */
+/* one directory entry; everything lives in the listing's memory pool */
+
+#define ZEF_HASINFO   0x01      /* a matching .info exists */
+#define ZEF_SNIFFED   0x02      /* kind refined from file contents */
+#define ZEF_LINK      0x04
+#define ZEF_HIDDEN    0x08      /* hidden by the current filter */
+
+typedef struct ZEntry {
+    STRPTR name;
+    STRPTR comment;             /* NULL if none */
+    STRPTR sizetxt;             /* "12.3 KB" or "" for directories */
+    STRPTR datetxt;             /* "2026-12-18 14:03" */
+    ULONG  size;
+    struct DateStamp date;
+    LONG   dtype;               /* >0 directory, <0 file (ST_ values) */
+    ULONG  prot;
+    UBYTE  kind;
+    UBYTE  flags;
+    UWORD  sortkey;             /* reserved */
+    struct Node *lbnode;        /* listbrowser node (list view) */
+} ZEntry;
+
+/* a directory listing */
+typedef struct ZListing {
+    APTR     pool;
+    ZEntry **ent;               /* all entries, sorted */
+    ULONG    count, cap;
+    ULONG    ndirs, nfiles;
+    ULONG    totalsize;         /* of files, saturating */
+    LONG     error;             /* IoErr() of the last read, 0 = ok */
+} ZListing;
+
+/* ------------------------------------------------------------------ */
+/* panes                                                               */
+
+enum { VIEW_LIST, VIEW_ICONS };
+enum { SORT_NAME, SORT_SIZE, SORT_TYPE, SORT_DATE };
+
+typedef struct Pane {
+    int      id;
+    char     path[ZPATH_MAX];   /* AmigaDOS path, e.g. "SYS:Prefs" */
+    ZListing lst;
+    struct List lbnodes;        /* nodes shown by the listbrowser */
+    Object  *lb;                /* listbrowser gadget */
+    Object  *header;            /* path label above the pane (split) */
+    int      view;
+    int      sortby;
+    BOOL     sortrev;
+    BOOL     showinfo;          /* show .info files */
+    /* history */
+    char    *hist[ZHIST_MAX];
+    int      hcount, hpos;
+    /* change notification */
+    struct NotifyRequest nr;
+    BOOL     notifying;
+    BOOL     dirty;             /* change seen, refresh pending */
+    struct DateStamp ddate;     /* directory date, for polling */
+    ULONG    dirty_since;       /* ticks */
+    /* lazy kind detection progress */
+    ULONG    sniffpos;
+    LONG     cursor, anchor;    /* keyboard cursor and shift-select anchor (row) */
+    /* volume information for the status bar */
+    char     voltxt[64];
+} Pane;
+
+/* split layout */
+enum { SPLIT_NONE, SPLIT_VERT, SPLIT_HORIZ };
+
+/* ------------------------------------------------------------------ */
+/* globals (main.c / gui.c)                                            */
+
+extern struct Screen *zscr;
+extern struct DrawInfo *zdri;
+extern struct Window *zwin;
+extern Object *zwinobj;
+extern Pane    zpane[ZPANES];
+extern int     zactive;         /* index of the active pane */
+extern int     zsplit;          /* SPLIT_xxx */
+extern struct MsgPort *znotifyport;
+extern ULONG   zticks;          /* 50 ms ticks since start */
+
+/* debug log (build with -DZDEBUG): appends to Work:zorro.debug */
+#ifdef ZDEBUG
+void zdbg(const char *fmt, ...);
+#define DBG(...) zdbg(__VA_ARGS__)
+#else
+#define DBG(...) ((void)0)
+#endif
+
+/* util.c */
+void   fmt_size(char *buf, ULONG len, ULONG bytes);
+void   fmt_date(char *buf, ULONG len, const struct DateStamp *ds);
+int    natcmp(const char *a, const char *b);      /* natural, no case */
+STRPTR pool_strdup(APTR pool, const char *s);
+void   path_join(char *dst, ULONG len, const char *dir, const char *name);
+BOOL   path_parent(char *path);                    /* FALSE at root */
+const char *path_file(const char *path);
+BOOL   str_endsi(const char *s, const char *suffix);
+LONG   xstrlcpy(char *d, const char *s, LONG n);
+
+/* dir.c */
+void   listing_init(ZListing *l);
+void   listing_free(ZListing *l);
+LONG   listing_read(ZListing *l, const char *path);
+void   listing_sort(ZListing *l, int by, BOOL rev);
+const char *kind_name(int kind);
+int    kind_from_name(const char *name, LONG dtype, ULONG prot);
+BOOL   sniff_kind(ZEntry *e, const char *dirpath);
+
+/* icons.c */
+BOOL   icons_init(struct Screen *s);
+void   icons_free(void);
+void   icon_draw(struct RastPort *rp, int icon, WORD x, WORD y);
+int    kind_icon(int kind);
+struct Hook *icon_hook(void);
+Object *icon_image(int icon);   /* BOOPSI image for buttons */
+
+/* pane.c */
+void   pane_init(Pane *p, int id);
+void   pane_free(Pane *p);
+BOOL   pane_go(Pane *p, const char *path, BOOL addhist);
+void   pane_refresh(Pane *p, BOOL keepsel);
+void   pane_back(Pane *p);
+void   pane_forward(Pane *p);
+void   pane_parent(Pane *p);
+void   pane_open_selected(Pane *p);
+void   pane_attach(Pane *p);
+void   pane_detach(Pane *p);
+void   pane_select_all(Pane *p, BOOL on);
+ZEntry *pane_cursor(Pane *p);
+void   pane_clicked(Pane *p, BOOL shift);
+void   pane_move_cursor(Pane *p, LONG delta, BOOL extend);
+void   pane_status(Pane *p, char *buf, ULONG len);
+void   pane_notify_start(Pane *p);
+void   pane_notify_stop(Pane *p);
+void   pane_idle(Pane *p);
+void   pane_set_sort(Pane *p, int by);
+void   pane_typeahead(Pane *p, const char *prefix);
+ULONG  pane_selected_count(Pane *p);
+
+void   pane_poll(Pane *p);
+
+/* places.c */
+Object *places_create(void);
+void   places_refresh(void);
+BOOL   places_path(LONG index, char *buf, ULONG len);
+void   places_free(void);
+ULONG  places_volhash(void);
+extern Object *zplaces;
+
+/* gui.c */
+BOOL   gui_open(void);
+void   gui_close(void);
+void   gui_update_location(void);
+void   gui_update_status(void);
+void   gui_set_active(int pane);
+void   gui_set_split(int mode);
+BOOL   gui_handle(ULONG result, UWORD code);    /* FALSE = quit */
+BOOL   gui_rawkey(UWORD code, UWORD qual);       /* FALSE = quit */
+void   gui_message(const char *title, const char *text);
+void   gui_busy(BOOL on);
+ULONG  gui_sigmask(void);
+
+/* arexx.c */
+BOOL   arexx_init(void);
+void   arexx_free(void);
+ULONG  arexx_sigmask(void);
+void   arexx_handle(void);
+extern BOOL zquit_request;
+
+#endif

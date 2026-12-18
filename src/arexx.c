@@ -1,0 +1,174 @@
+/*
+ * Zorro - ARexx port "ZORRO" (also used for automated tests).
+ *
+ *   GO PATH/A,PANE/N     show a location
+ *   CMD NAME/A           run a command by name (see cmd_names)
+ *   PATH PANE/N          RESULT = current path
+ *   STATUS               RESULT = status bar text
+ *   SELECT NAME/A        select an entry by name
+ *   COUNT PANE/N         RESULT = number of shown entries
+ *   KEY CODE/A/N,QUAL/N  simulate a raw key press
+ *   ACTIVATE             bring the window to front and activate it
+ *   QUIT
+ */
+#include <exec/memory.h>
+#include <rexx/storage.h>
+#include <classes/arexx.h>
+#include <reaction/reaction_macros.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/intuition.h>
+#include <proto/arexx.h>
+#include <proto/utility.h>
+#include <string.h>
+#include <stdio.h>
+
+#include "zorro.h"
+#include "cmd.h"
+
+BOOL zquit_request;
+static Object *rxobj;
+static char rxresult[ZPATH_MAX];
+
+static const char *cmd_names[CMD_COUNT] = {
+    "", "OPEN", "LOCATION", "ABOUT", "QUIT", "CLOSE",
+    "SELALL", "SELNONE", "REFRESH", "TOGGLEINFO",
+    "UNSPLIT", "SPLITV", "SPLITH", "SPLIT", "ORIENT",
+    "SORTNAME", "SORTSIZE", "SORTTYPE", "SORTDATE",
+    "BACK", "FORWARD", "PARENT", "HOME", "SWITCH"
+};
+
+ULONG cmd_from_name(const char *name)
+{
+    ULONG i;
+    for (i = 1; i < CMD_COUNT; i++)
+        if (!Stricmp((STRPTR)name, (STRPTR)cmd_names[i]))
+            return i;
+    return CMD_NONE;
+}
+
+#define RXF(name) static void name(register struct ARexxCmd *ac __asm("a0"), \
+                                   register struct RexxMsg *rm __asm("a1"))
+
+static Pane *arg_pane(ULONG *arg)
+{
+    if (arg && *arg < ZPANES)
+        return &zpane[*arg];
+    return &zpane[zactive];
+}
+
+RXF(rx_go)
+{
+    Pane *p = arg_pane((ULONG *)ac->ac_ArgList[1]);
+    ac->ac_RC = pane_go(p, (STRPTR)ac->ac_ArgList[0], TRUE) ? 0 : 10;
+}
+
+RXF(rx_cmd)
+{
+    ULONG c = cmd_from_name((STRPTR)ac->ac_ArgList[0]);
+    if (!c) { ac->ac_RC = 10; return; }
+    if (!gui_command(c))
+        zquit_request = TRUE;
+    ac->ac_RC = 0;
+}
+
+RXF(rx_path)
+{
+    xstrlcpy(rxresult, arg_pane((ULONG *)ac->ac_ArgList[0])->path, sizeof(rxresult));
+    ac->ac_Result = rxresult;
+}
+
+RXF(rx_status)
+{
+    pane_status(&zpane[zactive], rxresult, sizeof(rxresult));
+    ac->ac_Result = rxresult;
+}
+
+RXF(rx_select)
+{
+    pane_typeahead(&zpane[zactive], (STRPTR)ac->ac_ArgList[0]);
+    gui_update_status();
+}
+
+RXF(rx_count)
+{
+    Pane *p = arg_pane((ULONG *)ac->ac_ArgList[0]);
+    struct Node *n;
+    ULONG c = 0;
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ)
+        c++;
+    snprintf(rxresult, sizeof(rxresult), "%u", c);
+    ac->ac_Result = rxresult;
+}
+
+RXF(rx_key)
+{
+    LONG code = *(LONG *)ac->ac_ArgList[0];
+    LONG qual = ac->ac_ArgList[1] ? *(LONG *)ac->ac_ArgList[1] : 0;
+    if (!gui_rawkey((UWORD)code, (UWORD)qual))
+        zquit_request = TRUE;
+}
+
+RXF(rx_activate)
+{
+    if (zwin) {
+        WindowToFront(zwin);
+        ActivateWindow(zwin);
+    }
+}
+
+RXF(rx_quit)
+{
+    zquit_request = TRUE;
+}
+
+static struct ARexxCmd rxcmds[] = {
+    { (STRPTR)"GO",     1, (APTR)rx_go,     (STRPTR)"PATH/A,PANE/N", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"CMD",    2, (APTR)rx_cmd,    (STRPTR)"NAME/A",        0, NULL, 0, 0, NULL },
+    { (STRPTR)"PATH",   3, (APTR)rx_path,   (STRPTR)"PANE/N",        0, NULL, 0, 0, NULL },
+    { (STRPTR)"STATUS", 4, (APTR)rx_status, NULL,                    0, NULL, 0, 0, NULL },
+    { (STRPTR)"SELECT", 5, (APTR)rx_select, (STRPTR)"NAME/A",        0, NULL, 0, 0, NULL },
+    { (STRPTR)"COUNT",  6, (APTR)rx_count,  (STRPTR)"PANE/N",        0, NULL, 0, 0, NULL },
+    { (STRPTR)"KEY",    7, (APTR)rx_key,    (STRPTR)"CODE/A/N,QUAL/N", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"ACTIVATE", 9, (APTR)rx_activate, NULL,              0, NULL, 0, 0, NULL },
+    { (STRPTR)"QUIT",   8, (APTR)rx_quit,   NULL,                    0, NULL, 0, 0, NULL },
+    { NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL }
+};
+
+BOOL arexx_init(void)
+{
+    /* "ZORRO" for the first instance, "ZORRO.1", "ZORRO.2"... after that */
+    rxobj = ARexxObject,
+        AREXX_HostName, (ULONG)"ZORRO",
+        AREXX_Commands, (ULONG)rxcmds,
+        AREXX_NoSlot, TRUE,
+    End;
+    if (!rxobj)
+        rxobj = ARexxObject,
+            AREXX_HostName, (ULONG)"ZORRO",
+            AREXX_Commands, (ULONG)rxcmds,
+        End;
+    return rxobj != NULL;
+}
+
+void arexx_free(void)
+{
+    if (rxobj) {
+        DisposeObject(rxobj);
+        rxobj = NULL;
+    }
+}
+
+ULONG arexx_sigmask(void)
+{
+    ULONG sig = 0;
+    if (rxobj)
+        GetAttr(AREXX_SigMask, rxobj, &sig);
+    return sig;
+}
+
+void arexx_handle(void)
+{
+    if (rxobj)
+        RA_HandleRexx(rxobj);
+}
