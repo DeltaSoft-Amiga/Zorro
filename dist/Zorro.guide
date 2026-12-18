@@ -1,0 +1,166 @@
+@database Zorro.guide
+@$VER: Zorro.guide 0.2 (18.12.2026)
+@author "Zorro"
+@wordwrap
+@node Main "Zorro"
+
+                    @{b}Zorro 0.2@{ub}
+       A modern file manager for AmigaOS 3.2
+
+   @{" Introduction       " link Intro}
+   @{" Requirements       " link Requirements}
+   @{" Installation       " link Install}
+   @{" Using Zorro        " link Using}
+   @{" Keyboard           " link Keys}
+   @{" Archives and disks " link Archives}
+   @{" FTP and SFTP       " link Network}
+   @{" ARexx              " link ARexx}
+   @{" Settings           " link Settings}
+   @{" History            " link History}
+@endnode
+
+@node Intro "Introduction"
+@{b}Introduction@{ub}
+
+Zorro is a light file manager in the spirit of modern desktops: one window, a list or icon view, an optional second pane side by side or top/bottom, a sidebar with places, drives and bookmarks, previews of pictures and text, archives that open like folders, and FTP/SFTP servers that work like drives.
+
+All files are shown, also those without a .info icon; in the icon view they get the system's default icon for their type.
+
+Copying, moving and deleting run in the background: the window stays usable, and the progress is shown in the status bar (Esc stops the job).
+@endnode
+
+@node Requirements "Requirements"
+@{b}Requirements@{ub}
+
+  - AmigaOS 3.2 or newer, 68020 or better (PiStorm, accelerators, UAE)
+  - ReAction classes of AmigaOS 3.2
+
+Optional:
+  - xadmaster.library 12+ : open LhA, Zip, LZX, RAR, tar, gzip... archives
+  - C:DAControl (3.2)     : open ADF/HDF disk images
+  - C:LhA, C:Zip          : create archives
+  - a TCP/IP stack with bsdsocket.library (Roadshow, AmiTCP, Miami...) : FTP
+  - AmiSSL 5              : SFTP
+@endnode
+
+@node Install "Installation"
+@{b}Installation@{ub}
+
+Double-click "Install-Zorro" and choose a drawer (SYS:Utilities by default). The installer copies Zorro, its icon and this manual, and tells you which optional parts are missing.
+
+To install by hand, copy Zorro, Zorro.info and Zorro.guide anywhere.
+@endnode
+
+@node Using "Using Zorro"
+@{b}Using Zorro@{ub}
+
+Double-click a folder to open it, a file to open it with its Workbench tool (Shift+Enter: always through Workbench). Type a path or an address in the location field and press Enter.
+
+The toolbar has Back, Forward, Parent, System and Reload; on the right the split, list, icon and "show .info files" buttons.
+
+@{b}Split view@{ub}: F3 splits and unsplits; Ctrl+F3 switches between side by side and top/bottom. Tab moves to the other pane. Shift+F5 copies and Shift+F6 moves the selection to the other pane.
+
+@{b}Preview@{ub} (Ctrl+P) shows the details of the file under the cursor, pictures (through datatypes, scaled) and the start of text files.
+
+@{b}Bookmarks@{ub}: one path or address per line in ENVARC:Zorro/Bookmarks.
+@endnode
+
+@node Keys "Keyboard"
+@{b}Keyboard@{ub}
+
+  Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste files
+  Del                       delete (asks first)
+  F2                        rename
+  Ctrl+Shift+N              new folder
+  Ctrl+A                    select all       Esc  select none / stop job
+  Ctrl+1 / Ctrl+2           list view / icon view
+  Ctrl+H                    show .info files
+  Ctrl+P                    preview panel
+  Ctrl+L                    edit the location
+  Ctrl+K                    connect to a server
+  F5 or Ctrl+R              reload
+  F3 / Ctrl+F3              split / orientation
+  Tab                       other pane
+  Return                    open        Shift+Return  open with Workbench
+  Backspace or Alt+Up       parent folder
+  Alt+Left / Alt+Right      back / forward
+  Alt+Home                  SYS:
+  Arrows, PgUp, PgDn, Home, End   move (Shift extends the selection)
+  letters                   jump to the first name starting with them
+  Ctrl+W                    close        Alt+F4 / Ctrl+Q  quit
+  F1                        about
+@endnode
+
+@node Archives "Archives and disk images"
+@{b}Archives and disk images@{ub}
+
+Double-click an archive to browse it like a folder (read-only). Copy files out of it with Copy/Paste or Shift+F5; double-clicking a file inside extracts it to T:Zorro and opens it.
+
+Edit/Extract Here unpacks the selected archives into a folder named after each one. Edit/Compress... packs the selection into a new .lha or .zip.
+
+ADF and HDF images are mounted read-only as DA9: (DA8:...) with DAControl and shown in Devices; they are ejected when Zorro quits.
+@endnode
+
+@node Network "FTP and SFTP"
+@{b}FTP and SFTP@{ub}
+
+Type an address in the location field or use Go/Connect to Server (Ctrl+K):
+
+  ftp://user@host/path       ftp://host  (anonymous)
+  sftp://user@host:22/path
+
+Zorro asks for the password when needed and keeps it in memory until it quits; passwords are never written to disk. Servers can be bookmarked without the password.
+
+SFTP checks the identity of the server: the first time, Zorro shows the key's SHA256 fingerprint and remembers it in ENVARC:Zorro/known_hosts when you trust it. If the key of a known server changes, Zorro refuses to connect.
+
+Keys: put id_ed25519, id_ecdsa or id_rsa (OpenSSH format) into ENVARC:Zorro/ssh/; the password you give is then used as the key's passphrase.
+
+Server times are shown in local time using the time zone of the Locale prefs. If that is not set, put the offset from UTC in minutes into ENV:Zorro/UTCOffset (for example 120 for Greece in winter).
+@endnode
+
+@node ARexx "ARexx"
+@{b}ARexx@{ub}
+
+Port: ZORRO
+
+  GO PATH/A,PANE/N    open a folder, archive or address
+  CMD NAME/A          run a command: OPEN, COPY, CUT, PASTE, DELETE,
+                      RENAME, MKDIR, COPYOTHER, MOVEOTHER, EXTRACT,
+                      COMPRESS, REFRESH, SPLIT, SPLITV, SPLITH, UNSPLIT,
+                      ORIENT, VIEWLIST, VIEWICONS, PREVIEW, BACK,
+                      FORWARD, PARENT, HOME, SWITCH, SELALL, SELNONE,
+                      SORTNAME, SORTSIZE, SORTTYPE, SORTDATE, CONNECT,
+                      OPENWB, TOGGLEINFO, ABORT, ABOUT, CLOSE, QUIT
+  PATH PANE/N         returns the folder of a pane
+  STATUS              returns the status bar text
+  COUNT PANE/N        returns the number of entries
+  SELECT NAME/A       moves the cursor to a name (quote it: 'SELECT x')
+  ERROR               returns the last error of GO
+  ACTIVATE            brings the window to front
+  QUIT
+
+Example:
+  /* */
+  options results
+  address ZORRO
+  'GO Work:'
+  'STATUS'
+  say result
+@endnode
+
+@node Settings "Settings"
+@{b}Settings@{ub}
+
+Zorro remembers its window, the split, the view of each pane, sorting, the preview panel and the last folders in ENVARC:Zorro/Zorro.prefs. Delete that file to start afresh.
+
+Start options (Shell or tool types): PATH (a folder to open) and SPLIT.
+@endnode
+
+@node History "History"
+@{b}History@{ub}
+
+0.2 (18.12.2026)
+  - icon view, archives, disk images, FTP, SFTP, settings
+0.1
+  - first version: list view, split panes, keyboard, ARexx
+@endnode

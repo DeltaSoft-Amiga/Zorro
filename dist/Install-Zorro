@@ -1,0 +1,47 @@
+; $VER: Install-Zorro 0.2 (18.12.2026)
+; Installer script for Zorro, a file manager for AmigaOS 3.2+
+
+(set @app-name "Zorro")
+
+(if (< (/ (getversion "intuition.library" (resident)) 65536) 47)
+    (abort "Zorro needs AmigaOS 3.2 or newer."))
+
+(welcome "Welcome to the installation of Zorro 0.2, a modern file manager for AmigaOS 3.2.")
+
+(set #dest
+    (askdir
+        (prompt "Where should Zorro be installed?\n(a drawer named \"Zorro\" is not created)")
+        (help @askdir-help)
+        (default "SYS:Utilities")))
+(set @default-dest #dest)
+
+(copyfiles
+    (prompt "Copying Zorro")
+    (help @copyfiles-help)
+    (source "Zorro")
+    (dest #dest)
+    (infos))
+
+(copyfiles
+    (prompt "Copying the manual")
+    (help @copyfiles-help)
+    (source "Zorro.guide")
+    (dest #dest)
+    (infos))
+
+(makedir "ENVARC:Zorro" (safe))
+(makedir "ENVARC:Zorro/ssh" (safe))
+
+(set #notes "")
+(if (not (exists "LIBS:xadmaster.library"))
+    (set #notes (cat #notes "\n- xadmaster.library (Aminet: util/arc/xadmaster) lets Zorro open LhA, Zip, LZX, RAR, tar and other archives.")))
+(if (not (exists "C:DAControl"))
+    (set #notes (cat #notes "\n- C:DAControl (AmigaOS 3.2) is needed to open ADF/HDF disk images.")))
+(if (not (exists "LIBS:amisslmaster.library"))
+    (set #notes (cat #notes "\n- AmiSSL 5 (Aminet: util/libs/AmiSSL-v5-OS3) is needed for SFTP.")))
+(if (not (exists "C:LhA"))
+    (set #notes (cat #notes "\n- C:LhA is needed to create .lha archives.")))
+(if (<> #notes "")
+    (message (cat "Zorro is installed. Optional parts that are missing:\n" #notes)))
+
+(exit "Zorro is installed. Open it from " #dest ".")

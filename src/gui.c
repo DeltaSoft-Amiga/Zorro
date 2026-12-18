@@ -961,6 +961,7 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         case 'r': return gui_command(CMD_REFRESH);
         case 'q': return gui_command(CMD_QUIT);
         case 'w': return gui_command(CMD_CLOSE);
+        case 'k': return gui_command(CMD_CONNECT);
         case '1': return gui_command(CMD_VIEW_LIST);
         case '2': return gui_command(CMD_VIEW_ICONS);
         }
