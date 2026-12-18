@@ -8,10 +8,12 @@
 - Preview για εικόνες (datatypes) και κείμενο, ARexx port ZORRO, ρυθμίσεις στο ENVARC:Zorro/Zorro.prefs
 - Εικονίδιο προγράμματος (dist/Zorro.info)
 
+- Πακέτο διανομής release/Zorro-0.2.lha (release build χωρίς debug, Install-Zorro, Zorro.guide, εικονίδια): ο Installer δοκιμάστηκε στο Zorro-Test, εγκατάσταση στο SYS:Utilities, και το Zorro.guide ανοίγει στο MultiView
+
 ## Εκκρεμεί
-- Installer script (Install-Zorro), Zorro.guide, catalogs
-- Release build χωρίς ZDEBUG και πακέτο .lha
+- Catalogs και μεταφράσεις (π.χ. ελληνικά)
 - Μετρήσεις απόδοσης / assembly
+- Μερικά εικονίδια του συστήματος (Clock, MultiView, Printer) εμφανίζονται ως τελεία: το ίδιο φαίνεται και στο dock του Workbench, θέλει έλεγχο
 - Εγκατάσταση στο WorkBenchP32 μαζί με τον χρήστη
 
 ## Σημειώσεις
