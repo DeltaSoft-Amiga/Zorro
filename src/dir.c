@@ -7,6 +7,7 @@
 #include <dos/exall.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
+#include <proto/icon.h>
 #include <proto/utility.h>
 #include <string.h>
 
@@ -203,6 +204,10 @@ void listing_init(ZListing *l)
 
 void listing_free(ZListing *l)
 {
+    ULONG i;
+    for (i = 0; i < l->count; i++)
+        if (l->ent[i]->icon)
+            FreeDiskObject(l->ent[i]->icon);
     if (l->pool)
         DeletePool(l->pool);
     memset(l, 0, sizeof(*l));

@@ -39,6 +39,7 @@ enum {
 #define ZEF_SNIFFED   0x02      /* kind refined from file contents */
 #define ZEF_LINK      0x04
 #define ZEF_HIDDEN    0x08      /* hidden by the current filter */
+#define ZEF_ICONTRIED 0x10      /* icon view tried to load its .info */
 
 typedef struct ZEntry {
     STRPTR name;
@@ -53,6 +54,7 @@ typedef struct ZEntry {
     UBYTE  flags;
     UWORD  sortkey;             /* reserved */
     struct Node *lbnode;        /* listbrowser node (list view) */
+    struct DiskObject *icon;    /* its .info, loaded by the icon view */
 } ZEntry;
 
 /* a directory listing */
@@ -76,7 +78,9 @@ typedef struct Pane {
     char     path[ZPATH_MAX];   /* AmigaDOS path, e.g. "SYS:Prefs" */
     ZListing lst;
     struct List lbnodes;        /* nodes shown by the listbrowser */
-    Object  *lb;                /* listbrowser gadget */
+    Object  *lb;                /* listbrowser gadget (list view) */
+    Object  *grid;              /* icon gadget (icon view) */
+    Object  *gscroll;           /* its scroller */
     Object  *header;            /* path label above the pane (split) */
     int      view;
     int      sortby;
@@ -152,6 +156,21 @@ void   icons_free(void);
 void   icon_draw(struct RastPort *rp, int icon, WORD x, WORD y);
 void   icon_draw_scaled(struct RastPort *rp, int icon, WORD x, WORD y, int scale);
 int    kind_icon(int kind);
+
+/* grid.c (icon view) */
+BOOL   grid_init(void);
+void   grid_cleanup(void);
+Object *grid_create(Pane *p, ULONG id);
+void   grid_reload(Pane *p, BOOL totop);
+void   grid_redraw(Pane *p);
+void   grid_show(Pane *p, LONG idx);
+void   grid_scroll(Pane *p, LONG rows);
+void   grid_scroll_to(Pane *p, LONG top);
+LONG   grid_cols(Pane *p);
+LONG   grid_page(Pane *p);
+LONG   grid_last_click(Pane *p, UWORD *qual, BOOL *dbl);
+BOOL   grid_idle(Pane *p);
+void   pane_grid_click(Pane *p);
 struct Hook *icon_hook(void);
 Object *icon_image(int icon);   /* BOOPSI image for buttons */
 

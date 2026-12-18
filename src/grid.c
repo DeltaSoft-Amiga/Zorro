@@ -1,0 +1,507 @@
+/*
+ * Zorro - icon view: a BOOPSI gadget that shows the pane's entries as a
+ * grid of Workbench icons with labels.
+ *
+ * The selection model is the pane's listbrowser node list (LBNA_Selected),
+ * the same one the list view uses, so every command works unchanged.
+ *
+ * Icons: the object's own .info when there is one (loaded lazily, a few
+ * per tick, for the visible cells); otherwise the system's default icon
+ * for its kind (ENV:Sys/def_picture.info, def_archive.info, ... through
+ * icon.library), falling back to Zorro's own scaled icons.
+ *
+ * Clicks arrive in GM_GOACTIVE on the input.device task: the gadget only
+ * records them and ends with GMR_VERIFY; the main task does the rest when
+ * the GADGETUP arrives (grid_event()).
+ */
+#include <exec/memory.h>
+#include <intuition/intuition.h>
+#include <intuition/classes.h>
+#include <intuition/classusr.h>
+#include <intuition/gadgetclass.h>
+#include <intuition/cghooks.h>
+#include <intuition/imageclass.h>
+#include <graphics/gfxmacros.h>
+#include <workbench/workbench.h>
+#include <workbench/icon.h>
+#include <devices/inputevent.h>
+#include <proto/exec.h>
+#include <proto/intuition.h>
+#include <proto/graphics.h>
+#include <proto/icon.h>
+#include <proto/utility.h>
+#include <proto/listbrowser.h>
+#include <gadgets/listbrowser.h>
+#include <gadgets/scroller.h>
+#include <clib/alib_protos.h>
+#include <string.h>
+#include <stdio.h>
+
+#include "zorro.h"
+#include "icons16.h"
+
+#define GRIDA_Pane   (TAG_USER + 0x5A0001)
+#define CELL_W       92
+#define ICON_H       52
+#define MAX_PER_TICK 4
+
+typedef struct GridState {
+    struct Node **nodes;
+    LONG   count, cap;
+    LONG   top;                        /* first visible row */
+    /* the last click, written by the input.device task */
+    volatile LONG  click_idx;
+    volatile UWORD click_qual;
+    volatile BOOL  click_dbl;
+    ULONG  lsecs, lmics;
+    LONG   lidx;
+} GridState;
+
+static GridState gs[ZPANES];
+static Class *gridclass;
+
+struct GridInst { int pane; };
+
+/* ------------------------------------------------------------------ */
+/* default icons                                                       */
+
+static const char *defname[KIND_COUNT] = {
+    "drawer", "project", "ascii", "picture", "sound", "video",
+    "archive", "adf", "tool", "script", "library",
+    "font", "pdf", "project", "drawer"
+};
+static struct DiskObject *defobj[KIND_COUNT];
+static BOOL deftried[KIND_COUNT];
+
+static struct DiskObject *default_icon(int kind)
+{
+    struct Screen *scr = zwin ? zwin->WScreen : NULL;
+    if (kind < 0 || kind >= KIND_COUNT)
+        kind = KIND_FILE;
+    if (!deftried[kind]) {
+        deftried[kind] = TRUE;
+        defobj[kind] = GetIconTags(NULL,
+                                   ICONGETA_GetDefaultName, (ULONG)defname[kind],
+                                   ICONGETA_Screen, (ULONG)scr,
+                                   TAG_DONE);
+        if (!defobj[kind]) {
+            LONG t = (kind == KIND_DIR || kind == KIND_LINKDIR) ? WBDRAWER :
+                     kind == KIND_EXEC ? WBTOOL : WBPROJECT;
+            defobj[kind] = GetIconTags(NULL,
+                                       ICONGETA_GetDefaultType, t,
+                                       ICONGETA_Screen, (ULONG)scr,
+                                       TAG_DONE);
+        }
+    }
+    return defobj[kind];
+}
+
+/* ------------------------------------------------------------------ */
+/* geometry                                                            */
+
+static WORD cell_h(struct TextFont *tf)
+{
+    return ICON_H + (tf ? tf->tf_YSize : 8) + 8;
+}
+
+static LONG cols_of(struct Gadget *g)
+{
+    LONG c = g->Width / CELL_W;
+    return c > 0 ? c : 1;
+}
+
+static LONG rows_of(struct Gadget *g, struct TextFont *tf)
+{
+    LONG r = g->Height / cell_h(tf);
+    return r > 0 ? r : 1;
+}
+
+static struct TextFont *gfont(void)
+{
+    return zwin ? zwin->RPort->Font : NULL;
+}
+
+/* ------------------------------------------------------------------ */
+/* drawing                                                             */
+
+static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
+                      LONG idx, WORD x, WORD y, WORD ch, BOOL cursor)
+{
+    struct Node *n = s->nodes[idx];
+    ZEntry *e = NULL;
+    ULONG sel = 0;
+    struct DiskObject *dob;
+    struct Rectangle r;
+    char label[64];
+    struct TextExtent te;
+    LONG fit, len;
+    WORD tx, ty, tw;
+    UWORD *pens = dri->dri_Pens;
+    struct TextFont *tf = rp->Font;
+
+    GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, LBNA_Selected, (ULONG)&sel, TAG_DONE);
+    if (!e)
+        return;
+
+    SetAPen(rp, pens[BACKGROUNDPEN]);
+    RectFill(rp, x, y, x + CELL_W - 1, y + ch - 1);
+
+    dob = e->icon ? e->icon : default_icon(e->kind);
+    if (dob && GetIconRectangle(rp, dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
+        WORD iw = r.MaxX - r.MinX + 1, ih = r.MaxY - r.MinY + 1;
+        WORD ix = x + (CELL_W - iw) / 2, iy = y + 2 + (ih < ICON_H ? ICON_H - ih : 0);
+        DrawIconState(rp, dob, NULL, ix - r.MinX, iy - r.MinY,
+                      sel ? IDS_SELECTED : IDS_NORMAL,
+                      ICONDRAWA_Frameless, TRUE,
+                      ICONDRAWA_Borderless, TRUE,
+                      ICONDRAWA_EraseBackground, FALSE,
+                      ICONDRAWA_DrawInfo, (ULONG)dri,
+                      TAG_DONE);
+    } else {
+        /* our own 16px icons, doubled */
+        icon_draw_scaled(rp, kind_icon(e->kind), x + (CELL_W - 32) / 2, y + 2 + ICON_H - 34, 2);
+    }
+
+    /* the label, shortened to the cell */
+    len = strlen(e->name);
+    fit = TextFit(rp, e->name, len, &te, NULL, 1, CELL_W - 6, tf->tf_YSize + 1);
+    if (fit < len && fit > 2) {
+        xstrlcpy(label, e->name, fit - 1 < (LONG)sizeof(label) ? fit - 1 : sizeof(label));
+        strcat(label, "..");
+        fit = TextFit(rp, label, strlen(label), &te, NULL, 1, CELL_W - 6, tf->tf_YSize + 1);
+    } else
+        xstrlcpy(label, e->name, sizeof(label));
+    tw = TextLength(rp, label, fit);
+    tx = x + (CELL_W - tw) / 2;
+    ty = y + ICON_H + 4;
+    if (sel) {
+        SetAPen(rp, pens[FILLPEN]);
+        RectFill(rp, tx - 2, ty - 1, tx + tw + 1, ty + tf->tf_YSize);
+        SetAPen(rp, pens[FILLTEXTPEN]);
+    } else
+        SetAPen(rp, pens[TEXTPEN]);
+    SetDrMd(rp, JAM1);
+    Move(rp, tx, ty + tf->tf_Baseline);
+    Text(rp, label, fit);
+    if (cursor) {
+        SetAPen(rp, pens[sel ? FILLTEXTPEN : TEXTPEN]);
+        SetDrPt(rp, 0xAAAA);
+        Move(rp, tx - 3, ty - 2);
+        Draw(rp, tx + tw + 2, ty - 2);
+        Draw(rp, tx + tw + 2, ty + tf->tf_YSize + 1);
+        Draw(rp, tx - 3, ty + tf->tf_YSize + 1);
+        Draw(rp, tx - 3, ty - 2);
+        SetDrPt(rp, 0xFFFF);
+    }
+}
+
+static void render(struct Gadget *g, struct RastPort *rp, struct DrawInfo *dri, int pane)
+{
+    GridState *s = &gs[pane];
+    Pane *p = &zpane[pane];
+    struct TextFont *tf = rp->Font;
+    WORD ch = cell_h(tf);
+    LONG cols = cols_of(g), rows = rows_of(g, tf);
+    LONG i, first = s->top * cols, last = (s->top + rows) * cols;
+    WORD x0 = g->LeftEdge, y0 = g->TopEdge;
+    WORD pad = (g->Width - cols * CELL_W) / 2;
+
+    SetAPen(rp, dri->dri_Pens[BACKGROUNDPEN]);
+    RectFill(rp, x0, y0, x0 + g->Width - 1, y0 + g->Height - 1);
+    for (i = first; i < last && i < s->count; i++) {
+        LONG c = (i - first) % cols, r = (i - first) / cols;
+        draw_cell(rp, dri, s, i, x0 + pad + c * CELL_W, y0 + r * ch, ch,
+                  i == p->cursor && pane == zactive);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* the class                                                           */
+
+static ULONG grid_dispatch(register Class *cl __asm("a0"), register Object *o __asm("a2"),
+                           register Msg msg __asm("a1"))
+{
+    struct Gadget *g = (struct Gadget *)o;
+    struct GridInst *gi;
+
+    switch (msg->MethodID) {
+    case OM_NEW: {
+        Object *n = (Object *)DoSuperMethodA(cl, o, msg);
+        if (n) {
+            gi = INST_DATA(cl, n);
+            gi->pane = GetTagData(GRIDA_Pane, 0, ((struct opSet *)msg)->ops_AttrList);
+        }
+        return (ULONG)n;
+    }
+    case GM_DOMAIN: {
+        struct gpDomain *d = (struct gpDomain *)msg;
+        d->gpd_Domain.Left = d->gpd_Domain.Top = 0;
+        if (d->gpd_Which == GDOMAIN_MINIMUM) {
+            d->gpd_Domain.Width = CELL_W + 4;
+            d->gpd_Domain.Height = 80;
+        } else if (d->gpd_Which == GDOMAIN_MAXIMUM) {
+            d->gpd_Domain.Width = d->gpd_Domain.Height = 0x7FFF;
+        } else {
+            d->gpd_Domain.Width = CELL_W * 4;
+            d->gpd_Domain.Height = 240;
+        }
+        return 1;
+    }
+    case GM_RENDER: {
+        struct gpRender *r = (struct gpRender *)msg;
+        gi = INST_DATA(cl, o);
+        struct Window *w = r->gpr_GInfo ? r->gpr_GInfo->gi_Window : NULL;
+        /* the layout may render before it has placed us: not inside the
+         * window's borders yet means not laid out */
+        if (r->gpr_RPort && w && g->Width > 0 && g->Height > 0 &&
+            g->TopEdge >= w->BorderTop && g->LeftEdge >= w->BorderLeft &&
+            g->TopEdge + g->Height <= w->Height - w->BorderBottom)
+            render(g, r->gpr_RPort, r->gpr_GInfo->gi_DrInfo, gi->pane);
+        return 0;
+    }
+    case GM_HITTEST:
+        return GMR_GADGETHIT;
+    case GM_GOACTIVE: {
+        struct gpInput *in = (struct gpInput *)msg;
+        struct InputEvent *ie = in->gpi_IEvent;
+        GridState *s;
+        LONG idx = -1, cols, rows, c, r;
+        WORD ch, pad;
+        gi = INST_DATA(cl, o);
+        s = &gs[gi->pane];
+        if (!ie || ie->ie_Class != IECLASS_RAWMOUSE)
+            return GMR_NOREUSE;
+        ch = cell_h(in->gpi_GInfo->gi_RastPort ? in->gpi_GInfo->gi_RastPort->Font : gfont());
+        cols = cols_of(g);
+        rows = rows_of(g, gfont());
+        pad = (g->Width - cols * CELL_W) / 2;
+        c = (in->gpi_Mouse.X - pad) / CELL_W;
+        r = in->gpi_Mouse.Y / ch;
+        if (in->gpi_Mouse.X >= pad && c < cols && r < rows) {
+            idx = (s->top + r) * cols + c;
+            if (idx >= s->count)
+                idx = -1;
+        }
+        s->click_dbl = idx >= 0 && idx == s->lidx &&
+                       DoubleClick(s->lsecs, s->lmics, ie->ie_TimeStamp.tv_secs, ie->ie_TimeStamp.tv_micro);
+        s->lsecs = ie->ie_TimeStamp.tv_secs;
+        s->lmics = ie->ie_TimeStamp.tv_micro;
+        s->lidx = s->click_dbl ? -1 : idx;
+        s->click_idx = idx;
+        s->click_qual = ie->ie_Qualifier;
+        *in->gpi_Termination = (UWORD)(idx & 0xFFFF);
+        return GMR_NOREUSE | GMR_VERIFY;
+    }
+    case GM_HANDLEINPUT:
+        return GMR_NOREUSE;
+    case GM_GOINACTIVE:
+        return 0;
+    }
+    return DoSuperMethodA(cl, o, msg);
+}
+
+/* ------------------------------------------------------------------ */
+/* main task side                                                      */
+
+BOOL grid_init(void)
+{
+    if (gridclass)
+        return TRUE;
+    if (!(gridclass = MakeClass(NULL, (STRPTR)"gadgetclass", NULL, sizeof(struct GridInst), 0)))
+        return FALSE;
+    gridclass->cl_Dispatcher.h_Entry = (ULONG (*)())grid_dispatch;
+    return TRUE;
+}
+
+void grid_cleanup(void)
+{
+    int i;
+    for (i = 0; i < KIND_COUNT; i++) {
+        if (defobj[i])
+            FreeDiskObject(defobj[i]);
+        defobj[i] = NULL;
+        deftried[i] = FALSE;
+    }
+    for (i = 0; i < ZPANES; i++) {
+        if (gs[i].nodes)
+            FreeVec(gs[i].nodes);
+        memset(&gs[i], 0, sizeof(gs[i]));
+    }
+    if (gridclass && FreeClass(gridclass))
+        gridclass = NULL;
+}
+
+Object *grid_create(Pane *p, ULONG id)
+{
+    if (!grid_init())
+        return NULL;
+    gs[p->id].lidx = -1;
+    return NewObject(gridclass, NULL,
+                     GA_ID, id,
+                     GA_RelVerify, TRUE,
+                     GA_Immediate, TRUE,
+                     GRIDA_Pane, p->id,
+                     TAG_DONE);
+}
+
+static void update_scroller(Pane *p)
+{
+    GridState *s = &gs[p->id];
+    struct Gadget *g = (struct Gadget *)p->grid;
+    LONG cols, rows, total;
+    if (!g || !p->gscroll)
+        return;
+    cols = cols_of(g);
+    rows = rows_of(g, gfont());
+    total = (s->count + cols - 1) / cols;
+    {
+        struct Gadget *sg = (struct Gadget *)p->gscroll;
+        /* render only once the layout has placed it */
+        BOOL placed = sg->Width > 0 && sg->TopEdge >= zwin->BorderTop;
+        if (placed)
+            SetGadgetAttrs(sg, zwin, NULL, SCROLLER_Total, total, SCROLLER_Visible, rows,
+                           SCROLLER_Top, s->top, TAG_DONE);
+        else
+            SetAttrs(sg, SCROLLER_Total, total, SCROLLER_Visible, rows,
+                     SCROLLER_Top, s->top, TAG_DONE);
+    }
+}
+
+void grid_redraw(Pane *p)
+{
+    if (p->grid && zwin && ((struct Gadget *)p->grid)->Width > 0) {
+        /* not RefreshGList(): layout children are not in the window's
+         * gadget list */
+        DoGadgetMethod((struct Gadget *)p->grid, zwin, NULL, GM_RENDER, NULL,
+                       (ULONG)zwin->RPort, GREDRAW_REDRAW);
+        update_scroller(p);
+    }
+}
+
+static void clamp_top(Pane *p)
+{
+    GridState *s = &gs[p->id];
+    struct Gadget *g = (struct Gadget *)p->grid;
+    LONG cols = cols_of(g), rows = rows_of(g, gfont());
+    LONG total = (s->count + cols - 1) / cols;
+    if (s->top > total - rows) s->top = total - rows;
+    if (s->top < 0) s->top = 0;
+}
+
+/* take the pane's (new) node list */
+void grid_reload(Pane *p, BOOL totop)
+{
+    GridState *s = &gs[p->id];
+    struct Node *n;
+    LONG c = 0;
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ)
+        c++;
+    if (c > s->cap) {
+        LONG ncap = c + 64;
+        struct Node **v = AllocVec(ncap * sizeof(*v), MEMF_ANY);
+        if (!v)
+            c = s->cap;             /* show what fits */
+        else {
+            if (s->nodes) FreeVec(s->nodes);
+            s->nodes = v;
+            s->cap = ncap;
+        }
+    }
+    s->count = 0;
+    for (n = p->lbnodes.lh_Head; n->ln_Succ && s->count < c; n = n->ln_Succ)
+        s->nodes[s->count++] = n;
+    if (totop)
+        s->top = 0;
+    if (p->grid) {
+        clamp_top(p);
+        grid_redraw(p);
+    }
+}
+
+/* make the cell of entry idx visible */
+void grid_show(Pane *p, LONG idx)
+{
+    GridState *s = &gs[p->id];
+    struct Gadget *g = (struct Gadget *)p->grid;
+    LONG cols, rows, row;
+    if (!g)
+        return;
+    cols = cols_of(g);
+    rows = rows_of(g, gfont());
+    if (idx >= 0) {
+        row = idx / cols;
+        if (row < s->top)
+            s->top = row;
+        else if (row >= s->top + rows)
+            s->top = row - rows + 1;
+    }
+    clamp_top(p);
+    grid_redraw(p);
+}
+
+void grid_scroll_to(Pane *p, LONG top)
+{
+    gs[p->id].top = top;
+    if (p->grid) {
+        clamp_top(p);
+        grid_redraw(p);
+    }
+}
+
+void grid_scroll(Pane *p, LONG rows)
+{
+    grid_scroll_to(p, gs[p->id].top + rows);
+}
+
+LONG grid_cols(Pane *p)
+{
+    return p->grid ? cols_of((struct Gadget *)p->grid) : 1;
+}
+
+LONG grid_page(Pane *p)
+{
+    struct Gadget *g = (struct Gadget *)p->grid;
+    return g ? cols_of(g) * rows_of(g, gfont()) : 10;
+}
+
+/* the click recorded by the gadget: index, qualifier, double */
+LONG grid_last_click(Pane *p, UWORD *qual, BOOL *dbl)
+{
+    GridState *s = &gs[p->id];
+    *qual = s->click_qual;
+    *dbl = s->click_dbl;
+    return s->click_idx;
+}
+
+/* load the icons of the visible cells, a few per call; TRUE if any came */
+BOOL grid_idle(Pane *p)
+{
+    GridState *s = &gs[p->id];
+    struct Gadget *g = (struct Gadget *)p->grid;
+    LONG i, first, last, budget = MAX_PER_TICK;
+    BOOL got = FALSE;
+    char path[ZPATH_MAX];
+
+    if (!g || p->arc || p->rem || !zwin)
+        return FALSE;
+    first = s->top * cols_of(g);
+    last = first + cols_of(g) * rows_of(g, gfont());
+    for (i = first; i < last && i < s->count && budget; i++) {
+        ZEntry *e = NULL;
+        GetListBrowserNodeAttrs(s->nodes[i], LBNA_UserData, (ULONG)&e, TAG_DONE);
+        if (!e || !(e->flags & ZEF_HASINFO) || (e->flags & ZEF_ICONTRIED))
+            continue;
+        e->flags |= ZEF_ICONTRIED;
+        budget--;
+        path_join(path, sizeof(path), p->path, e->name);
+        e->icon = GetIconTags((STRPTR)path,
+                              ICONGETA_FailIfUnavailable, TRUE,
+                              ICONGETA_Screen, (ULONG)zwin->WScreen,
+                              TAG_DONE);
+        if (e->icon)
+            got = TRUE;
+    }
+    if (got)
+        grid_redraw(p);
+    return got;
+}

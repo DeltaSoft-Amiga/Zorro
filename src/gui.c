@@ -26,6 +26,8 @@
 #include <proto/listbrowser.h>
 #include <proto/button.h>
 #include <proto/string.h>
+#include <proto/scroller.h>
+#include <gadgets/scroller.h>
 #include <clib/alib_protos.h>
 #include <string.h>
 #include <stdio.h>
@@ -43,6 +45,7 @@ enum {
     GID_SPLIT, GID_VLIST, GID_VGRID, GID_HIDDEN,
     GID_STATUS, GID_ROOT, GID_MAIN, GID_PANES,
     GID_LB0 = 50, GID_LB1, GID_HDR0 = 60, GID_HDR1,
+    GID_GRID0 = 70, GID_GRID1, GID_GSCR0 = 80, GID_GSCR1,
     GID_PLACES = 100
 };
 
@@ -148,6 +151,9 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"Size",              0, 0, 0, (APTR)CMD_SORT_SIZE },
     {   NM_SUB, (STRPTR)"Type",              0, 0, 0, (APTR)CMD_SORT_TYPE },
     {   NM_SUB, (STRPTR)"Date",              0, 0, 0, (APTR)CMD_SORT_DATE },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"as List      Ctrl+1", 0, 0, 0, (APTR)CMD_VIEW_LIST },
+    {  NM_ITEM, (STRPTR)"as Icons     Ctrl+2", 0, 0, 0, (APTR)CMD_VIEW_ICONS },
     { NM_TITLE, (STRPTR)"Go",                0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Back",              0, 0, 0, (APTR)CMD_BACK },
     {  NM_ITEM, (STRPTR)"Forward",           0, 0, 0, (APTR)CMD_FWD },
@@ -163,16 +169,24 @@ static struct NewMenu newmenu[] = {
 /* the split items are a mutually exclusive group (items 5..7 of View) */
 static void fix_mutex(void)
 {
-    struct NewMenu *nm;
-    int i = 0;
+    struct NewMenu *nm, *v[3];
+    int item = -1, pos[3], k = 0, i;
+    /* the three split items exclude each other: find their positions
+     * within their menu */
     for (nm = newmenu; nm->nm_Type != NM_END; nm++) {
         ULONG c = (ULONG)nm->nm_UserData;
-        if (c == CMD_UNSPLIT || c == CMD_SPLITV || c == CMD_SPLITH) {
-            /* items within View: Reload=0 bar=1 ShowIcons=2 bar=3 4 5 6 */
-            nm->nm_MutualExclude = (1 << 4 | 1 << 5 | 1 << 6) & ~(1 << (4 + i));
-            i++;
+        if (nm->nm_Type == NM_TITLE)
+            item = -1;
+        else if (nm->nm_Type == NM_ITEM)
+            item++;
+        if (nm->nm_Type == NM_ITEM && k < 3 &&
+            (c == CMD_UNSPLIT || c == CMD_SPLITV || c == CMD_SPLITH)) {
+            v[k] = nm;
+            pos[k++] = item;
         }
     }
+    for (i = 0; i < k; i++)
+        v[i]->nm_MutualExclude = ((1 << pos[0]) | (1 << pos[1]) | (1 << pos[2])) & ~(1 << pos[i]);
 }
 
 static struct MenuItem *find_item(ULONG cmd)
@@ -243,6 +257,34 @@ static Object *make_lb(int i)
     return p->lb;
 }
 
+static Object *make_view(int i)
+{
+    Pane *p = &zpane[i];
+    Object *o;
+    if (p->view != VIEW_ICONS)
+        return make_lb(i);
+    p->lb = NULL;
+    if (!(p->grid = grid_create(p, GID_GRID0 + i))) {
+        p->view = VIEW_LIST;
+        return make_lb(i);
+    }
+    o = HLayoutObject,
+        LAYOUT_SpaceInner, FALSE,
+        LAYOUT_AddChild, p->grid,
+        CHILD_MinWidth, 100,
+        CHILD_MinHeight, 80,
+        LAYOUT_AddChild, p->gscroll = ScrollerObject,
+            GA_ID, GID_GSCR0 + i,
+            GA_RelVerify, TRUE,
+            SCROLLER_Orientation, SORIENT_VERT,
+            SCROLLER_Arrows, TRUE,
+        End,
+        CHILD_WeightedWidth, 0,
+    End;
+    grid_reload(p, FALSE);
+    return o;
+}
+
 static void set_header(int i)
 {
     Pane *p = &zpane[i];
@@ -260,7 +302,7 @@ static Object *make_panegroup(int i)
     Pane *p = &zpane[i];
     if (zsplit == SPLIT_NONE) {
         p->header = NULL;
-        return make_lb(i);
+        return make_view(i);
     }
     snprintf(hdrtxt[i], sizeof(hdrtxt[i]), "%s %s", i == zactive ? "\273" : " ", p->path);
     return VLayoutObject,
@@ -274,7 +316,7 @@ static Object *make_panegroup(int i)
             BUTTON_SoftStyle, i == zactive ? FSF_BOLD : FS_NORMAL,
         End,
         CHILD_WeightedHeight, 0,
-        LAYOUT_AddChild, make_lb(i),
+        LAYOUT_AddChild, make_view(i),
     End;
 }
 
@@ -283,6 +325,8 @@ static Object *make_panes(void)
     int i;
     for (i = 0; i < ZPANES; i++) {
         zpane[i].lb = NULL;
+        zpane[i].grid = NULL;
+        zpane[i].gscroll = NULL;
         zpane[i].header = NULL;
     }
     if (zsplit == SPLIT_NONE)
@@ -462,6 +506,9 @@ static void rebuild_panes(void)
     SetAttrs(holder, LAYOUT_AddChild, (ULONG)np, TAG_DONE);
     /* the new listbrowsers were created with their lists attached */
     DoMethod(zwinobj, WM_RETHINK);
+    for (i = 0; i < ZPANES; i++)
+        if (zpane[i].grid)
+            grid_show(&zpane[i], zpane[i].cursor);
     /* the estimate may be off: correct once with the real widths */
     for (i = 0; i < ZPANES; i++) {
         struct Gadget *g = (struct Gadget *)zpane[i].lb;
@@ -717,6 +764,15 @@ BOOL gui_command(ULONG cmd)
     case CMD_UNSPLIT:    gui_set_split(SPLIT_NONE); break;
     case CMD_SPLITV:     gui_set_split(SPLIT_VERT); break;
     case CMD_SPLITH:     gui_set_split(SPLIT_HORIZ); break;
+    case CMD_VIEW_LIST:
+    case CMD_VIEW_ICONS: {
+        int v = cmd == CMD_VIEW_ICONS ? VIEW_ICONS : VIEW_LIST;
+        if (p->view != v) {
+            p->view = v;
+            rebuild_panes();
+        }
+        break;
+    }
     case CMD_SPLIT_TOGGLE: gui_set_split(zsplit == SPLIT_NONE ? SPLIT_VERT : SPLIT_NONE); break;
     case CMD_SPLIT_ORIENT: gui_set_split(zsplit == SPLIT_HORIZ ? SPLIT_VERT : SPLIT_HORIZ); break;
     case CMD_SORT_NAME:  pane_set_sort(p, SORT_NAME); break;
@@ -803,6 +859,8 @@ static LONG page_rows(Pane *p)
     ULONG vis = 10;
     struct Gadget *g = (struct Gadget *)p->lb;
     struct TextFont *tf = zwin->RPort->Font;
+    if (p->grid)
+        return grid_page(p);
     if (g && tf && g->Height > 0)
         vis = g->Height / (tf->tf_YSize > 16 ? tf->tf_YSize + 1 : 17);
     return vis > 2 ? vis - 2 : 1;
@@ -837,15 +895,23 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
     switch (code) {
     case K_UP:
         if (alt) return gui_command(CMD_PARENT);
-        pane_move_cursor(p, -1, shift); gui_update_status(); return TRUE;
+        pane_move_cursor(p, p->grid ? -grid_cols(p) : -1, shift); gui_update_status(); return TRUE;
     case K_DOWN:
         if (alt) { pane_open_selected(p); return TRUE; }
-        pane_move_cursor(p, 1, shift); gui_update_status(); return TRUE;
+        pane_move_cursor(p, p->grid ? grid_cols(p) : 1, shift); gui_update_status(); return TRUE;
     case K_LEFT:
         if (alt) return gui_command(CMD_BACK);
+        if (p->grid) { pane_move_cursor(p, -1, shift); gui_update_status(); }
         return TRUE;
     case K_RIGHT:
         if (alt) return gui_command(CMD_FWD);
+        if (p->grid) { pane_move_cursor(p, 1, shift); gui_update_status(); }
+        return TRUE;
+    case 0x7A:                                  /* mouse wheel */
+        if (p->grid) grid_scroll(p, -1);
+        return TRUE;
+    case 0x7B:
+        if (p->grid) grid_scroll(p, 1);
         return TRUE;
     case K_PGUP:  pane_move_cursor(p, -page_rows(p), shift); gui_update_status(); return TRUE;
     case K_PGDN:  pane_move_cursor(p, page_rows(p), shift); gui_update_status(); return TRUE;
@@ -882,7 +948,8 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         case 'r': return gui_command(CMD_REFRESH);
         case 'q': return gui_command(CMD_QUIT);
         case 'w': return gui_command(CMD_CLOSE);
-        case '1': return TRUE;                   /* list view: the only view yet */
+        case '1': return gui_command(CMD_VIEW_LIST);
+        case '2': return gui_command(CMD_VIEW_ICONS);
         }
         return TRUE;
     }
@@ -994,12 +1061,37 @@ BOOL gui_handle(ULONG result, UWORD code)
         case GID_LB1:
             listbrowser_event(id - GID_LB0);
             break;
+        case GID_GRID0:
+        case GID_GRID1:
+            if (zsplit != SPLIT_NONE && (int)(id - GID_GRID0) != zactive)
+                gui_set_active(id - GID_GRID0);
+            pane_grid_click(&zpane[id - GID_GRID0]);
+            gui_update_status();
+            break;
+        case GID_GSCR0:
+        case GID_GSCR1: {
+            ULONG top = 0;
+            Pane *gp = &zpane[id - GID_GSCR0];
+            if (gp->gscroll) {
+                GetAttr(SCROLLER_Top, gp->gscroll, &top);
+                grid_scroll_to(gp, top);
+            }
+            break;
+        }
+        case GID_VLIST:  gui_command(CMD_VIEW_LIST); break;
+        case GID_VGRID:  gui_command(CMD_VIEW_ICONS); break;
         }
         break;
 
     case WMHI_NEWSIZE:
         fit_columns();
         preview_resized();
+        {
+            int k;
+            for (k = 0; k < ZPANES; k++)
+                if (zpane[k].grid)
+                    grid_show(&zpane[k], -1);
+        }
         break;
 
     case WMHI_ICONIFY:

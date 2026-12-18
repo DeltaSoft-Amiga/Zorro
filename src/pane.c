@@ -7,6 +7,7 @@
 #include <dos/notify.h>
 #include <workbench/workbench.h>
 #include <gadgets/listbrowser.h>
+#include <devices/inputevent.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
@@ -182,6 +183,10 @@ static void show_row(Pane *p, LONG idx)
 {
     LONG top = 0, vis = 0, total = node_count(p);
 
+    if (p->grid) {
+        grid_show(p, idx);
+        return;
+    }
     if (!p->lb)
         return;
     GetAttr(LISTBROWSER_Top, p->lb, (ULONG *)&top);
@@ -249,7 +254,7 @@ void pane_move_cursor(Pane *p, LONG delta, BOOL extend)
 {
     LONG idx, cnt = node_count(p);
 
-    if (!cnt || !p->lb)
+    if (!cnt || (!p->lb && !p->grid))
         return;
     idx = p->cursor;
     if (idx < 0 || idx >= cnt)
@@ -262,6 +267,33 @@ void pane_move_cursor(Pane *p, LONG delta, BOOL extend)
         if (p->anchor < 0 || p->anchor >= cnt)
             p->anchor = p->cursor >= 0 && p->cursor < cnt ? p->cursor : idx;
         select_range(p, p->anchor, idx, idx);
+    } else
+        select_only(p, idx);
+}
+
+/* a click in the icon view (recorded by the gadget) */
+void pane_grid_click(Pane *p)
+{
+    UWORD qual;
+    BOOL dbl;
+    LONG idx = grid_last_click(p, &qual, &dbl);
+    if (idx < 0 || idx >= node_count(p)) {
+        if (!(qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)))
+            pane_select_all(p, FALSE);
+        return;
+    }
+    if (dbl) {
+        select_only(p, idx);
+        pane_open_selected(p);
+    } else if (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) {
+        if (p->anchor < 0)
+            p->anchor = p->cursor >= 0 ? p->cursor : idx;
+        select_range(p, p->anchor, idx, idx);
+    } else if (qual & (IEQUALIFIER_CONTROL | IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)) {
+        struct Node *n = node_at(p, idx);
+        SetListBrowserNodeAttrs(n, LBNA_Selected, !node_selected(n), TAG_DONE);
+        p->cursor = p->anchor = idx;
+        grid_redraw(p);
     } else
         select_only(p, idx);
 }
@@ -532,6 +564,7 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
     if (addhist)
         hist_push(p, p->path);
     read_volume(p);
+    grid_reload(p, TRUE);
     if (p->lb)
         SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
                        LISTBROWSER_Labels, (ULONG)&p->lbnodes,
@@ -637,6 +670,7 @@ static BOOL pane_go_local(Pane *p, const char *path, BOOL addhist)
     if (addhist)
         hist_push(p, p->path);
     read_volume(p);
+    grid_reload(p, TRUE);
     if (p->lb)
         SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
                        LISTBROWSER_Labels, (ULONG)&p->lbnodes,
@@ -745,6 +779,7 @@ void pane_refresh(Pane *p, BOOL keepsel)
             if (e && !strcmp(e->name, curname)) { p->cursor = p->anchor = i2; break; }
         }
     }
+    grid_reload(p, FALSE);
     if (p->lb)
         SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
                        LISTBROWSER_Labels, (ULONG)&p->lbnodes,
@@ -834,6 +869,7 @@ void pane_set_sort(Pane *p, int by)
         while (!IsListEmpty(&tmp))
             AddTail(&p->lbnodes, RemHead(&tmp));
     }
+    grid_reload(p, FALSE);
     if (p->lb)
         SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
                        LISTBROWSER_Labels, (ULONG)&p->lbnodes,
@@ -974,6 +1010,8 @@ void pane_idle(Pane *p)
         if (sniff_kind(e, p->path) && e->kind != KIND_FILE && e->lbnode)
             changed++;
     }
+    if (changed && p->grid)
+        grid_redraw(p);
     if (changed && p->lb) {
         ULONG top = 0;
         ULONG i;

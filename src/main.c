@@ -101,8 +101,10 @@ static void tick(void)
          * date every 2 s, or every 3 s when notification is active */
         if ((zticks % (p->notifying ? 30 : 20)) == (ULONG)i * 5 + 3)
             pane_poll(p);
-        if (zsplit != SPLIT_NONE || i == zactive)
+        if (zsplit != SPLIT_NONE || i == zactive) {
             pane_idle(p);
+            grid_idle(p);
+        }
     }
     if ((zticks % 15) == 7) {
         ULONG h = places_volhash();
@@ -232,6 +234,7 @@ out:
         pane_free(&zpane[i]);
     arexx_free();
     gui_close();
+    grid_cleanup();
     preview_free();
     places_free();
     timer_close();
