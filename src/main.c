@@ -133,7 +133,7 @@ static void start_path(char *buf, ULONG len, BOOL *split)
     LONG args[2] = { 0, 0 };
     struct RDArgs *rd;
 
-    xstrlcpy(buf, "SYS:", len);
+    buf[0] = 0;                         /* none given: the last folder */
     *split = FALSE;
     if (_WBenchMsg) {
         /* a drawer dropped on Zorro's icon, or a project using it as tool */
@@ -168,9 +168,14 @@ int main(void)
     DBG("--- start");
     start_path(path, sizeof(path), &split);
     DBG("path=%s", path);
+    prefs_load();
 
-    for (i = 0; i < ZPANES; i++)
+    for (i = 0; i < ZPANES; i++) {
         pane_init(&zpane[i], i);
+        zpane[i].sortby = zprefs.sort[i] >= SORT_NAME && zprefs.sort[i] <= SORT_DATE ? zprefs.sort[i] : SORT_NAME;
+        zpane[i].sortrev = zprefs.rev[i];
+        zpane[i].showinfo = zprefs.showinfo;
+    }
     znotifyport = CreateMsgPort();
 
     if (!timer_open() || !gui_open()) {
@@ -182,8 +187,15 @@ int main(void)
     fileops_init();
     DBG("arexx ok");
 
+    if (!path[0]) {
+        /* reopen where the user left off (local folders only) */
+        xstrlcpy(path, zprefs.path[0][0] ? zprefs.path[0] : "SYS:", sizeof(path));
+        if (zprefs.path[1][0] && zprefs.split)
+            pane_go(&zpane[1], zprefs.path[1], TRUE);
+    }
     if (!pane_go(&zpane[0], path, TRUE))
         pane_go(&zpane[0], "SYS:", TRUE);
+    gui_apply_prefs();
     if (split)
         gui_set_split(SPLIT_VERT);
     DBG("loop");
@@ -230,6 +242,7 @@ int main(void)
 out:
     DBG("exit");
     fileops_cleanup();
+    gui_save_state();
     for (i = 0; i < ZPANES; i++)
         pane_free(&zpane[i]);
     arexx_free();

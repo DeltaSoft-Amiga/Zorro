@@ -573,14 +573,27 @@ BOOL gui_open(void)
     h = zscr->Height * 3 / 4;
     if (w < 560) w = zscr->Width;
     if (h < 300) h = zscr->Height - zscr->BarHeight - 1;
+    if (zprefs.w) {
+        /* the saved box, kept on this screen */
+        if (zprefs.w > zscr->Width) zprefs.w = zscr->Width;
+        if (zprefs.h > zscr->Height - zscr->BarHeight - 1) zprefs.h = zscr->Height - zscr->BarHeight - 1;
+        if (zprefs.w < 400) zprefs.w = 400;
+        if (zprefs.h < 250) zprefs.h = 250;
+        if (zprefs.x < 0 || zprefs.x + zprefs.w > zscr->Width) zprefs.x = zscr->Width - zprefs.w;
+        if (zprefs.y < zscr->BarHeight + 1 || zprefs.y + zprefs.h > zscr->Height)
+            zprefs.y = zscr->Height - zprefs.h;
+        w = zprefs.w - 20;
+    }
     estimate_columns(w);
 
     zwinobj = WindowObject,
         WA_Title, (ULONG)"Zorro",
         WA_ScreenTitle, (ULONG)"Zorro " ZORRO_VERSION " - File Manager",
         WA_PubScreen, (ULONG)zscr,
-        WA_InnerWidth, w,
-        WA_InnerHeight, h,
+        zprefs.w ? WA_Left : TAG_IGNORE, zprefs.x,
+        zprefs.w ? WA_Top : TAG_IGNORE, zprefs.y,
+        zprefs.w ? WA_Width : WA_InnerWidth, zprefs.w ? zprefs.w : w,
+        zprefs.w ? WA_Height : WA_InnerHeight, zprefs.w ? zprefs.h : h,
         WA_DragBar, TRUE,
         WA_DepthGadget, TRUE,
         WA_SizeGadget, TRUE,
@@ -589,7 +602,7 @@ BOOL gui_open(void)
         WA_NewLookMenus, TRUE,
         WA_SizeBBottom, TRUE,
         WA_IDCMP, IDCMP_RAWKEY | IDCMP_MENUPICK | IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE,
-        WINDOW_Position, WPOS_CENTERSCREEN,
+        zprefs.w ? TAG_IGNORE : WINDOW_Position, WPOS_CENTERSCREEN,
         WINDOW_IconifyGadget, TRUE,
         WINDOW_IconTitle, (ULONG)"Zorro",
         WINDOW_MenuStrip, (ULONG)menus,
@@ -1220,4 +1233,51 @@ BOOL gui_confirm_hostkey(const char *host, const char *keytype, const char *fing
                                "Trust this server and remember it?";
     es.es_GadgetFormat = (STRPTR)"Trust|Cancel";
     return EasyRequest(zwin, &es, NULL, (ULONG)host, (ULONG)keytype, (ULONG)fingerprint) == 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* settings                                                            */
+
+void gui_apply_prefs(void)
+{
+    int i;
+    BOOL rebuild = FALSE;
+    for (i = 0; i < ZPANES; i++)
+        if (zprefs.view[i] == VIEW_ICONS && zpane[i].view != VIEW_ICONS) {
+            zpane[i].view = VIEW_ICONS;
+            rebuild = TRUE;
+        }
+    menu_check(CMD_TOGGLEINFO, zpane[0].showinfo);
+    if (zprefs.split == SPLIT_VERT || zprefs.split == SPLIT_HORIZ)
+        gui_set_split(zprefs.split);
+    else if (rebuild)
+        rebuild_panes();
+    if (zprefs.preview && !zpreview_on)
+        toggle_preview();
+}
+
+void gui_save_state(void)
+{
+    int i;
+    if (zwin) {
+        zprefs.x = zwin->LeftEdge;
+        zprefs.y = zwin->TopEdge;
+        zprefs.w = zwin->Width;
+        zprefs.h = zwin->Height;
+    }
+    zprefs.split = zsplit;
+    zprefs.preview = zpreview_on;
+    zprefs.showinfo = zpane[0].showinfo;
+    for (i = 0; i < ZPANES; i++) {
+        Pane *p = &zpane[i];
+        zprefs.view[i] = p->view;
+        zprefs.sort[i] = p->sortby;
+        zprefs.rev[i] = p->sortrev;
+        /* only real folders: not servers, archives or mounted images */
+        BOOL mounted = (p->path[0] == 'D' || p->path[0] == 'd') && (p->path[1] == 'A' || p->path[1] == 'a') &&
+                       p->path[2] >= '0' && p->path[2] <= '9' && p->path[3] == ':';
+        if (p->path[0] && !p->rem && !p->arc && !mounted)
+            xstrlcpy(zprefs.path[i], p->path, sizeof(zprefs.path[i]));
+    }
+    prefs_save();
 }

@@ -119,6 +119,21 @@ extern Object *zwinobj;
 extern Pane    zpane[ZPANES];
 extern int     zactive;         /* index of the active pane */
 extern int     zsplit;          /* SPLIT_xxx */
+
+/* prefs.c */
+typedef struct ZPrefs {
+    WORD x, y, w, h;            /* window box; w = 0: not saved yet */
+    int  split;
+    BOOL preview, showinfo;
+    int  view[ZPANES], sort[ZPANES];
+    BOOL rev[ZPANES];
+    char path[ZPANES][ZPATH_MAX];
+} ZPrefs;
+extern ZPrefs zprefs;
+void prefs_load(void);
+void prefs_save(void);
+void gui_save_state(void);
+void gui_apply_prefs(void);
 extern struct MsgPort *znotifyport;
 extern ULONG   zticks;          /* 50 ms ticks since start */
 
