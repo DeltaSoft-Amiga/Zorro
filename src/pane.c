@@ -18,6 +18,7 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "archive.h"
 
 #define NCOLS 5
 
@@ -61,6 +62,10 @@ void pane_free(Pane *p)
     pane_detach(p);
     free_nodes(p);
     listing_free(&p->lst);
+    if (p->arc) {
+        arc_close(p->arc);
+        p->arc = NULL;
+    }
     for (i = 0; i < p->hcount; i++)
         FreeVec(p->hist[i]);
     p->hcount = p->hpos = 0;
@@ -279,6 +284,12 @@ static void read_volume(Pane *p)
     BPTR lock = Lock(p->path, SHARED_LOCK);
 
     p->voltxt[0] = 0;
+    if (p->arc) {
+        if (lock) UnLock(lock);
+        snprintf(p->voltxt, sizeof(p->voltxt), "%s archive, read-only",
+                 p->arc->type[0] ? p->arc->type : "xad");
+        return;
+    }
     if (!lock)
         return;
     if (Info(lock, &id) && id.id_NumBlocks) {
@@ -336,7 +347,7 @@ void pane_notify_start(Pane *p)
     if (p->notifying || !p->path[0] || !znotifyport)
         return;
     memset(&p->nr, 0, sizeof(p->nr));
-    p->nr.nr_Name = (STRPTR)p->path;
+    p->nr.nr_Name = (STRPTR)(p->arc ? p->arc->path : p->path);
     p->nr.nr_Flags = NRF_SEND_MESSAGE;
     p->nr.nr_stuff.nr_Msg.nr_Port = znotifyport;
     p->nr.nr_UserData = (ULONG)p;
@@ -410,42 +421,98 @@ static void apply_listing(Pane *p, ZListing *nl)
     p->cursor = p->anchor = -1;
 }
 
+static void fail(const char *what, const char *path, const char *why)
+{
+    char msg[ZPATH_MAX + 160];
+    snprintf(msg, sizeof(msg), "%s \"%s\":\n%s", what, path, why);
+    gui_message("Zorro", msg);
+}
+
+static void fail_dos(const char *what, const char *path, LONG err)
+{
+    char f[80];
+    Fault(err, NULL, f, sizeof(f));
+    fail(what, path, f);
+}
+
+static ZArc *open_archive(Pane *p, const char *path, BOOL quiet)
+{
+    LONG err;
+    ZArc *a;
+    if (p->arc && !Stricmp((STRPTR)p->arc->path, (STRPTR)path))
+        return p->arc;                  /* already open */
+    gui_busy(TRUE);
+    a = arc_open(path, &err);
+    gui_busy(FALSE);
+    if (!a && !quiet)
+        fail("Cannot open", path, arc_error(err));
+    return a;
+}
+
+/* Go to a location: a folder, an archive file, or a folder inside an
+ * archive ("Work:x.lha/docs"). */
 BOOL pane_go(Pane *p, const char *path, BOOL addhist)
 {
-    char canon[ZPATH_MAX];
+    char canon[ZPATH_MAX], arcpath[ZPATH_MAX], inner[ZPATH_MAX];
     BOOL isdir = FALSE;
+    ZArc *na = NULL;
     ZListing nl;
     LONG err;
 
-    if (!canonical(path, canon, sizeof(canon), &isdir)) {
-        char msg[ZPATH_MAX + 80], f[80];
-        Fault(IoErr(), NULL, f, sizeof(f));
-        snprintf(msg, sizeof(msg), "Cannot open \"%s\":\n%s", path, f);
-        gui_message("Zorro", msg);
-        return FALSE;
+    inner[0] = 0;
+    if (canonical(path, canon, sizeof(canon), &isdir)) {
+        if (!isdir) {
+            if (!(na = open_archive(p, canon, FALSE)))
+                return FALSE;
+            xstrlcpy(arcpath, canon, sizeof(arcpath));
+        }
+    } else {
+        LONG ioerr = IoErr();
+        char ac[ZPATH_MAX];
+        BOOL d2;
+        if (!arc_split(path, arcpath, sizeof(arcpath), inner, sizeof(inner)) ||
+            !canonical(arcpath, ac, sizeof(ac), &d2)) {
+            fail_dos("Cannot open", path, ioerr);
+            return FALSE;
+        }
+        xstrlcpy(arcpath, ac, sizeof(arcpath));
+        if (!(na = open_archive(p, arcpath, FALSE)))
+            return FALSE;
+        if (!arc_has_dir(na, inner)) {
+            if (na != p->arc)
+                arc_close(na);
+            fail_dos("Cannot open", path, ERROR_OBJECT_NOT_FOUND);
+            return FALSE;
+        }
     }
-    if (!isdir)
-        return FALSE;
 
-    DBG("go %s", canon);
+    DBG("go %s arc %x inner %s", canon, na, inner);
     gui_busy(TRUE);
     listing_init(&nl);
-    err = listing_read(&nl, canon);
+    err = na ? arc_list(na, inner, &nl) : listing_read(&nl, canon);
     DBG("read %d entries err %d", nl.count, err);
     if (err && nl.count == 0) {
-        char msg[ZPATH_MAX + 80], f[80];
         listing_free(&nl);
+        if (na && na != p->arc)
+            arc_close(na);
         gui_busy(FALSE);
-        Fault(err, NULL, f, sizeof(f));
-        snprintf(msg, sizeof(msg), "Cannot read \"%s\":\n%s", canon, f);
-        gui_message("Zorro", msg);
+        fail_dos("Cannot read", na ? path : canon, err);
         return FALSE;
     }
 
     pane_notify_stop(p);
     apply_listing(p, &nl);
-    DBG("applied");
-    xstrlcpy(p->path, canon, sizeof(p->path));
+    if (p->arc && p->arc != na)
+        arc_close(p->arc);
+    p->arc = na;
+    xstrlcpy(p->inner, inner, sizeof(p->inner));
+    if (na) {
+        if (inner[0])
+            path_join(p->path, sizeof(p->path), arcpath, inner);
+        else
+            xstrlcpy(p->path, arcpath, sizeof(p->path));
+    } else
+        xstrlcpy(p->path, canon, sizeof(p->path));
     if (addhist)
         hist_push(p, p->path);
     read_volume(p);
@@ -457,12 +524,28 @@ BOOL pane_go(Pane *p, const char *path, BOOL addhist)
                        TAG_DONE);
     memset(&p->ddate, 0, sizeof(p->ddate));
     pane_notify_start(p);
-    DBG("notify %d", p->notifying);
     p->dirty = FALSE;
     gui_busy(FALSE);
     gui_update_location();
     gui_update_status();
     return TRUE;
+}
+
+/* read the current location again (archives are re-read from disk) */
+static LONG reread(Pane *p, ZListing *nl)
+{
+    if (p->arc) {
+        LONG err;
+        ZArc *na = arc_open(p->arc->path, &err);
+        if (!na)
+            return ERROR_OBJECT_NOT_FOUND;
+        arc_close(p->arc);
+        p->arc = na;
+        if (!arc_has_dir(na, p->inner))
+            return ERROR_OBJECT_NOT_FOUND;
+        return arc_list(na, p->inner, nl);
+    }
+    return listing_read(nl, p->path);
 }
 
 /* re-read the current location, keeping selection and scroll position */
@@ -478,7 +561,7 @@ void pane_refresh(Pane *p, BOOL keepsel)
     if (!p->path[0])
         return;
     listing_init(&nl);
-    if (listing_read(&nl, p->path) && nl.count == 0) {
+    if (reread(p, &nl) && nl.count == 0) {
         listing_free(&nl);
         /* the directory is gone: go to the parent */
         {
@@ -570,7 +653,7 @@ void pane_parent(Pane *p)
 
     xstrlcpy(child, path_file(p->path), sizeof(child));
     up[0] = 0;
-    if ((lock = Lock(p->path, SHARED_LOCK))) {
+    if (!p->arc && (lock = Lock(p->path, SHARED_LOCK))) {
         if ((parent = ParentDir(lock))) {
             NameFromLock(parent, up, sizeof(up));
             UnLock(parent);
@@ -629,12 +712,59 @@ static void open_entry(Pane *p, ZEntry *e)
         pane_go(p, full, TRUE);
         return;
     }
+    if (p->arc) {
+        /* extract to T: and open that */
+        char tmp[ZPATH_MAX], inner[ZPATH_MAX];
+        if (p->inner[0])
+            snprintf(inner, sizeof(inner), "%s/%s", p->inner, e->name);
+        else
+            xstrlcpy(inner, e->name, sizeof(inner));
+        gui_busy(TRUE);
+        if (!arc_extract_temp(p->arc, inner, tmp, sizeof(tmp))) {
+            gui_busy(FALSE);
+            fail("Cannot extract", e->name, "The archive may be damaged.");
+            return;
+        }
+        gui_busy(FALSE);
+        xstrlcpy(full, tmp, sizeof(full));
+    } else if (e->kind == KIND_DISKIMAGE && arc_is_mountable(e->name)) {
+        /* ADF/HDF: mount with DAControl and show the disk */
+        char vol[16];
+        gui_busy(TRUE);
+        if (arc_mount_image(full, vol, sizeof(vol))) {
+            gui_busy(FALSE);
+            places_refresh();
+            pane_go(p, vol, TRUE);
+            return;
+        }
+        gui_busy(FALSE);
+    } else if ((e->kind == KIND_ARCHIVE || e->kind == KIND_DISKIMAGE) && arc_available()) {
+        /* browse archives and disk images like folders */
+        ZArc *a = open_archive(p, full, TRUE);
+        if (a) {
+            if (a != p->arc)
+                arc_close(a);
+            pane_go(p, full, TRUE);
+            return;
+        }
+    }
     /* exactly what a double-click on Workbench would do */
     if (!OpenWorkbenchObjectA(full, NULL)) {
         char msg[ZPATH_MAX + 64];
         snprintf(msg, sizeof(msg), "Workbench could not open\n\"%s\".", e->name);
         gui_message("Zorro", msg);
     }
+}
+
+/* open with Workbench even if Zorro could browse it */
+void pane_open_wb(Pane *p)
+{
+    ZEntry *e = pane_cursor(p);
+    char full[ZPATH_MAX];
+    if (!e || p->arc)
+        return;
+    path_join(full, sizeof(full), p->path, e->name);
+    OpenWorkbenchObjectA(full, NULL);
 }
 
 void pane_open_selected(Pane *p)
@@ -668,6 +798,9 @@ void pane_open_selected(Pane *p)
 void pane_idle(Pane *p)
 {
     ULONG budget = 12, changed = 0;
+
+    if (p->arc)
+        return;
 
     while (budget && p->sniffpos < p->lst.count) {
         ZEntry *e = p->lst.ent[p->sniffpos++];
@@ -717,7 +850,7 @@ void pane_poll(Pane *p)
     struct DateStamp ds;
     if (!p->path[0])
         return;
-    if (dir_date(p->path, &ds) && CompareDates(&ds, &p->ddate) != 0) {
+    if (dir_date(p->arc ? p->arc->path : p->path, &ds) && CompareDates(&ds, &p->ddate) != 0) {
         if (p->ddate.ds_Days || p->ddate.ds_Minute || p->ddate.ds_Tick)
             pane_refresh(p, TRUE);
         p->ddate = ds;

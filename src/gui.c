@@ -109,6 +109,7 @@ static void measure_columns(void)
 static struct NewMenu newmenu[] = {
     { NM_TITLE, (STRPTR)"Project",           0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Open",              0, 0, 0, (APTR)CMD_OPEN },
+    {  NM_ITEM, (STRPTR)"Open with Workbench  Shift+Enter", 0, 0, 0, (APTR)CMD_OPENWB },
     {  NM_ITEM, (STRPTR)"Open Location...", (STRPTR)"L", 0, 0, (APTR)CMD_LOCATION },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"About Zorro...",    0, 0, 0, (APTR)CMD_ABOUT },
@@ -125,6 +126,9 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Rename...  F2",      0, 0, 0, (APTR)CMD_RENAME },
     {  NM_ITEM, (STRPTR)"Delete...  Del",     0, 0, 0, (APTR)CMD_DELETE },
     {  NM_ITEM, (STRPTR)"New Folder...",    (STRPTR)"N", 0, 0, (APTR)CMD_MKDIR },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Extract Here",      0, 0, 0, (APTR)CMD_EXTRACT },
+    {  NM_ITEM, (STRPTR)"Compress...",       0, 0, 0, (APTR)CMD_COMPRESS },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Select All",       (STRPTR)"A", 0, 0, (APTR)CMD_SELALL },
     {  NM_ITEM, (STRPTR)"Select None",       0, 0, 0, (APTR)CMD_SELNONE },
@@ -663,9 +667,29 @@ static void toggle_preview(void)
     menu_check(CMD_PREVIEW, zpreview_on);
 }
 
+/* archives open in a pane are read-only */
+static BOOL writable(Pane *p)
+{
+    if (p->arc) {
+        gui_flash("This archive is read-only: copy files out of it instead");
+        return FALSE;
+    }
+    return TRUE;
+}
+
 BOOL gui_command(ULONG cmd)
 {
     Pane *p = &zpane[zactive];
+    Pane *o = &zpane[zactive ^ 1];
+
+    switch (cmd) {
+    case CMD_CUT: case CMD_PASTE: case CMD_DELETE: case CMD_RENAME: case CMD_MKDIR:
+    case CMD_MOVE_OTHER:
+        if (!writable(p)) return TRUE;
+        break;
+    }
+    if ((cmd == CMD_COPY_OTHER || cmd == CMD_MOVE_OTHER) && zsplit != SPLIT_NONE && !writable(o))
+        return TRUE;
 
     switch (cmd) {
     case CMD_OPEN:       pane_open_selected(p); break;
@@ -699,6 +723,9 @@ BOOL gui_command(ULONG cmd)
     case CMD_MOVE_OTHER: fileops_copy_to_other(p, TRUE); break;
     case CMD_ABORT:      fileops_abort(); break;
     case CMD_PREVIEW:    toggle_preview(); break;
+    case CMD_EXTRACT:    fileops_extract(p); break;
+    case CMD_COMPRESS:   fileops_compress(p); break;
+    case CMD_OPENWB:     pane_open_wb(p); break;
     case CMD_SWITCHPANE:
         if (zsplit != SPLIT_NONE) gui_set_active(zactive ^ 1);
         break;
@@ -807,7 +834,7 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         pane_move_cursor(p, -0x7FFF, shift); gui_update_status(); return TRUE;
     case K_END:   pane_move_cursor(p, 0x7FFF, shift); gui_update_status(); return TRUE;
     case K_RET:
-    case K_ENTER: return gui_command(CMD_OPEN);
+    case K_ENTER: return gui_command(shift ? CMD_OPENWB : CMD_OPEN);
     case K_BS:    return gui_command(CMD_PARENT);
     case K_TAB:   return gui_command(CMD_SWITCHPANE);
     case K_ESC:

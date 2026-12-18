@@ -2,7 +2,7 @@
 #ifndef ZORRO_FILEOPS_H
 #define ZORRO_FILEOPS_H
 
-enum { OP_COPY, OP_MOVE, OP_DELETE };
+enum { OP_COPY, OP_MOVE, OP_DELETE, OP_EXTRACT, OP_PACK };
 enum { POL_ASK, POL_REPLACE_ALL, POL_SKIP_ALL };
 enum { PHASE_SCAN, PHASE_WORK };
 
@@ -20,6 +20,8 @@ typedef struct ZJob {
     char    current[ZNAME_MAX];
     volatile BOOL  abort, finished;
     int     policy;
+    struct ZArc *arc;            /* archive being read (worker side) */
+    LONG    rc;                  /* OP_PACK: return code of the packer */
     APTR    buf;
     ULONG   bufsize;
 } ZJob;
@@ -40,5 +42,7 @@ void  fileops_copy_to_other(Pane *p, BOOL move);
 void  fileops_delete(Pane *p);
 void  fileops_rename(Pane *p);
 void  fileops_mkdir(Pane *p);
+void  fileops_extract(Pane *p);
+void  fileops_compress(Pane *p);
 
 #endif
