@@ -31,6 +31,7 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "net.h"
 #include "icons16.h"
 #include "cmd.h"
 #include "fileops.h"
@@ -1105,4 +1106,26 @@ BOOL gui_ask(const char *title, const char *prompt, char *buf, ULONG len)
 BOOL gui_ask_secret(const char *title, const char *prompt, char *buf, ULONG len)
 {
     return ask_common(title, prompt, buf, len, TRUE);
+}
+
+/* SSH host key prompt; called from any task */
+BOOL gui_confirm_hostkey(const char *host, const char *keytype, const char *fingerprint, BOOL changed)
+{
+    struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)"Zorro - Server identity", NULL, NULL };
+    if (changed) {
+        es.es_TextFormat = (STRPTR)"WARNING: the identity of \"%s\" has CHANGED!\n\n"
+                                   "Someone may be intercepting the connection,\n"
+                                   "or the server was reinstalled.\n\n"
+                                   "New %s key: %s\n\n"
+                                   "Zorro will not connect. If the change is expected,\n"
+                                   "remove the old key from ENVARC:Zorro/known_hosts.";
+        es.es_GadgetFormat = (STRPTR)"OK";
+        EasyRequest(zwin, &es, NULL, (ULONG)host, (ULONG)keytype, (ULONG)fingerprint);
+        return FALSE;
+    }
+    es.es_TextFormat = (STRPTR)"This is the first connection to \"%s\".\n\n"
+                               "Its %s key fingerprint is:\n%s\n\n"
+                               "Trust this server and remember it?";
+    es.es_GadgetFormat = (STRPTR)"Trust|Cancel";
+    return EasyRequest(zwin, &es, NULL, (ULONG)host, (ULONG)keytype, (ULONG)fingerprint) == 1;
 }

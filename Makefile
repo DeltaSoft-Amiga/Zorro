@@ -5,11 +5,15 @@ VASM    := $(PREFIX)/bin/vasmm68k_mot
 CPU     ?= 68020
 CFLAGS  := $(EXTRA) -O2 -m$(CPU) -noixemul -fomit-frame-pointer -Wall -Wno-pointer-sign \
            -Wno-missing-braces -Isrc
+# SFTP: libssh2 (tools/build-libssh2.sh) + AmiSSL SDK headers
+LIBSSH2_SRC ?= $(HOME)/Amiga/third_party/libssh2-1.11.1
+AMISSL_SDK  ?= $(HOME)/Amiga/third_party/amissl-sdk/AmiSSL/Developer
+SSLFLAGS := -I$(LIBSSH2_SRC)/include -I$(AMISSL_SDK)/include
 LDFLAGS := -noixemul -s
-LIBS    := -lamiga
+LIBS    := -lamiga -lm
 ASFLAGS := -Fhunk -m$(CPU) -quiet -I$(PREFIX)/m68k-amigaos/ndk-include
 
-SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c
+SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c sftp.c zssl.c
 OBJS := $(addprefix build/,$(SRCS:.c=.o))
 ASMS := $(wildcard src/asm/*.s)
 AOBJS := $(patsubst src/asm/%.s,build/%.o,$(ASMS))
@@ -21,12 +25,17 @@ TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
 
 all: Zorro
 
-Zorro: $(OBJS) $(AOBJS)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LIBS)
+Zorro: $(OBJS) $(AOBJS) build/libssh2.a
+	$(CC) $(CFLAGS) -o $@ $(OBJS) $(AOBJS) build/libssh2.a $(LDFLAGS) $(LIBS)
 	@ls -l $@ | awk '{print "Zorro:", $$5, "bytes"}'
 
 build/%.o: src/%.c src/zorro.h src/cmd.h src/fileops.h src/archive.h src/net.h src/icons16.h | build
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+build/sftp.o build/zssl.o: CFLAGS += $(SSLFLAGS)
+
+build/libssh2.a:
+	CPU=$(CPU) tools/build-libssh2.sh $(CPU)
 
 build/%.o: src/asm/%.s | build
 	$(VASM) $(ASFLAGS) -o $@ $<

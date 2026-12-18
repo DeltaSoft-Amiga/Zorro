@@ -236,6 +236,7 @@ out:
     places_free();
     timer_close();
     arc_unmount_all();
+    zssl_cleanup();
     zsock_close();
     net_pass_clear();
     arc_cleanup();

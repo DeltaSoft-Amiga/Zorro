@@ -44,6 +44,62 @@ LONG  ftp_get(ZFtp *f, const char *rpath, BPTR out, volatile BOOL *abort, volati
 LONG  ftp_put(ZFtp *f, const char *rpath, BPTR in, volatile BOOL *abort, volatile ULONG *bytes);
 BOOL  ftp_isdir(ZFtp *f, const char *rpath);
 
+/* ---- protocol-neutral remote access (FTP or SFTP) ---- */
+enum { RP_FTP, RP_SFTP };
+
+typedef struct ZRemote {
+    int   proto;
+    ZUrl  url;                     /* connected as (password kept in memory only) */
+    char  error[256];              /* last server error */
+    BOOL  lost;                    /* the connection broke */
+    struct ZFtp  *ftp;
+    struct ZSftp *sftp;
+} ZRemote;
+
+/* err starts with "Login failed" when the password was refused */
+ZRemote *rem_open(ZUrl *u, char *err, ULONG errlen);
+void  rem_close(ZRemote *r);
+BOOL  rem_same(ZRemote *r, const ZUrl *u);
+const char *rem_proto_name(ZRemote *r);
+LONG  rem_list(ZRemote *r, const char *path, ZListing *l);
+BOOL  rem_isdir(ZRemote *r, const char *path);
+BOOL  rem_size(ZRemote *r, const char *path, ULONG *size);   /* TRUE if a file */
+LONG  rem_get(ZRemote *r, const char *path, BPTR out, volatile BOOL *abort, volatile ULONG *bytes);
+LONG  rem_put(ZRemote *r, const char *path, BPTR in, volatile BOOL *abort, volatile ULONG *bytes);
+BOOL  rem_mkdir(ZRemote *r, const char *path);
+BOOL  rem_delete(ZRemote *r, const char *path);
+BOOL  rem_rmdir(ZRemote *r, const char *path);
+BOOL  rem_rename(ZRemote *r, const char *from, const char *to);
+
+/* listings built by the protocol modules */
+BOOL  rem_listing_begin(ZListing *l);
+/* utcsecs: seconds since 1978-01-01 UTC, 0 = unknown */
+BOOL  rem_listing_add(ZListing *l, const char *name, BOOL dir, ULONG size, LONG utcsecs);
+
+/* SFTP (sftp.c) */
+struct ZSftp *sftp_open(ZUrl *u, char *err, ULONG errlen);
+void  sftp_close(struct ZSftp *s);
+LONG  sftp_list(struct ZSftp *s, const char *path, ZListing *l, char *err, ULONG errlen);
+LONG  sftp_stat(struct ZSftp *s, const char *path, BOOL *dir, ULONG *size);
+LONG  sftp_get(struct ZSftp *s, const char *path, BPTR out, volatile BOOL *abort, volatile ULONG *bytes);
+LONG  sftp_put(struct ZSftp *s, const char *path, BPTR in, volatile BOOL *abort, volatile ULONG *bytes);
+LONG  sftp_op(struct ZSftp *s, int op, const char *a, const char *b);  /* 0 = ok */
+enum { SOP_MKDIR, SOP_DELETE, SOP_RMDIR, SOP_RENAME };
+void  sftp_errtext(struct ZSftp *s, char *buf, ULONG len);
+BOOL  sftp_lost(struct ZSftp *s);
+
+LONG  net_connect(const char *host, UWORD port, char *err, ULONG errlen);
+void  net_closesocket(LONG s);
+void  net_nonblock(LONG s, BOOL on);
+
+/* AmiSSL per task (zssl.c) */
+BOOL  zssl_open(char *err, ULONG errlen);
+void  zssl_close(void);
+void  zssl_cleanup(void);
+
+/* host key confirmation (gui.c); TRUE = trust and remember */
+BOOL  gui_confirm_hostkey(const char *host, const char *keytype, const char *fingerprint, BOOL changed);
+
 const char *net_pass_get(const ZUrl *u);
 void  net_pass_put(const ZUrl *u);
 void  net_pass_clear(void);

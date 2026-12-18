@@ -7,6 +7,7 @@
  */
 #include <exec/memory.h>
 #include <dos/dos.h>
+#include <dos/var.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/utility.h>
@@ -14,6 +15,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdlib.h>
 
 #include "zorro.h"
 #include "net.h"
@@ -383,10 +385,18 @@ static LONG utc_shift(void)
     static BOOL done;
     static LONG shift;
     if (!done) {
-        struct Locale *loc = OpenLocale(NULL);
-        if (loc) {
-            shift = -loc->loc_GMTOffset * 60;
-            CloseLocale(loc);
+        char v[16];
+        /* ENV:Zorro/UTCOffset (minutes east of UTC, e.g. 120) wins over
+         * Locale prefs, whose time zone is often left unset */
+        if (GetVar((STRPTR)"Zorro/UTCOffset", (STRPTR)v, sizeof(v), GVF_GLOBAL_ONLY) > 0)
+            shift = atol(v) * 60;
+        else {
+            struct Locale *loc = OpenLocale(NULL);
+            if (loc) {
+                shift = -loc->loc_GMTOffset * 60;   /* minutes west of GMT */
+                DBG("locale GMT offset %d min", (int)loc->loc_GMTOffset);
+                CloseLocale(loc);
+            }
         }
         done = TRUE;
     }
@@ -730,4 +740,203 @@ ZFtp *ftp_open_url(ZUrl *u, char *err, ULONG errlen)
     if (!u->pass[0] && (pw = net_pass_get(u)))
         xstrlcpy(u->pass, pw, sizeof(u->pass));
     return ftp_connect(u, err, errlen);
+}
+
+/* ------------------------------------------------------------------ */
+/* protocol-neutral access                                             */
+
+BOOL rem_listing_begin(ZListing *l)
+{
+    listing_free(l);
+    if (!(l->pool = CreatePool(MEMF_ANY, 16384, 4096))) {
+        l->error = ERROR_NO_FREE_STORE;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+BOOL rem_listing_add(ZListing *l, const char *name, BOOL dir, ULONG size, LONG utcsecs)
+{
+    ZEntry *e = new_entry(l, name, dir);
+    if (!e)
+        return FALSE;
+    e->size = dir ? 0 : size;
+    if (utcsecs > 0) {
+        LONG s = utcsecs + utc_shift();
+        if (s < 0) s = 0;
+        e->date.ds_Days = s / 86400;
+        e->date.ds_Minute = (s % 86400) / 60;
+    }
+    return finish_entry(l, e);
+}
+
+static BOOL is_sftp(const ZUrl *u)
+{
+    return !Stricmp((STRPTR)u->scheme, (STRPTR)"sftp");
+}
+
+ZRemote *rem_open(ZUrl *u, char *err, ULONG errlen)
+{
+    ZRemote *r;
+    const char *pw;
+    if (!u->pass[0] && (pw = net_pass_get(u)))
+        xstrlcpy(u->pass, pw, sizeof(u->pass));
+    if (!(r = AllocVec(sizeof(ZRemote), MEMF_ANY | MEMF_CLEAR))) {
+        snprintf(err, errlen, "Not enough memory");
+        return NULL;
+    }
+    r->url = *u;
+    if (is_sftp(u)) {
+        r->proto = RP_SFTP;
+        r->sftp = sftp_open(u, err, errlen);
+    } else {
+        r->proto = RP_FTP;
+        r->ftp = ftp_connect(u, err, errlen);
+    }
+    if (!r->ftp && !r->sftp) {
+        FreeVec(r);
+        return NULL;
+    }
+    return r;
+}
+
+void rem_close(ZRemote *r)
+{
+    if (!r)
+        return;
+    if (r->ftp) ftp_close(r->ftp);
+    if (r->sftp) sftp_close(r->sftp);
+    FreeVec(r);
+}
+
+BOOL rem_same(ZRemote *r, const ZUrl *u)
+{
+    return r && !Stricmp((STRPTR)r->url.scheme, (STRPTR)u->scheme) &&
+           !Stricmp((STRPTR)r->url.host, (STRPTR)u->host) &&
+           r->url.port == u->port && !strcmp(r->url.user, u->user);
+}
+
+const char *rem_proto_name(ZRemote *r)
+{
+    return r->proto == RP_SFTP ? "SFTP" : "FTP";
+}
+
+/* copy the protocol's state after a call */
+static LONG done(ZRemote *r, LONG rc)
+{
+    if (r->ftp) {
+        xstrlcpy(r->error, r->ftp->reply, sizeof(r->error));
+        r->lost = r->ftp->code == 0;
+    } else if (r->sftp) {
+        if (rc)
+            sftp_errtext(r->sftp, r->error, sizeof(r->error));
+        r->lost = sftp_lost(r->sftp);
+    }
+    return rc;
+}
+
+LONG rem_list(ZRemote *r, const char *path, ZListing *l)
+{
+    if (r->ftp)
+        return done(r, ftp_list(r->ftp, path, l));
+    return done(r, sftp_list(r->sftp, path, l, r->error, sizeof(r->error)));
+}
+
+BOOL rem_isdir(ZRemote *r, const char *path)
+{
+    BOOL d = FALSE;
+    ULONG sz;
+    if (r->ftp) {
+        d = ftp_isdir(r->ftp, path);
+        done(r, 0);
+        return d;
+    }
+    return !done(r, sftp_stat(r->sftp, path, &d, &sz)) && d;
+}
+
+BOOL rem_size(ZRemote *r, const char *path, ULONG *size)
+{
+    if (r->ftp) {
+        BOOL ok = ftp_cmd(r->ftp, "SIZE %s", path) == 213;
+        if (ok) *size = strtoul(r->ftp->reply + 4, NULL, 10);
+        done(r, 0);
+        return ok;
+    } else {
+        BOOL d = FALSE;
+        if (sftp_stat(r->sftp, path, &d, size))
+            return FALSE;
+        return !d;
+    }
+}
+
+LONG rem_get(ZRemote *r, const char *path, BPTR out, volatile BOOL *abort, volatile ULONG *bytes)
+{
+    if (r->ftp)
+        return done(r, ftp_get(r->ftp, path, out, abort, bytes));
+    return done(r, sftp_get(r->sftp, path, out, abort, bytes));
+}
+
+LONG rem_put(ZRemote *r, const char *path, BPTR in, volatile BOOL *abort, volatile ULONG *bytes)
+{
+    if (r->ftp)
+        return done(r, ftp_put(r->ftp, path, in, abort, bytes));
+    return done(r, sftp_put(r->sftp, path, in, abort, bytes));
+}
+
+BOOL rem_mkdir(ZRemote *r, const char *path)
+{
+    if (r->ftp)
+        return !done(r, ftp_cmd(r->ftp, "MKD %s", path) == 257 ? 0 : 1);
+    return !done(r, sftp_op(r->sftp, SOP_MKDIR, path, NULL));
+}
+
+BOOL rem_delete(ZRemote *r, const char *path)
+{
+    if (r->ftp)
+        return !done(r, ftp_cmd(r->ftp, "DELE %s", path) / 100 == 2 ? 0 : 1);
+    return !done(r, sftp_op(r->sftp, SOP_DELETE, path, NULL));
+}
+
+BOOL rem_rmdir(ZRemote *r, const char *path)
+{
+    if (r->ftp)
+        return !done(r, ftp_cmd(r->ftp, "RMD %s", path) / 100 == 2 ? 0 : 1);
+    return !done(r, sftp_op(r->sftp, SOP_RMDIR, path, NULL));
+}
+
+BOOL rem_rename(ZRemote *r, const char *from, const char *to)
+{
+    if (r->ftp) {
+        BOOL ok = ftp_cmd(r->ftp, "RNFR %s", from) == 350 && ftp_cmd(r->ftp, "RNTO %s", to) / 100 == 2;
+        done(r, 0);
+        return ok;
+    }
+    return !done(r, sftp_op(r->sftp, SOP_RENAME, from, to));
+}
+
+/* a connected TCP socket for the calling task, or -1 (err set) */
+LONG net_connect(const char *host, UWORD port, char *err, ULONG errlen)
+{
+    ULONG addr;
+    if (!zsock_open()) {
+        snprintf(err, errlen, "No TCP/IP stack is running (bsdsocket.library)");
+        return -1;
+    }
+    if ((addr = resolve(host)) == INADDR_NONE) {
+        snprintf(err, errlen, "Unknown host \"%s\"", host);
+        return -1;
+    }
+    return tcp_connect(addr, port, err, errlen);
+}
+
+void net_closesocket(LONG s)
+{
+    if (s >= 0)
+        CloseSocket(s);
+}
+
+void net_nonblock(LONG s, BOOL on)
+{
+    LONG v = on;
+    IoctlSocket(s, FIONBIO, (char *)&v);
 }

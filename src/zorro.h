@@ -96,7 +96,7 @@ typedef struct Pane {
     LONG     cursor, anchor;    /* keyboard cursor and shift-select anchor (row) */
     /* inside an archive: path is "<archive>/<inner>" for display */
     struct ZArc *arc;
-    struct ZFtp *ftp;           /* remote location (path is the URL) */
+    struct ZRemote *rem;        /* remote location (path is the URL) */
     char     inner[ZPATH_MAX];
     /* volume information for the status bar */
     char     voltxt[64];
