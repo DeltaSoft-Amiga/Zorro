@@ -19,6 +19,7 @@
 
 #include "zorro.h"
 #include "cmd.h"
+#include "fileops.h"
 
 static const char vers[] __attribute__((used)) =
     "$VER: Zorro " ZORRO_VERSION " (" ZORRO_DATE ") File manager for AmigaOS 3.2";
@@ -83,6 +84,8 @@ static void tick(void)
     int i;
 
     zticks++;
+    if (zjob)
+        gui_job_progress();
     for (i = 0; i < ZPANES; i++) {
         Pane *p = &zpane[i];
         if (!p->path[0])
@@ -90,8 +93,10 @@ static void tick(void)
         /* refresh 300 ms after the last change notification */
         if (p->dirty && zticks - p->dirty_since >= 3)
             pane_refresh(p, TRUE);
-        /* file systems without notification: poll every 2 s */
-        if (!p->notifying && (zticks % 20) == (ULONG)i * 10)
+        /* safety net for file systems that do not notify about every
+         * change (network and host file systems): compare the directory
+         * date every 2 s, or every 3 s when notification is active */
+        if ((zticks % (p->notifying ? 30 : 20)) == (ULONG)i * 5 + 3)
             pane_poll(p);
         if (zsplit != SPLIT_NONE || i == zactive)
             pane_idle(p);
@@ -169,6 +174,7 @@ int main(void)
     }
     DBG("gui open");
     arexx_init();
+    fileops_init();
     DBG("arexx ok");
 
     if (!pane_go(&zpane[0], path, TRUE))
@@ -185,10 +191,13 @@ int main(void)
         ULONG nsig = znotifyport ? 1UL << znotifyport->mp_SigBit : 0;
         ULONG tsig = 1UL << tport->mp_SigBit;
         ULONG rsig = arexx_sigmask();
-        ULONG sig = Wait(wsig | nsig | tsig | rsig | SIGBREAKF_CTRL_C);
+        ULONG fsig = fileops_sigmask();
+        ULONG sig = Wait(wsig | nsig | tsig | rsig | fsig | SIGBREAKF_CTRL_C);
 
         if (sig & SIGBREAKF_CTRL_C)
             break;
+        if (sig & fsig)
+            fileops_done();
         if (sig & nsig)
             handle_notify();
         if (sig & rsig)
@@ -215,6 +224,7 @@ int main(void)
 
 out:
     DBG("exit");
+    fileops_cleanup();
     for (i = 0; i < ZPANES; i++)
         pane_free(&zpane[i]);
     arexx_free();

@@ -1,0 +1,738 @@
+/*
+ * Zorro - file operations: copy, move, delete in a worker process;
+ * rename and new folder in place; the internal clipboard.
+ *
+ * One job runs at a time in its own process ("Zorro Worker"), so the
+ * window stays responsive. The worker writes its progress into the job
+ * structure; the main task shows it in the status bar on every tick.
+ * Conflicts and errors are asked about from the worker with EasyRequest
+ * (an Intuition requester works from any process).
+ *
+ * Workbench icons travel with their objects: copying, moving, renaming
+ * or deleting "Foo" also handles "Foo.info" when it exists.
+ */
+#include <exec/memory.h>
+#include <dos/dos.h>
+#include <dos/dosextens.h>
+#include <dos/dostags.h>
+#include <intuition/intuition.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/intuition.h>
+#include <proto/utility.h>
+#include <proto/listbrowser.h>
+#include <gadgets/listbrowser.h>
+#include <stdarg.h>
+#include <string.h>
+#include <stdio.h>
+
+#include "zorro.h"
+#include "fileops.h"
+
+#define COPYBUF_BIG   (256 * 1024)
+#define COPYBUF_SMALL (16 * 1024)
+
+/* ------------------------------------------------------------------ */
+/* clipboard                                                           */
+
+static char **clip;
+static ULONG nclip;
+static BOOL clipcut;
+
+static void clip_clear(void)
+{
+    ULONG i;
+    for (i = 0; i < nclip; i++)
+        FreeVec(clip[i]);
+    if (clip)
+        FreeVec(clip);
+    clip = NULL;
+    nclip = 0;
+}
+
+ULONG clip_count(void)
+{
+    return nclip;
+}
+
+/* collect the full paths of the selected entries (or the cursor entry) */
+static char **collect_selected(Pane *p, ULONG *count)
+{
+    struct Node *n;
+    ULONG c = 0, i = 0;
+    char **v;
+    ZEntry *cur;
+
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ) {
+        ULONG s = 0;
+        GetListBrowserNodeAttrs(n, LBNA_Selected, (ULONG)&s, TAG_DONE);
+        if (s) c++;
+    }
+    cur = pane_cursor(p);
+    if (!c && !cur) {
+        *count = 0;
+        return NULL;
+    }
+    if (!(v = AllocVec((c ? c : 1) * sizeof(char *), MEMF_ANY | MEMF_CLEAR)))
+        return NULL;
+    if (c) {
+        for (n = p->lbnodes.lh_Head; n->ln_Succ && i < c; n = n->ln_Succ) {
+            ULONG s = 0;
+            ZEntry *e = NULL;
+            GetListBrowserNodeAttrs(n, LBNA_Selected, (ULONG)&s, LBNA_UserData, (ULONG)&e, TAG_DONE);
+            if (s && e && (v[i] = AllocVec(ZPATH_MAX, MEMF_ANY)))
+                path_join(v[i++], ZPATH_MAX, p->path, e->name);
+        }
+    } else if ((v[0] = AllocVec(ZPATH_MAX, MEMF_ANY)))
+        path_join(v[i++], ZPATH_MAX, p->path, cur->name);
+    *count = i;
+    return v;
+}
+
+static void free_paths(char **v, ULONG n)
+{
+    ULONG i;
+    if (!v) return;
+    for (i = 0; i < n; i++)
+        if (v[i]) FreeVec(v[i]);
+    FreeVec(v);
+}
+
+void clip_set(Pane *p, BOOL cut)
+{
+    char msg[64];
+    clip_clear();
+    clip = collect_selected(p, &nclip);
+    clipcut = cut;
+    if (nclip) {
+        snprintf(msg, sizeof(msg), "%u item%s %s to the clipboard",
+                 nclip, nclip == 1 ? "" : "s", cut ? "cut" : "copied");
+        gui_flash(msg);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* the job                                                             */
+
+ZJob *zjob;                     /* the running job, or NULL */
+static struct Task *mainTask;
+static BYTE donesig = -1;
+
+static void job_free(ZJob *j)
+{
+    if (!j) return;
+    free_paths(j->src, j->nsrc);
+    FreeVec(j);
+}
+
+/* ---- worker side --------------------------------------------------- */
+
+static LONG ask(ZJob *j, const char *title, const char *gadgets, const char *fmt, ...)
+    __attribute__((format(printf, 4, 5)));
+
+static LONG ask(ZJob *j, const char *title, const char *gadgets, const char *fmt, ...)
+{
+    struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)title, (STRPTR)"%s", (STRPTR)gadgets };
+    char text[ZPATH_MAX + 128];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    return EasyRequest(j->win, &es, NULL, (ULONG)text);
+}
+
+/* report a DOS error; returns FALSE if the user wants to stop */
+static BOOL report(ZJob *j, LONG err, const char *what, const char *path)
+{
+    char f[96];
+    if (j->abort)
+        return FALSE;
+    Fault(err, NULL, f, sizeof(f));
+    if (ask(j, "Zorro", "Skip|Cancel", "%s\n\"%s\"\n\n%s", what, path, f) == 1)
+        return TRUE;
+    j->abort = TRUE;
+    return FALSE;
+}
+
+static void set_current(ZJob *j, const char *path)
+{
+    xstrlcpy(j->current, path_file(path), sizeof(j->current));
+}
+
+static BOOL is_dir(const char *path, struct FileInfoBlock *fib)
+{
+    BPTR l = Lock((STRPTR)path, SHARED_LOCK);
+    BOOL d = FALSE;
+    if (l) {
+        if (Examine(l, fib))
+            d = fib->fib_DirEntryType > 0;
+        UnLock(l);
+    }
+    return d;
+}
+
+/* count files and bytes below a path (for the progress percentage) */
+static void scan(ZJob *j, const char *path, int depth)
+{
+    struct FileInfoBlock *fib = AllocDosObject(DOS_FIB, NULL);
+    BPTR l;
+    if (!fib) return;
+    if ((l = Lock((STRPTR)path, SHARED_LOCK))) {
+        if (Examine(l, fib)) {
+            if (fib->fib_DirEntryType > 0 && depth < 64) {
+                char sub[ZPATH_MAX];
+                while (!j->abort && ExNext(l, fib)) {
+                    path_join(sub, sizeof(sub), path, fib->fib_FileName);
+                    if (fib->fib_DirEntryType > 0)
+                        scan(j, sub, depth + 1);
+                    else {
+                        j->total_files++;
+                        j->total_bytes += fib->fib_Size;
+                    }
+                }
+                j->total_files++;           /* the directory itself */
+            } else {
+                j->total_files++;
+                j->total_bytes += fib->fib_Size;
+            }
+        }
+        UnLock(l);
+    }
+    FreeDosObject(DOS_FIB, fib);
+}
+
+static void copy_attrs(const char *dst, struct FileInfoBlock *fib)
+{
+    SetProtection((STRPTR)dst, fib->fib_Protection & ~FIBF_ARCHIVE);
+    SetFileDate((STRPTR)dst, &fib->fib_Date);
+    if (fib->fib_Comment[0])
+        SetComment((STRPTR)dst, fib->fib_Comment);
+}
+
+/* resolve a conflict with an existing destination file:
+ * TRUE = go on and overwrite, FALSE = skip this one */
+static BOOL may_replace(ZJob *j, const char *dst)
+{
+    LONG r;
+    if (j->policy == POL_REPLACE_ALL) return TRUE;
+    if (j->policy == POL_SKIP_ALL) return FALSE;
+    r = ask(j, "Zorro - File exists", "Replace|Replace All|Skip|Skip All|Cancel",
+            "\"%s\" already exists in the destination.\nReplace it?", path_file(dst));
+    switch (r) {
+    case 1: return TRUE;
+    case 2: j->policy = POL_REPLACE_ALL; return TRUE;
+    case 3: return FALSE;
+    case 4: j->policy = POL_SKIP_ALL; return FALSE;
+    default: j->abort = TRUE; return FALSE;
+    }
+}
+
+static BOOL copy_file(ZJob *j, const char *src, const char *dst, struct FileInfoBlock *fib)
+{
+    BPTR in, out;
+    LONG n = 0, err = 0;
+    BPTR l;
+
+    set_current(j, src);
+    if ((l = Lock((STRPTR)dst, SHARED_LOCK))) {
+        UnLock(l);
+        if (!may_replace(j, dst)) {
+            j->files_done++;
+            j->bytes_done += fib->fib_Size;
+            return !j->abort;
+        }
+        SetProtection((STRPTR)dst, 0);      /* allow overwriting protected files */
+    }
+    if (!(in = Open((STRPTR)src, MODE_OLDFILE)))
+        return report(j, IoErr(), "Cannot open", src);
+    if (!(out = Open((STRPTR)dst, MODE_NEWFILE))) {
+        err = IoErr();
+        Close(in);
+        return report(j, err, "Cannot create", dst);
+    }
+    while (!j->abort && (n = Read(in, j->buf, j->bufsize)) > 0) {
+        if (Write(out, j->buf, n) != n) {
+            err = IoErr();
+            break;
+        }
+        j->bytes_done += n;
+    }
+    if (n < 0)
+        err = IoErr();
+    Close(in);
+    Close(out);
+    if (err || j->abort) {
+        DeleteFile((STRPTR)dst);           /* no half copies */
+        if (err)
+            return report(j, err, "Copy failed", src);
+        return FALSE;
+    }
+    copy_attrs(dst, fib);
+    j->files_done++;
+    return TRUE;
+}
+
+static BOOL copy_tree(ZJob *j, const char *src, const char *dstdir, int depth);
+
+static BOOL copy_dir(ZJob *j, const char *src, const char *dst, struct FileInfoBlock *fib, int depth)
+{
+    struct FileInfoBlock *f2;
+    BPTR l, nd;
+    BOOL ok = TRUE;
+
+    set_current(j, src);
+    /* never copy a directory into itself */
+    {
+        LONG ls = strlen(src);
+        if (!Strnicmp((STRPTR)dst, (STRPTR)src, ls) && (dst[ls] == '/' || dst[ls] == 0)) {
+            ask(j, "Zorro", "Cancel", "Cannot copy \"%s\" into itself.", path_file(src));
+            j->abort = TRUE;
+            return FALSE;
+        }
+    }
+    if ((nd = CreateDir((STRPTR)dst)))
+        UnLock(nd);
+    else if (IoErr() != ERROR_OBJECT_EXISTS)
+        return report(j, IoErr(), "Cannot create folder", dst);
+
+    if (!(f2 = AllocDosObject(DOS_FIB, NULL)))
+        return FALSE;
+    if ((l = Lock((STRPTR)src, SHARED_LOCK))) {
+        if (Examine(l, f2))
+            while (ok && !j->abort && ExNext(l, f2)) {
+                char sub[ZPATH_MAX];
+                path_join(sub, sizeof(sub), src, f2->fib_FileName);
+                ok = copy_tree(j, sub, dst, depth + 1);
+            }
+        UnLock(l);
+    }
+    FreeDosObject(DOS_FIB, f2);
+    copy_attrs(dst, fib);
+    j->files_done++;
+    return ok && !j->abort;
+}
+
+static BOOL copy_tree(ZJob *j, const char *src, const char *dstdir, int depth)
+{
+    struct FileInfoBlock *fib;
+    char dst[ZPATH_MAX];
+    BOOL ok;
+    BPTR l;
+
+    if (depth > 64)
+        return report(j, ERROR_TOO_MANY_LEVELS, "Folders nested too deep", src);
+    if (!(fib = AllocDosObject(DOS_FIB, NULL)))
+        return FALSE;
+    if (!(l = Lock((STRPTR)src, SHARED_LOCK)) || !Examine(l, fib)) {
+        LONG e = IoErr();
+        if (l) UnLock(l);
+        FreeDosObject(DOS_FIB, fib);
+        return report(j, e, "Cannot read", src);
+    }
+    UnLock(l);
+    path_join(dst, sizeof(dst), dstdir, fib->fib_FileName);
+    if (fib->fib_DirEntryType > 0)
+        ok = copy_dir(j, src, dst, fib, depth);
+    else
+        ok = copy_file(j, src, dst, fib);
+    FreeDosObject(DOS_FIB, fib);
+    return ok;
+}
+
+static BOOL delete_tree(ZJob *j, const char *path, int depth)
+{
+    struct FileInfoBlock *fib;
+    BPTR l;
+    BOOL ok = TRUE;
+
+    set_current(j, path);
+    if (!(fib = AllocDosObject(DOS_FIB, NULL)))
+        return FALSE;
+    if (is_dir(path, fib) && depth < 64) {
+        /* delete the contents first; restart the scan after each pass
+         * because deleting while ExNext()-ing is not reliable */
+        BOOL again = TRUE;
+        char (*names)[108] = AllocVec(16 * 108, MEMF_ANY);
+        if (!names) ok = FALSE;
+        while (again && ok && !j->abort) {
+            int n = 0, i;
+            again = FALSE;
+            if ((l = Lock((STRPTR)path, SHARED_LOCK))) {
+                if (Examine(l, fib))
+                    while (n < 16 && ExNext(l, fib))
+                        xstrlcpy(names[n++], fib->fib_FileName, 108);
+                UnLock(l);
+            }
+            for (i = 0; i < n && ok && !j->abort; i++) {
+                char sub[ZPATH_MAX];
+                path_join(sub, sizeof(sub), path, names[i]);
+                ok = delete_tree(j, sub, depth + 1);
+            }
+            if (n == 16)
+                again = TRUE;
+        }
+        if (names) FreeVec(names);
+    }
+    FreeDosObject(DOS_FIB, fib);
+    if (!ok || j->abort)
+        return FALSE;
+    if (!DeleteFile((STRPTR)path)) {
+        LONG err = IoErr();
+        if (err == ERROR_DELETE_PROTECTED) {
+            LONG r = j->policy == POL_REPLACE_ALL ? 1 :
+                ask(j, "Zorro", "Delete|Delete All|Skip|Cancel",
+                    "\"%s\" is protected from deletion.\nDelete it anyway?", path_file(path));
+            if (r == 2) { j->policy = POL_REPLACE_ALL; r = 1; }
+            if (r == 1) {
+                SetProtection((STRPTR)path, 0);
+                if (DeleteFile((STRPTR)path)) {
+                    j->files_done++;
+                    return TRUE;
+                }
+                err = IoErr();
+            } else if (r == 3) {
+                j->files_done++;
+                return TRUE;
+            } else {
+                j->abort = TRUE;
+                return FALSE;
+            }
+        }
+        if (err == ERROR_OBJECT_NOT_FOUND)
+            return TRUE;
+        return report(j, err, "Cannot delete", path);
+    }
+    j->files_done++;
+    return TRUE;
+}
+
+/* "Foo" -> "Foo.info" if it exists and is not selected itself */
+static BOOL companion(ZJob *j, ULONG idx, char *buf, ULONG len)
+{
+    ULONG i;
+    BPTR l;
+    if (str_endsi(j->src[idx], ".info"))
+        return FALSE;
+    snprintf(buf, len, "%s.info", j->src[idx]);
+    for (i = 0; i < j->nsrc; i++)
+        if (!Stricmp((STRPTR)j->src[i], (STRPTR)buf))
+            return FALSE;
+    if ((l = Lock((STRPTR)buf, SHARED_LOCK))) {
+        UnLock(l);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void worker(void)
+{
+    ZJob *j = zjob;
+    struct Process *me = (struct Process *)FindTask(NULL);
+    ULONG i;
+    char info[ZPATH_MAX + 8];
+
+    me->pr_WindowPtr = j->win;           /* DOS requesters on our screen */
+
+    j->bufsize = COPYBUF_BIG;
+    if (!(j->buf = AllocVec(j->bufsize, MEMF_ANY))) {
+        j->bufsize = COPYBUF_SMALL;
+        j->buf = AllocVec(j->bufsize, MEMF_ANY);
+    }
+    if (!j->buf)
+        j->abort = TRUE;
+
+    /* totals first, for the percentage */
+    j->phase = PHASE_SCAN;
+    for (i = 0; i < j->nsrc && !j->abort; i++) {
+        scan(j, j->src[i], 0);
+        if (companion(j, i, info, sizeof(info)))
+            scan(j, info, 0);
+    }
+    j->phase = PHASE_WORK;
+
+    for (i = 0; i < j->nsrc && !j->abort; i++) {
+        BOOL hasinfo = companion(j, i, info, sizeof(info));
+        switch (j->op) {
+        case OP_COPY:
+            if (copy_tree(j, j->src[i], j->dest, 0) && hasinfo)
+                copy_tree(j, info, j->dest, 0);
+            break;
+        case OP_MOVE: {
+            char dst[ZPATH_MAX];
+            path_join(dst, sizeof(dst), j->dest, path_file(j->src[i]));
+            set_current(j, j->src[i]);
+            if (!Stricmp((STRPTR)dst, (STRPTR)j->src[i]))
+                break;                          /* same place */
+            if (Rename((STRPTR)j->src[i], (STRPTR)dst)) {
+                if (hasinfo) {
+                    char dinfo[ZPATH_MAX + 8];
+                    snprintf(dinfo, sizeof(dinfo), "%s.info", dst);
+                    Rename((STRPTR)info, (STRPTR)dinfo);
+                }
+                j->files_done++;
+                break;
+            }
+            /* other volume (or the name exists): copy, then delete */
+            if (copy_tree(j, j->src[i], j->dest, 0) && !j->abort) {
+                delete_tree(j, j->src[i], 0);
+                if (hasinfo && copy_tree(j, info, j->dest, 0))
+                    delete_tree(j, info, 0);
+            }
+            break;
+        }
+        case OP_DELETE:
+            if (delete_tree(j, j->src[i], 0) && hasinfo)
+                delete_tree(j, info, 0);
+            break;
+        }
+    }
+
+    if (j->buf)
+        FreeVec(j->buf);
+    j->buf = NULL;
+
+    Forbid();
+    j->finished = TRUE;
+    Signal(mainTask, 1UL << donesig);
+    /* the process ends when this function returns, still inside Forbid() */
+}
+
+/* ---- main task side ------------------------------------------------ */
+
+BOOL fileops_init(void)
+{
+    mainTask = FindTask(NULL);
+    donesig = AllocSignal(-1);
+    return donesig >= 0;
+}
+
+ULONG fileops_sigmask(void)
+{
+    return donesig >= 0 ? 1UL << donesig : 0;
+}
+
+static BOOL job_start(ZJob *j)
+{
+    if (zjob) {
+        gui_message("Zorro", "Another file operation is still running.\nPlease wait until it has finished.");
+        job_free(j);
+        return FALSE;
+    }
+    zjob = j;
+    j->win = zwin;
+    if (!CreateNewProcTags(NP_Entry, (ULONG)worker,
+                           NP_Name, (ULONG)"Zorro Worker",
+                           NP_StackSize, 32768,
+                           NP_Priority, -1,
+                           NP_Output, 0,
+                           NP_Input, 0,
+                           NP_CloseOutput, FALSE,
+                           NP_CloseInput, FALSE,
+                           TAG_DONE)) {
+        zjob = NULL;
+        job_free(j);
+        gui_message("Zorro", "Cannot start the file operation.");
+        return FALSE;
+    }
+    gui_job_progress();
+    return TRUE;
+}
+
+static ZJob *job_new(int op, char **src, ULONG n, const char *dest)
+{
+    ZJob *j = AllocVec(sizeof(ZJob), MEMF_ANY | MEMF_CLEAR);
+    if (!j) {
+        free_paths(src, n);
+        return NULL;
+    }
+    j->op = op;
+    j->src = src;
+    j->nsrc = n;
+    if (dest)
+        xstrlcpy(j->dest, dest, sizeof(j->dest));
+    return j;
+}
+
+/* called when the done signal arrives */
+void fileops_done(void)
+{
+    ZJob *j = zjob;
+    int i;
+    if (!j || !j->finished)
+        return;
+    zjob = NULL;
+    /* refresh both panes (notification usually did it already) */
+    for (i = 0; i < ZPANES; i++)
+        if (zpane[i].path[0])
+            pane_refresh(&zpane[i], TRUE);
+    if (j->op == OP_MOVE && j->fromclip && !j->abort)
+        clip_clear();
+    job_free(j);
+    gui_update_status();
+}
+
+/* wait for a running job (at quit) */
+void fileops_cleanup(void)
+{
+    if (zjob) {
+        zjob->abort = TRUE;
+        while (!zjob->finished)
+            Wait(1UL << donesig);
+        job_free(zjob);
+        zjob = NULL;
+    }
+    clip_clear();
+    if (donesig >= 0)
+        FreeSignal(donesig);
+    donesig = -1;
+}
+
+void fileops_abort(void)
+{
+    if (zjob)
+        zjob->abort = TRUE;
+}
+
+/* ------------------------------------------------------------------ */
+/* commands                                                            */
+
+void fileops_paste(Pane *p)
+{
+    char **v;
+    ULONG i;
+    ZJob *j;
+
+    if (!nclip) {
+        gui_flash("The clipboard is empty");
+        return;
+    }
+    if (!(v = AllocVec(nclip * sizeof(char *), MEMF_ANY | MEMF_CLEAR)))
+        return;
+    for (i = 0; i < nclip; i++)
+        if ((v[i] = AllocVec(strlen(clip[i]) + 1, MEMF_ANY)))
+            strcpy(v[i], clip[i]);
+    if ((j = job_new(clipcut ? OP_MOVE : OP_COPY, v, nclip, p->path))) {
+        j->fromclip = TRUE;
+        job_start(j);
+    }
+}
+
+void fileops_copy_to_other(Pane *p, BOOL move)
+{
+    Pane *o = &zpane[p->id ^ 1];
+    ULONG n;
+    char **v;
+    ZJob *j;
+    if (zsplit == SPLIT_NONE || !o->path[0]) {
+        gui_flash("Split the view first (F3)");
+        return;
+    }
+    if (!(v = collect_selected(p, &n)) || !n)
+        return;
+    if ((j = job_new(move ? OP_MOVE : OP_COPY, v, n, o->path)))
+        job_start(j);
+}
+
+void fileops_delete(Pane *p)
+{
+    ULONG n;
+    char **v = collect_selected(p, &n);
+    char q[ZPATH_MAX + 64];
+    struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)"Zorro - Delete", (STRPTR)"%s", (STRPTR)"Delete|Cancel" };
+    ZJob *j;
+
+    if (!v || !n) {
+        free_paths(v, n);
+        return;
+    }
+    if (n == 1)
+        snprintf(q, sizeof(q), "Permanently delete \"%s\"?", path_file(v[0]));
+    else
+        snprintf(q, sizeof(q), "Permanently delete these %u items?", n);
+    if (EasyRequest(zwin, &es, NULL, (ULONG)q) != 1) {
+        free_paths(v, n);
+        return;
+    }
+    if ((j = job_new(OP_DELETE, v, n, NULL)))
+        job_start(j);
+}
+
+void fileops_rename(Pane *p)
+{
+    ZEntry *e = pane_cursor(p);
+    char name[ZNAME_MAX], from[ZPATH_MAX], to[ZPATH_MAX];
+
+    if (!e) {
+        gui_flash("Nothing selected");
+        return;
+    }
+    xstrlcpy(name, e->name, sizeof(name));
+    if (!gui_ask("Zorro - Rename", "New name:", name, sizeof(name)) || !name[0] ||
+        !strcmp(name, e->name))
+        return;
+    if (strchr(name, '/') || strchr(name, ':')) {
+        gui_message("Zorro", "A name cannot contain \"/\" or \":\".");
+        return;
+    }
+    path_join(from, sizeof(from), p->path, e->name);
+    path_join(to, sizeof(to), p->path, name);
+    if (!Rename((STRPTR)from, (STRPTR)to)) {
+        char f[96], msg[ZPATH_MAX + 128];
+        Fault(IoErr(), NULL, f, sizeof(f));
+        snprintf(msg, sizeof(msg), "Cannot rename \"%s\":\n%s", e->name, f);
+        gui_message("Zorro", msg);
+        return;
+    }
+    if (!str_endsi(from, ".info")) {
+        char fi[ZPATH_MAX + 8], ti[ZPATH_MAX + 8];
+        snprintf(fi, sizeof(fi), "%s.info", from);
+        snprintf(ti, sizeof(ti), "%s.info", to);
+        Rename((STRPTR)fi, (STRPTR)ti);
+    }
+    pane_refresh(p, TRUE);
+    pane_typeahead(p, name);
+}
+
+void fileops_mkdir(Pane *p)
+{
+    char name[ZNAME_MAX] = "New Folder", path[ZPATH_MAX];
+    BPTR l;
+    if (!gui_ask("Zorro - New Folder", "Folder name:", name, sizeof(name)) || !name[0])
+        return;
+    path_join(path, sizeof(path), p->path, name);
+    if (!(l = CreateDir((STRPTR)path))) {
+        char f[96], msg[ZPATH_MAX + 128];
+        Fault(IoErr(), NULL, f, sizeof(f));
+        snprintf(msg, sizeof(msg), "Cannot create \"%s\":\n%s", name, f);
+        gui_message("Zorro", msg);
+        return;
+    }
+    UnLock(l);
+    pane_refresh(p, TRUE);
+    pane_typeahead(p, name);
+}
+
+/* status bar text while a job runs */
+BOOL fileops_progress(char *buf, ULONG len)
+{
+    ZJob *j = zjob;
+    static const char *verbs[] = { "Copying", "Moving", "Deleting" };
+    ULONG pct = 0;
+    if (!j)
+        return FALSE;
+    if (j->phase == PHASE_SCAN) {
+        snprintf(buf, len, "Preparing... %u files found  (Esc cancels)", j->total_files);
+        return TRUE;
+    }
+    if (j->op == OP_DELETE) {
+        if (j->total_files)
+            pct = j->files_done * 100 / j->total_files;
+    } else if (j->total_bytes >= 100)
+        pct = j->bytes_done / (j->total_bytes / 100);
+    else if (j->total_files)
+        pct = j->files_done * 100 / j->total_files;
+    if (pct > 100) pct = 100;
+    snprintf(buf, len, "%s %s  -  %u of %u  (%u%%)  (Esc cancels)",
+             verbs[j->op], j->current, j->files_done, j->total_files, pct);
+    return TRUE;
+}

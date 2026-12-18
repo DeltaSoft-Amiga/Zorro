@@ -194,6 +194,9 @@ BOOL   gui_handle(ULONG result, UWORD code);    /* FALSE = quit */
 BOOL   gui_rawkey(UWORD code, UWORD qual);       /* FALSE = quit */
 void   gui_message(const char *title, const char *text);
 void   gui_busy(BOOL on);
+void   gui_flash(const char *msg);          /* short message in the status bar */
+BOOL   gui_ask(const char *title, const char *prompt, char *buf, ULONG len);
+void   gui_job_progress(void);
 ULONG  gui_sigmask(void);
 
 /* arexx.c */

@@ -715,7 +715,7 @@ static BOOL dir_date(const char *path, struct DateStamp *ds)
 void pane_poll(Pane *p)
 {
     struct DateStamp ds;
-    if (!p->path[0] || p->notifying)
+    if (!p->path[0])
         return;
     if (dir_date(p->path, &ds) && CompareDates(&ds, &p->ddate) != 0) {
         if (p->ddate.ds_Days || p->ddate.ds_Minute || p->ddate.ds_Tick)
