@@ -146,6 +146,7 @@ BOOL   sniff_kind(ZEntry *e, const char *dirpath);
 BOOL   icons_init(struct Screen *s);
 void   icons_free(void);
 void   icon_draw(struct RastPort *rp, int icon, WORD x, WORD y);
+void   icon_draw_scaled(struct RastPort *rp, int icon, WORD x, WORD y, int scale);
 int    kind_icon(int kind);
 struct Hook *icon_hook(void);
 Object *icon_image(int icon);   /* BOOPSI image for buttons */
@@ -182,6 +183,15 @@ BOOL   places_path(LONG index, char *buf, ULONG len);
 void   places_free(void);
 ULONG  places_volhash(void);
 extern Object *zplaces;
+
+/* preview.c */
+extern Object *zpreview;
+extern BOOL    zpreview_on;
+Object *preview_create(void);
+void   preview_free(void);
+void   preview_tick(void);
+void   preview_resized(void);
+void   preview_invalidate(void);
 
 /* gui.c */
 BOOL   gui_open(void);

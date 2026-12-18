@@ -81,6 +81,22 @@ void icon_draw(struct RastPort *rp, int icon, WORD x, WORD y)
     }
 }
 
+/* integer scaled (big icon in the preview panel) */
+void icon_draw_scaled(struct RastPort *rp, int icon, WORD x, WORD y, int s)
+{
+    const struct ZIconRun *r;
+    UWORD n;
+    if (!ipens_ok || icon < 0 || icon >= ZI_COUNT)
+        return;
+    r = &zicon_runs[zicon_defs[icon].first];
+    n = zicon_defs[icon].count;
+    while (n--) {
+        SetAPen(rp, ipen[r->c]);
+        RectFill(rp, x + r->x0 * s, y + r->y * s, x + (r->x1 + 1) * s - 1, y + (r->y + 1) * s - 1);
+        r++;
+    }
+}
+
 static void icon_draw_mono(struct RastPort *rp, int icon, WORD x, WORD y, LONG pen)
 {
     const struct ZIconRun *r = &zicon_runs[zicon_defs[icon].first];

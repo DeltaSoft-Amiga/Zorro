@@ -53,7 +53,7 @@ Pane             zpane[ZPANES];
 int              zactive;
 int              zsplit;
 
-static Object *root, *mainrow, *panesgrp, *pathstr, *statusbtn;
+static Object *root, *mainrow, *rightgrp, *holder, *panesgrp, *pathstr, *statusbtn;
 static Object *tbimg[10];
 static Object *tbbtn[10];
 static struct Menu *menus;
@@ -131,6 +131,7 @@ static struct NewMenu newmenu[] = {
     { NM_TITLE, (STRPTR)"View",              0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Reload",           (STRPTR)"R", 0, 0, (APTR)CMD_REFRESH },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Preview Panel",    (STRPTR)"P", CHECKIT | MENUTOGGLE, 0, (APTR)CMD_PREVIEW },
     {  NM_ITEM, (STRPTR)"Show Icon Files",  (STRPTR)"H", CHECKIT | MENUTOGGLE, 0, (APTR)CMD_TOGGLEINFO },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Single Pane",       0, CHECKIT | CHECKED, 6 | 8, (APTR)CMD_UNSPLIT },
@@ -436,15 +437,12 @@ static void rebuild_panes(void)
     int i;
     for (i = 0; i < ZPANES; i++)
         pane_detach(&zpane[i]);
-    SetGadgetAttrs((struct Gadget *)mainrow, zwin, NULL, LAYOUT_RemoveChild, (ULONG)panesgrp, TAG_DONE);
+    /* SetAttrs, not SetGadgetAttrs: nothing may render before WM_RETHINK
+     * has laid the new gadgets out */
+    SetAttrs(holder, LAYOUT_RemoveChild, (ULONG)panesgrp, TAG_DONE);
     np = make_panes();
-    SetGadgetAttrs((struct Gadget *)mainrow, zwin, NULL,
-                   LAYOUT_AddChild, (ULONG)np,
-                   CHILD_WeightedWidth, 80,
-                   TAG_DONE);
-    for (i = 0; i < ZPANES; i++)
-        if (zpane[i].lb)
-            pane_attach(&zpane[i]);
+    SetAttrs(holder, LAYOUT_AddChild, (ULONG)np, TAG_DONE);
+    /* the new listbrowsers were created with their lists attached */
     DoMethod(zwinobj, WM_RETHINK);
     /* the estimate may be off: correct once with the real widths */
     for (i = 0; i < ZPANES; i++) {
@@ -506,8 +504,8 @@ BOOL gui_open(void)
         (menus = CreateMenus(newmenu, GTMN_FrontPen, 0, TAG_DONE)))
         LayoutMenus(menus, vi, GTMN_NewLookMenus, TRUE, TAG_DONE);
 
-    w = zscr->Width * 6 / 10;
-    h = zscr->Height * 7 / 10;
+    w = zscr->Width * 3 / 4;
+    h = zscr->Height * 3 / 4;
     if (w < 560) w = zscr->Width;
     if (h < 300) h = zscr->Height - zscr->BarHeight - 1;
     estimate_columns(w);
@@ -566,7 +564,13 @@ BOOL gui_open(void)
                 LAYOUT_AddChild, places_create(),
                 CHILD_WeightedWidth, 20,
                 CHILD_WeightBar, TRUE,
-                LAYOUT_AddChild, make_panes(),
+                LAYOUT_AddChild, rightgrp = HLayoutObject,
+                    LAYOUT_SpaceOuter, FALSE,
+                    LAYOUT_AddChild, holder = VLayoutObject,
+                        LAYOUT_SpaceOuter, FALSE,
+                        LAYOUT_AddChild, make_panes(),
+                    End,
+                End,
                 CHILD_WeightedWidth, 80,
             End,
 
@@ -637,6 +641,28 @@ static void toggle_info(void)
     menu_check(CMD_TOGGLEINFO, zpane[0].showinfo);
 }
 
+static void toggle_preview(void)
+{
+    if (!zpreview_on) {
+        Object *o = preview_create();
+        if (!o)
+            return;
+        SetAttrs(rightgrp, LAYOUT_ModifyChild, (ULONG)holder, CHILD_WeightBar, TRUE, TAG_DONE);
+        SetAttrs(rightgrp, LAYOUT_AddChild, (ULONG)o, CHILD_WeightedWidth, 40, TAG_DONE);
+        zpreview_on = TRUE;
+        preview_invalidate();
+    } else {
+        zpreview_on = FALSE;
+        SetAttrs(rightgrp, LAYOUT_RemoveChild, (ULONG)zpreview, TAG_DONE);
+        SetAttrs(rightgrp, LAYOUT_ModifyChild, (ULONG)holder, CHILD_WeightBar, FALSE, TAG_DONE);
+        zpreview = NULL;
+        preview_free();
+    }
+    DoMethod(zwinobj, WM_RETHINK);
+    fit_columns();
+    menu_check(CMD_PREVIEW, zpreview_on);
+}
+
 BOOL gui_command(ULONG cmd)
 {
     Pane *p = &zpane[zactive];
@@ -672,6 +698,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_COPY_OTHER: fileops_copy_to_other(p, FALSE); break;
     case CMD_MOVE_OTHER: fileops_copy_to_other(p, TRUE); break;
     case CMD_ABORT:      fileops_abort(); break;
+    case CMD_PREVIEW:    toggle_preview(); break;
     case CMD_SWITCHPANE:
         if (zsplit != SPLIT_NONE) gui_set_active(zactive ^ 1);
         break;
@@ -803,6 +830,7 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         case 'v': return gui_command(CMD_PASTE);
         case 'n': if (shift || ramiga) return gui_command(CMD_MKDIR); return TRUE;
         case 'h': return gui_command(CMD_TOGGLEINFO);
+        case 'p': return gui_command(CMD_PREVIEW);
         case 'l': return gui_command(CMD_LOCATION);
         case 'r': return gui_command(CMD_REFRESH);
         case 'q': return gui_command(CMD_QUIT);
@@ -924,6 +952,7 @@ BOOL gui_handle(ULONG result, UWORD code)
 
     case WMHI_NEWSIZE:
         fit_columns();
+        preview_resized();
         break;
 
     case WMHI_ICONIFY:
