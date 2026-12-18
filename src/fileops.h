@@ -1,0 +1,44 @@
+/* Zorro - file operations */
+#ifndef ZORRO_FILEOPS_H
+#define ZORRO_FILEOPS_H
+
+enum { OP_COPY, OP_MOVE, OP_DELETE };
+enum { POL_ASK, POL_REPLACE_ALL, POL_SKIP_ALL };
+enum { PHASE_SCAN, PHASE_WORK };
+
+typedef struct ZJob {
+    int     op;
+    char  **src;                 /* full paths */
+    ULONG   nsrc;
+    char    dest[ZPATH_MAX];     /* destination folder */
+    BOOL    fromclip;
+    struct Window *win;          /* for requesters */
+    /* worker state, read by the main task */
+    volatile int   phase;
+    volatile ULONG files_done, total_files;
+    volatile ULONG bytes_done, total_bytes;
+    char    current[ZNAME_MAX];
+    volatile BOOL  abort, finished;
+    int     policy;
+    APTR    buf;
+    ULONG   bufsize;
+} ZJob;
+
+extern ZJob *zjob;
+
+BOOL  fileops_init(void);
+ULONG fileops_sigmask(void);
+void  fileops_done(void);
+void  fileops_cleanup(void);
+void  fileops_abort(void);
+BOOL  fileops_progress(char *buf, ULONG len);
+
+void  clip_set(Pane *p, BOOL cut);
+ULONG clip_count(void);
+void  fileops_paste(Pane *p);
+void  fileops_copy_to_other(Pane *p, BOOL move);
+void  fileops_delete(Pane *p);
+void  fileops_rename(Pane *p);
+void  fileops_mkdir(Pane *p);
+
+#endif

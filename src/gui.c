@@ -33,6 +33,9 @@
 #include "zorro.h"
 #include "icons16.h"
 #include "cmd.h"
+#include "fileops.h"
+#include <proto/label.h>
+#include <images/label.h>
 
 enum {
     GID_BACK = 1, GID_FWD, GID_UP, GID_HOME, GID_REFRESH, GID_PATH,
@@ -57,6 +60,7 @@ static struct Menu *menus;
 static APTR    vi;
 static char    wintitle[ZPATH_MAX + 16];
 static char    statustxt[256];
+static ULONG   flash_until;
 static char    hdrtxt[ZPANES][ZPATH_MAX + 8];
 static int     busy;
 
@@ -111,6 +115,17 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Quit",             (STRPTR)"Q", 0, 0, (APTR)CMD_QUIT },
     { NM_TITLE, (STRPTR)"Edit",              0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Cut",              (STRPTR)"X", 0, 0, (APTR)CMD_CUT },
+    {  NM_ITEM, (STRPTR)"Copy",             (STRPTR)"C", 0, 0, (APTR)CMD_COPY },
+    {  NM_ITEM, (STRPTR)"Paste",            (STRPTR)"V", 0, 0, (APTR)CMD_PASTE },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Copy to Other Pane  Shift+F5", 0, 0, 0, (APTR)CMD_COPY_OTHER },
+    {  NM_ITEM, (STRPTR)"Move to Other Pane  Shift+F6", 0, 0, 0, (APTR)CMD_MOVE_OTHER },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Rename...  F2",      0, 0, 0, (APTR)CMD_RENAME },
+    {  NM_ITEM, (STRPTR)"Delete...  Del",     0, 0, 0, (APTR)CMD_DELETE },
+    {  NM_ITEM, (STRPTR)"New Folder...",    (STRPTR)"N", 0, 0, (APTR)CMD_MKDIR },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Select All",       (STRPTR)"A", 0, 0, (APTR)CMD_SELALL },
     {  NM_ITEM, (STRPTR)"Select None",       0, 0, 0, (APTR)CMD_SELNONE },
     { NM_TITLE, (STRPTR)"View",              0, 0, 0, 0 },
@@ -374,10 +389,34 @@ void gui_update_location(void)
         set_header(i);
 }
 
-void gui_update_status(void)
+void gui_flash(const char *msg)
 {
     if (!zwin)
         return;
+    xstrlcpy(statustxt, msg, sizeof(statustxt));
+    flash_until = zticks + 25;
+    SetGadgetAttrs((struct Gadget *)statusbtn, zwin, NULL, GA_Text, (ULONG)statustxt, TAG_DONE);
+}
+
+void gui_job_progress(void)
+{
+    static char last[256];
+    if (!zwin || !fileops_progress(statustxt, sizeof(statustxt)))
+        return;
+    if (!strcmp(last, statustxt))
+        return;
+    strcpy(last, statustxt);
+    SetGadgetAttrs((struct Gadget *)statusbtn, zwin, NULL, GA_Text, (ULONG)statustxt, TAG_DONE);
+}
+
+void gui_update_status(void)
+{
+    if (!zwin || zticks < flash_until)
+        return;
+    if (zjob) {
+        gui_job_progress();
+        return;
+    }
     pane_status(&zpane[zactive], statustxt, sizeof(statustxt));
     SetGadgetAttrs((struct Gadget *)statusbtn, zwin, NULL, GA_Text, (ULONG)statustxt, TAG_DONE);
 }
@@ -508,7 +547,6 @@ BOOL gui_open(void)
                 LAYOUT_AddChild, pathstr = StringObject,
                     GA_ID, GID_PATH,
                     GA_RelVerify, TRUE,
-                    GA_TabCycle, TRUE,
                     STRINGA_MaxChars, ZPATH_MAX - 1,
                     STRINGA_TextVal, (ULONG)"",
                 End,
@@ -625,6 +663,15 @@ BOOL gui_command(ULONG cmd)
     case CMD_FWD:        pane_forward(p); break;
     case CMD_PARENT:     pane_parent(p); break;
     case CMD_HOME:       pane_go(p, "SYS:", TRUE); break;
+    case CMD_COPY:       clip_set(p, FALSE); break;
+    case CMD_CUT:        clip_set(p, TRUE); break;
+    case CMD_PASTE:      fileops_paste(p); break;
+    case CMD_DELETE:     fileops_delete(p); break;
+    case CMD_RENAME:     fileops_rename(p); break;
+    case CMD_MKDIR:      fileops_mkdir(p); break;
+    case CMD_COPY_OTHER: fileops_copy_to_other(p, FALSE); break;
+    case CMD_MOVE_OTHER: fileops_copy_to_other(p, TRUE); break;
+    case CMD_ABORT:      fileops_abort(); break;
     case CMD_SWITCHPANE:
         if (zsplit != SPLIT_NONE) gui_set_active(zactive ^ 1);
         break;
@@ -703,6 +750,9 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
     if (code >= K_F1 && code <= K_F1 + 9) {
         int f = code - K_F1 + 1;
         if (f == 4 && alt)       return gui_command(CMD_CLOSE);
+        if (f == 5 && shift)     return gui_command(CMD_COPY_OTHER);
+        if (f == 6 && shift)     return gui_command(CMD_MOVE_OTHER);
+        if (f == 2)              return gui_command(CMD_RENAME);
         if (f == 5)              return gui_command(CMD_REFRESH);
         if (f == 3 && ctrl)      return gui_command(CMD_SPLIT_ORIENT);
         if (f == 3)              return gui_command(CMD_SPLIT_TOGGLE);
@@ -733,7 +783,11 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
     case K_ENTER: return gui_command(CMD_OPEN);
     case K_BS:    return gui_command(CMD_PARENT);
     case K_TAB:   return gui_command(CMD_SWITCHPANE);
-    case K_ESC:   tabuf[0] = 0; return gui_command(CMD_SELNONE);
+    case K_ESC:
+        tabuf[0] = 0;
+        if (zjob) return gui_command(CMD_ABORT);
+        return gui_command(CMD_SELNONE);
+    case K_DEL:   return gui_command(CMD_DELETE);
     }
 
     ch = key_char(code, qual);
@@ -744,6 +798,10 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         if (ch >= 'A' && ch <= 'Z') ch += 32;
         switch (ch) {
         case 'a': return gui_command(CMD_SELALL);
+        case 'c': return gui_command(CMD_COPY);
+        case 'x': return gui_command(CMD_CUT);
+        case 'v': return gui_command(CMD_PASTE);
+        case 'n': if (shift || ramiga) return gui_command(CMD_MKDIR); return TRUE;
         case 'h': return gui_command(CMD_TOGGLEINFO);
         case 'l': return gui_command(CMD_LOCATION);
         case 'r': return gui_command(CMD_REFRESH);
@@ -881,3 +939,85 @@ BOOL gui_handle(ULONG result, UWORD code)
     }
     return TRUE;
 }
+
+/* ------------------------------------------------------------------ */
+/* a small modal text requester                                        */
+
+BOOL gui_ask(const char *title, const char *prompt, char *buf, ULONG len)
+{
+    Object *wo, *str, *lay;
+    struct Window *w;
+    BOOL ok = FALSE, done = FALSE;
+
+    wo = WindowObject,
+        WA_Title, (ULONG)title,
+        WA_PubScreen, (ULONG)zscr,
+        WA_DragBar, TRUE,
+        WA_DepthGadget, TRUE,
+        WA_CloseGadget, TRUE,
+        WA_Activate, TRUE,
+        WA_IDCMP, IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_RAWKEY,
+        WINDOW_Position, WPOS_CENTERWINDOW,
+        WINDOW_RefWindow, (ULONG)zwin,
+        WINDOW_ParentGroup, lay = VLayoutObject,
+            LAYOUT_SpaceOuter, TRUE,
+            LAYOUT_AddChild, str = StringObject,
+                GA_ID, 1,
+                GA_RelVerify, TRUE,
+                STRINGA_TextVal, (ULONG)buf,
+                STRINGA_MaxChars, len - 1,
+            End,
+            CHILD_Label, LabelObject, LABEL_Text, (ULONG)prompt, End,
+            CHILD_MinWidth, 320,
+            LAYOUT_AddChild, HLayoutObject,
+                LAYOUT_EvenSize, TRUE,
+                LAYOUT_AddChild, ButtonObject, GA_ID, 2, GA_RelVerify, TRUE, GA_Text, (ULONG)"_OK", End,
+                LAYOUT_AddChild, ButtonObject, GA_ID, 3, GA_RelVerify, TRUE, GA_Text, (ULONG)"_Cancel", End,
+            End,
+            CHILD_WeightedHeight, 0,
+        End,
+    End;
+    if (!wo)
+        return FALSE;
+    gui_busy(TRUE);
+    if ((w = RA_OpenWindow(wo))) {
+        ULONG sig = 0;
+        GetAttr(WINDOW_SigMask, wo, &sig);
+        ActivateLayoutGadget((struct Gadget *)lay, w, NULL, (ULONG)str);
+        while (!done) {
+            ULONG r;
+            UWORD code;
+            Wait(sig);
+            while ((r = RA_HandleInput(wo, &code)) != WMHI_LASTMSG) {
+                switch (r & WMHI_CLASSMASK) {
+                case WMHI_CLOSEWINDOW:
+                    done = TRUE;
+                    break;
+                case WMHI_RAWKEY:
+                    if (code == K_ESC) done = TRUE;
+                    break;
+                case WMHI_GADGETUP:
+                    switch (r & WMHI_GADGETMASK) {
+                    case 1:
+                        /* Return in the string gadget; Tab just moves on */
+                        if (code != 9) ok = done = TRUE;
+                        break;
+                    case 2: ok = done = TRUE; break;
+                    case 3: done = TRUE; break;
+                    }
+                    break;
+                }
+            }
+        }
+        if (ok) {
+            STRPTR s = NULL;
+            GetAttr(STRINGA_TextVal, str, (ULONG *)&s);
+            if (s)
+                xstrlcpy(buf, s, len);
+        }
+    }
+    DisposeObject(wo);
+    gui_busy(FALSE);
+    return ok;
+}
+

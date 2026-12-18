@@ -35,7 +35,9 @@ static const char *cmd_names[CMD_COUNT] = {
     "SELALL", "SELNONE", "REFRESH", "TOGGLEINFO",
     "UNSPLIT", "SPLITV", "SPLITH", "SPLIT", "ORIENT",
     "SORTNAME", "SORTSIZE", "SORTTYPE", "SORTDATE",
-    "BACK", "FORWARD", "PARENT", "HOME", "SWITCH"
+    "BACK", "FORWARD", "PARENT", "HOME", "SWITCH",
+    "COPY", "CUT", "PASTE", "DELETE", "RENAME", "MKDIR",
+    "COPYOTHER", "MOVEOTHER", "ABORT"
 };
 
 ULONG cmd_from_name(const char *name)
