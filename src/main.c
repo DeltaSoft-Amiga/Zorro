@@ -86,6 +86,7 @@ static void tick(void)
     zticks++;
     if (zjob)
         gui_job_progress();
+    preview_tick();
     for (i = 0; i < ZPANES; i++) {
         Pane *p = &zpane[i];
         if (!p->path[0])
@@ -229,6 +230,7 @@ out:
         pane_free(&zpane[i]);
     arexx_free();
     gui_close();
+    preview_free();
     places_free();
     timer_close();
     if (znotifyport) {
