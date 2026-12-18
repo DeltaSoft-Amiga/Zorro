@@ -28,6 +28,9 @@
 
 #include "zorro.h"
 #include "fileops.h"
+#include "archive.h"
+#include "xad/xad_inline.h"
+#include <dos/dostags.h>
 
 #define COPYBUF_BIG   (256 * 1024)
 #define COPYBUF_SMALL (16 * 1024)
@@ -172,11 +175,52 @@ static BOOL is_dir(const char *path, struct FileInfoBlock *fib)
 }
 
 /* count files and bytes below a path (for the progress percentage) */
+/* the archive a virtual path ("Work:a.lha/x/y") points into; opened once
+ * per job. inner receives the path inside the archive. */
+static ZArc *job_arc(ZJob *j, const char *path, char *inner, ULONG ilen)
+{
+    char ap[ZPATH_MAX];
+    LONG err;
+    BPTR l;
+    if ((l = Lock((STRPTR)path, SHARED_LOCK))) {
+        UnLock(l);
+        return NULL;                    /* a real file or folder */
+    }
+    if (!arc_split(path, ap, sizeof(ap), inner, ilen))
+        return NULL;
+    if (j->arc && !Stricmp((STRPTR)j->arc->path, (STRPTR)ap))
+        return j->arc;
+    if (j->arc)
+        arc_close(j->arc);
+    j->arc = arc_open(ap, &err);
+    return j->arc;
+}
+
+static BOOL in_tree(const char *name, const char *inner, LONG n)
+{
+    return n == 0 || (!Strnicmp((STRPTR)name, (STRPTR)inner, n) && (name[n] == 0 || name[n] == '/'));
+}
+
 static void scan(ZJob *j, const char *path, int depth)
 {
-    struct FileInfoBlock *fib = AllocDosObject(DOS_FIB, NULL);
+    struct FileInfoBlock *fib;
     BPTR l;
-    if (!fib) return;
+    char inner[ZPATH_MAX];
+    ZArc *a;
+
+    if ((a = job_arc(j, path, inner, sizeof(inner)))) {
+        struct xadFileInfo *fi;
+        LONG n = strlen(inner);
+        for (fi = arc_files(a); fi; fi = fi->xfi_Next)
+            if (fi->xfi_FileName && in_tree((char *)fi->xfi_FileName, inner, n)) {
+                j->total_files++;
+                if (!(fi->xfi_Flags & XADFIF_DIRECTORY))
+                    j->total_bytes += fi->xfi_Size;
+            }
+        return;
+    }
+    if (!(fib = AllocDosObject(DOS_FIB, NULL)))
+        return;
     if ((l = Lock((STRPTR)path, SHARED_LOCK))) {
         if (Examine(l, fib)) {
             if (fib->fib_DirEntryType > 0 && depth < 64) {
@@ -312,12 +356,72 @@ static BOOL copy_dir(ZJob *j, const char *src, const char *dst, struct FileInfoB
     return ok && !j->abort;
 }
 
+/* extract 'inner' (a file, a folder, or "" = everything) into dstdir */
+static BOOL extract_tree(ZJob *j, ZArc *a, const char *inner, const char *dstdir)
+{
+    struct xadFileInfo *fi;
+    LONG n = strlen(inner), plen = 0, i;
+    char out[ZPATH_MAX];
+    BPTR l;
+
+    for (i = 0; i < n; i++)
+        if (inner[i] == '/')
+            plen = i + 1;                       /* keep the last component */
+    for (fi = arc_files(a); fi && !j->abort; fi = fi->xfi_Next) {
+        const char *name = (const char *)fi->xfi_FileName;
+        LONG e;
+        if (!name || !in_tree(name, inner, n))
+            continue;
+        path_join(out, sizeof(out), dstdir, name + plen);
+        set_current(j, name);
+        if (fi->xfi_Flags & XADFIF_DIRECTORY) {
+            /* create the folder and its parents */
+            char *s;
+            for (s = out; *s; s++)
+                if (*s == '/') {
+                    *s = 0;
+                    if ((l = CreateDir((STRPTR)out))) UnLock(l);
+                    *s = '/';
+                }
+            if ((l = CreateDir((STRPTR)out))) UnLock(l);
+            j->files_done++;
+            continue;
+        }
+        if ((l = Lock((STRPTR)out, SHARED_LOCK))) {
+            UnLock(l);
+            if (!may_replace(j, out)) {
+                j->files_done++;
+                j->bytes_done += fi->xfi_Size;
+                continue;
+            }
+        }
+        if ((e = arc_extract_entry(a, fi, out))) {
+            if (j->abort)
+                return FALSE;
+            if (ask(j, "Zorro", "Skip|Cancel", "Cannot extract\n\"%s\"\n\n%s", name, arc_error(e)) != 1) {
+                j->abort = TRUE;
+                return FALSE;
+            }
+        }
+        j->files_done++;
+        j->bytes_done += fi->xfi_Size;
+    }
+    return !j->abort;
+}
+
 static BOOL copy_tree(ZJob *j, const char *src, const char *dstdir, int depth)
 {
     struct FileInfoBlock *fib;
     char dst[ZPATH_MAX];
     BOOL ok;
     BPTR l;
+
+    if (depth == 0) {
+        char inner[ZPATH_MAX];
+        ZArc *a = job_arc(j, src, inner, sizeof(inner));
+        if (a)
+            return extract_tree(j, a, inner, dstdir);
+    }
 
     if (depth > 64)
         return report(j, ERROR_TOO_MANY_LEVELS, "Folders nested too deep", src);
@@ -443,7 +547,7 @@ static void worker(void)
 
     /* totals first, for the percentage */
     j->phase = PHASE_SCAN;
-    for (i = 0; i < j->nsrc && !j->abort; i++) {
+    for (i = 0; i < j->nsrc && !j->abort && j->op != OP_PACK && j->op != OP_EXTRACT; i++) {
         scan(j, j->src[i], 0);
         if (companion(j, i, info, sizeof(info)))
             scan(j, info, 0);
@@ -480,6 +584,68 @@ static void worker(void)
             }
             break;
         }
+        case OP_EXTRACT: {
+            /* "Extract Here": into a folder named after the archive */
+            char dir[ZPATH_MAX], *dot;
+            LONG err;
+            BPTR l;
+            ZArc *a;
+            path_join(dir, sizeof(dir), j->dest, path_file(j->src[i]));
+            if ((dot = strrchr(dir, '.')) && dot > (char *)path_file(dir))
+                *dot = 0;
+            if ((l = CreateDir((STRPTR)dir))) UnLock(l);
+            set_current(j, j->src[i]);
+            if (!(a = arc_open(j->src[i], &err))) {
+                if (ask(j, "Zorro", "Skip|Cancel", "Cannot open archive\n\"%s\"\n\n%s",
+                        path_file(j->src[i]), arc_error(err)) != 1)
+                    j->abort = TRUE;
+                break;
+            }
+            if (j->arc) arc_close(j->arc);
+            j->arc = a;
+            {
+                struct xadFileInfo *fi;
+                for (fi = arc_files(a); fi; fi = fi->xfi_Next) {
+                    j->total_files++;
+                    j->total_bytes += fi->xfi_Size;
+                }
+            }
+            j->phase = PHASE_WORK;
+            extract_tree(j, a, "", dir);
+            break;
+        }
+        case OP_PACK: {
+            /* run the archiver in the source folder */
+            char *cmd = AllocVec(4096, MEMF_ANY);
+            BPTR dir, old, nil;
+            ULONG k, len;
+            char parent[ZPATH_MAX];
+            if (!cmd) break;
+            xstrlcpy(parent, j->src[0], sizeof(parent));
+            path_parent(parent);
+            if (str_endsi(j->dest, ".zip"))
+                len = snprintf(cmd, 4096, "C:Zip -r -q \"%s\"", j->dest);
+            else
+                len = snprintf(cmd, 4096, "C:LhA -r -q a \"%s\"", j->dest);
+            for (k = 0; k < j->nsrc && len < 4000; k++)
+                len += snprintf(cmd + len, 4096 - len, " \"%s\"", path_file(j->src[k]));
+            xstrlcpy(j->current, path_file(j->dest), sizeof(j->current));
+            j->total_files = 1;
+            if ((dir = Lock((STRPTR)parent, SHARED_LOCK))) {
+                old = CurrentDir(dir);
+                nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+                j->rc = SystemTags((STRPTR)cmd, SYS_Input, (ULONG)nil, SYS_Output, 0, TAG_DONE);
+                if (nil) Close(nil);
+                CurrentDir(old);
+                UnLock(dir);
+                if (j->rc)
+                    ask(j, "Zorro", "OK", "The archiver reported an error (return code %d).", (int)j->rc);
+            }
+            j->files_done = 1;
+            FreeVec(cmd);
+            i = j->nsrc;                    /* one command for all */
+            break;
+        }
         case OP_DELETE:
             if (delete_tree(j, j->src[i], 0) && hasinfo)
                 delete_tree(j, info, 0);
@@ -490,6 +656,10 @@ static void worker(void)
     if (j->buf)
         FreeVec(j->buf);
     j->buf = NULL;
+    if (j->arc) {
+        arc_close(j->arc);
+        j->arc = NULL;
+    }
 
     Forbid();
     j->finished = TRUE;
@@ -716,7 +886,7 @@ void fileops_mkdir(Pane *p)
 BOOL fileops_progress(char *buf, ULONG len)
 {
     ZJob *j = zjob;
-    static const char *verbs[] = { "Copying", "Moving", "Deleting" };
+    static const char *verbs[] = { "Copying", "Moving", "Deleting", "Extracting", "Compressing" };
     ULONG pct = 0;
     if (!j)
         return FALSE;
@@ -736,3 +906,63 @@ BOOL fileops_progress(char *buf, ULONG len)
              verbs[j->op], j->current, j->files_done, j->total_files, pct);
     return TRUE;
 }
+
+/* ------------------------------------------------------------------ */
+/* archives                                                            */
+
+void fileops_extract(Pane *p)
+{
+    ULONG n;
+    char **v;
+    ZJob *j;
+    if (p->arc) {
+        gui_flash("Use Copy (Ctrl+C) and Paste to extract from an open archive");
+        return;
+    }
+    if (!(v = collect_selected(p, &n)) || !n)
+        return;
+    if ((j = job_new(OP_EXTRACT, v, n, p->path)))
+        job_start(j);
+}
+
+void fileops_compress(Pane *p)
+{
+    ULONG n;
+    char **v, name[ZNAME_MAX], dest[ZPATH_MAX];
+    ZJob *j;
+    BPTR l;
+
+    if (p->arc) {
+        gui_flash("Archives are read-only");
+        return;
+    }
+    if (!(v = collect_selected(p, &n)) || !n)
+        return;
+    if (n == 1)
+        snprintf(name, sizeof(name), "%s.lha", path_file(v[0]));
+    else
+        snprintf(name, sizeof(name), "%s.lha", path_file(p->path)[0] ? path_file(p->path) : "Archive");
+    if (!gui_ask("Zorro - Compress", "Archive name (.lha or .zip):", name, sizeof(name)) || !name[0]) {
+        free_paths(v, n);
+        return;
+    }
+    if (!str_endsi(name, ".lha") && !str_endsi(name, ".lzh") && !str_endsi(name, ".zip")) {
+        LONG l2 = strlen(name);
+        xstrlcpy(name + l2, ".lha", sizeof(name) - l2);
+    }
+    {
+        const char *tool = str_endsi(name, ".zip") ? "C:Zip" : "C:LhA";
+        if (!(l = Lock((STRPTR)tool, SHARED_LOCK))) {
+            char msg[128];
+            snprintf(msg, sizeof(msg), "%s is not installed.", tool);
+            gui_message("Zorro", msg);
+            free_paths(v, n);
+            return;
+        }
+        UnLock(l);
+    }
+    path_join(dest, sizeof(dest), p->path, name);
+    if ((j = job_new(OP_PACK, v, n, dest)))
+        job_start(j);
+}
+

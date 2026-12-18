@@ -94,6 +94,9 @@ typedef struct Pane {
     /* lazy kind detection progress */
     ULONG    sniffpos;
     LONG     cursor, anchor;    /* keyboard cursor and shift-select anchor (row) */
+    /* inside an archive: path is "<archive>/<inner>" for display */
+    struct ZArc *arc;
+    char     inner[ZPATH_MAX];
     /* volume information for the status bar */
     char     voltxt[64];
 } Pane;
@@ -160,6 +163,7 @@ void   pane_back(Pane *p);
 void   pane_forward(Pane *p);
 void   pane_parent(Pane *p);
 void   pane_open_selected(Pane *p);
+void   pane_open_wb(Pane *p);
 void   pane_attach(Pane *p);
 void   pane_detach(Pane *p);
 void   pane_select_all(Pane *p, BOOL on);

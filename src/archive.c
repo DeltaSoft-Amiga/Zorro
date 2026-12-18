@@ -1,0 +1,406 @@
+/*
+ * Zorro - browsing archives and disk images like folders (xadmaster).
+ *
+ * An archive is read once with xadGetInfo(); its file list is then shown
+ * one level at a time. Folders that only exist implicitly (an entry
+ * "a/b/c.txt" without entries "a" and "a/b") are synthesized.
+ *
+ * Disk images (ADF, DMS...) go through xad's disk archive layer and its
+ * file system clients (OFS/FFS), so they browse the same way.
+ */
+#include <exec/memory.h>
+#include <dos/dos.h>
+#include <dos/dosextens.h>
+#include <dos/dostags.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/utility.h>
+#include <string.h>
+#include <stdio.h>
+
+#include "zorro.h"
+#include "archive.h"
+#include "xad/xad_inline.h"
+
+struct Library *xadMasterBase;
+
+BOOL arc_available(void)
+{
+    if (!xadMasterBase)
+        xadMasterBase = OpenLibrary((STRPTR)"xadmaster.library", 12);
+    return xadMasterBase != NULL;
+}
+
+void arc_cleanup(void)
+{
+    if (xadMasterBase) {
+        CloseLibrary(xadMasterBase);
+        xadMasterBase = NULL;
+    }
+}
+
+const char *arc_error(LONG err)
+{
+    if (!xadMasterBase)
+        return "xadmaster.library (V12+) is not installed";
+    return (const char *)xadGetErrorText(err);
+}
+
+ZArc *arc_open(const char *path, LONG *err)
+{
+    ZArc *a;
+    LONG e;
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR oldwin;
+
+    *err = 0;
+    if (!arc_available()) {
+        *err = -1;
+        return NULL;
+    }
+    if (!(a = AllocVec(sizeof(ZArc), MEMF_ANY | MEMF_CLEAR)))
+        return NULL;
+    xstrlcpy(a->path, path, sizeof(a->path));
+    oldwin = me->pr_WindowPtr;
+    me->pr_WindowPtr = (APTR)-1;
+
+    /* 1. a file archive (lha, zip, lzx, tar...) */
+    if ((a->ai = xadAllocObjectA(XADOBJ_ARCHIVEINFO, NULL))) {
+        e = xadGetInfoA(a->ai, XADTAGS(XAD_INFILENAME, (ULONG)a->path, TAG_DONE));
+        if (!e && a->ai->xai_FileInfo) {
+            a->kind = ARC_FILES;
+            goto ok;
+        }
+        if (!e)
+            xadFreeInfo(a->ai);
+        /* 2. a disk image: the file system inside it */
+        e = xadGetInfoA(a->ai, XADTAGS(XAD_INDISKARCHIVE,
+                        (ULONG)XADTAGS(XAD_INFILENAME, (ULONG)a->path, TAG_DONE), TAG_DONE));
+        if (!e && a->ai->xai_FileInfo) {
+            a->kind = ARC_DISK;
+            goto ok;
+        }
+        if (!e)
+            xadFreeInfo(a->ai);
+        *err = e ? e : XADERR_FILETYPE;
+        xadFreeObjectA(a->ai, NULL);
+    }
+    me->pr_WindowPtr = oldwin;
+    FreeVec(a);
+    return NULL;
+
+ok:
+    me->pr_WindowPtr = oldwin;
+    if (a->ai->xai_Client && a->ai->xai_Client->xc_ArchiverName)
+        xstrlcpy(a->type, (char *)a->ai->xai_Client->xc_ArchiverName, sizeof(a->type));
+    return a;
+}
+
+void arc_close(ZArc *a)
+{
+    if (!a)
+        return;
+    if (a->ai) {
+        xadFreeInfo(a->ai);
+        xadFreeObjectA(a->ai, NULL);
+    }
+    FreeVec(a);
+}
+
+struct xadFileInfo *arc_files(ZArc *a)
+{
+    return a && a->ai ? a->ai->xai_FileInfo : NULL;
+}
+
+static void to_datestamp(struct xadFileInfo *fi, struct DateStamp *ds)
+{
+    memset(ds, 0, sizeof(*ds));
+    if (!(fi->xfi_Flags & XADFIF_NODATE))
+        xadConvertDatesA(XADTAGS(XAD_DATEXADDATE, (ULONG)&fi->xfi_Date,
+                                 XAD_GETDATEDATESTAMP, (ULONG)ds, TAG_DONE));
+}
+
+/* add one entry to the listing (shared with dir.c's format) */
+static ZEntry *add(ZListing *l, const char *name, LONG nlen, BOOL dir, struct xadFileInfo *fi)
+{
+    ZEntry *e = AllocPooled(l->pool, sizeof(ZEntry));
+    char tmp[32];
+    if (!e)
+        return NULL;
+    memset(e, 0, sizeof(*e));
+    if (!(e->name = AllocPooled(l->pool, nlen + 1)))
+        return NULL;
+    CopyMem((APTR)name, e->name, nlen);
+    e->name[nlen] = 0;
+    e->dtype = dir ? ST_USERDIR : ST_FILE;
+    if (fi) {
+        e->prot = fi->xfi_Protection;
+        to_datestamp(fi, &e->date);
+        if (fi->xfi_Comment && fi->xfi_Comment[0])
+            e->comment = pool_strdup(l->pool, (char *)fi->xfi_Comment);
+        if (!dir)
+            e->size = fi->xfi_Size;
+    } else
+        e->prot = 0;
+    e->kind = kind_from_name(e->name, e->dtype, e->prot);
+    if (dir) {
+        e->sizetxt = (STRPTR)"";
+        l->ndirs++;
+    } else {
+        fmt_size(tmp, sizeof(tmp), e->size);
+        e->sizetxt = pool_strdup(l->pool, tmp);
+        l->nfiles++;
+        l->totalsize += e->size;
+    }
+    if (fi && !(fi->xfi_Flags & XADFIF_NODATE)) {
+        fmt_date(tmp, sizeof(tmp), &e->date);
+        e->datetxt = pool_strdup(l->pool, tmp);
+    } else
+        e->datetxt = (STRPTR)"";
+    if (!e->sizetxt || !e->datetxt)
+        return NULL;
+    if (l->count == l->cap) {
+        ULONG ncap = l->cap ? l->cap * 2 : 128;
+        ZEntry **n = AllocPooled(l->pool, ncap * sizeof(ZEntry *));
+        if (!n)
+            return NULL;
+        if (l->ent)
+            CopyMemQuick(l->ent, n, l->count * sizeof(ZEntry *));
+        l->ent = n;
+        l->cap = ncap;
+    }
+    l->ent[l->count++] = e;
+    return e;
+}
+
+static ZEntry *find_dir(ZListing *l, const char *name, LONG nlen)
+{
+    ULONG i;
+    for (i = 0; i < l->count; i++) {
+        ZEntry *e = l->ent[i];
+        if (e->dtype > 0 && !Strnicmp(e->name, (STRPTR)name, nlen) && !e->name[nlen])
+            return e;
+    }
+    return NULL;
+}
+
+LONG arc_list(ZArc *a, const char *inner, ZListing *l)
+{
+    struct xadFileInfo *fi;
+    char prefix[ZPATH_MAX];
+    LONG plen;
+
+    listing_free(l);
+    if (!(l->pool = CreatePool(MEMF_ANY, 16384, 4096)))
+        return l->error = ERROR_NO_FREE_STORE;
+    if (inner[0])
+        snprintf(prefix, sizeof(prefix), "%s/", inner);
+    else
+        prefix[0] = 0;
+    plen = strlen(prefix);
+
+    for (fi = arc_files(a); fi; fi = fi->xfi_Next) {
+        const char *name = (const char *)fi->xfi_FileName, *rest, *slash;
+        BOOL isdir = (fi->xfi_Flags & XADFIF_DIRECTORY) != 0;
+        if (!name || (plen && Strnicmp((STRPTR)name, (STRPTR)prefix, plen)))
+            continue;
+        rest = name + plen;
+        while (*rest == '/')
+            rest++;
+        if (!*rest)
+            continue;
+        if ((slash = strchr(rest, '/')) && slash[1]) {
+            /* deeper entry: make sure its first folder is listed */
+            if (!find_dir(l, rest, slash - rest) && !add(l, rest, slash - rest, TRUE, NULL))
+                return l->error = ERROR_NO_FREE_STORE;
+            continue;
+        }
+        {
+            LONG n = slash ? slash - rest : (LONG)strlen(rest);
+            ZEntry *d;
+            if (isdir && (d = find_dir(l, rest, n))) {
+                /* a synthesized folder: take the real attributes */
+                d->prot = fi->xfi_Protection;
+                to_datestamp(fi, &d->date);
+                continue;
+            }
+            if (!add(l, rest, n, isdir || slash, fi))
+                return l->error = ERROR_NO_FREE_STORE;
+        }
+    }
+    return l->error = 0;
+}
+
+/* does the archive contain this inner folder? */
+BOOL arc_has_dir(ZArc *a, const char *inner)
+{
+    struct xadFileInfo *fi;
+    LONG n = strlen(inner);
+    if (!n)
+        return TRUE;
+    for (fi = arc_files(a); fi; fi = fi->xfi_Next) {
+        const char *name = (const char *)fi->xfi_FileName;
+        if (name && !Strnicmp((STRPTR)name, (STRPTR)inner, n) && (name[n] == '/' ||
+            (name[n] == 0 && (fi->xfi_Flags & XADFIF_DIRECTORY))))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+LONG arc_extract_entry(ZArc *a, struct xadFileInfo *fi, const char *out)
+{
+    LONG e = xadFileUnArcA(a->ai, XADTAGS(XAD_ENTRYNUMBER, fi->xfi_EntryNumber,
+                                          XAD_OUTFILENAME, (ULONG)out,
+                                          XAD_MAKEDIRECTORY, TRUE,
+                                          XAD_OVERWRITE, TRUE,
+                                          TAG_DONE));
+    if (!e) {
+        struct DateStamp ds;
+        to_datestamp(fi, &ds);
+        if (ds.ds_Days || ds.ds_Minute)
+            SetFileDate((STRPTR)out, &ds);
+        SetProtection((STRPTR)out, fi->xfi_Protection & ~FIBF_ARCHIVE);
+        if (fi->xfi_Comment && fi->xfi_Comment[0])
+            SetComment((STRPTR)out, fi->xfi_Comment);
+    }
+    return e;
+}
+
+/* extract one file to T:Zorro/ (to open or preview it); out gets the path */
+BOOL arc_extract_temp(ZArc *a, const char *inner, char *out, ULONG len)
+{
+    struct xadFileInfo *fi;
+    BPTR l;
+    if ((l = CreateDir((STRPTR)"T:Zorro")))
+        UnLock(l);
+    for (fi = arc_files(a); fi; fi = fi->xfi_Next)
+        if (fi->xfi_FileName && !Stricmp(fi->xfi_FileName, (STRPTR)inner) &&
+            !(fi->xfi_Flags & XADFIF_DIRECTORY)) {
+            path_join(out, len, "T:Zorro", path_file(inner));
+            return arc_extract_entry(a, fi, out) == 0;
+        }
+    return FALSE;
+}
+
+/* split "Work:a/b.lha/x/y" into the archive file and the inner path */
+BOOL arc_split(const char *vpath, char *arcpath, ULONG alen, char *inner, ULONG ilen)
+{
+    char tmp[ZPATH_MAX];
+    LONG n;
+
+    xstrlcpy(tmp, vpath, sizeof(tmp));
+    n = strlen(tmp);
+    while (n > 0) {
+        BPTR l;
+        struct FileInfoBlock *fib;
+        BOOL isfile = FALSE;
+        while (n > 0 && tmp[n - 1] == '/')
+            n--;
+        tmp[n] = 0;
+        if (n == 0 || tmp[n - 1] == ':')
+            return FALSE;
+        if ((l = Lock((STRPTR)tmp, SHARED_LOCK))) {
+            if ((fib = AllocDosObject(DOS_FIB, NULL))) {
+                if (Examine(l, fib))
+                    isfile = fib->fib_DirEntryType < 0;
+                FreeDosObject(DOS_FIB, fib);
+            }
+            UnLock(l);
+            if (!isfile)
+                return FALSE;           /* a real folder that has no such child */
+            xstrlcpy(arcpath, tmp, alen);
+            {
+                const char *r = vpath + n;
+                while (*r == '/') r++;
+                xstrlcpy(inner, r, ilen);
+                /* no trailing slash */
+                n = strlen(inner);
+                while (n > 0 && inner[n - 1] == '/')
+                    inner[--n] = 0;
+            }
+            return TRUE;
+        }
+        /* cut the last component */
+        while (n > 0 && tmp[n - 1] != '/' && tmp[n - 1] != ':')
+            n--;
+    }
+    return FALSE;
+}
+
+/* ------------------------------------------------------------------ */
+/* disk images: mounted with the OS 3.2 DAControl / trackfile.device   */
+
+#define DA_UNITS 10
+static BOOL da_ours[DA_UNITS];
+
+static BOOL device_exists(const char *name)
+{
+    struct DosList *dl = LockDosList(LDF_DEVICES | LDF_READ);
+    BOOL found = FindDosEntry(dl, (STRPTR)name, LDF_DEVICES) != NULL;
+    UnLockDosList(LDF_DEVICES | LDF_READ);
+    return found;
+}
+
+static LONG run_quiet(const char *cmd)
+{
+    BPTR nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+    LONG rc = SystemTags((STRPTR)cmd, SYS_Input, (ULONG)nil, SYS_Output, 0, TAG_DONE);
+    if (nil) Close(nil);
+    return rc;
+}
+
+BOOL arc_is_mountable(const char *name)
+{
+    return str_endsi(name, ".adf") || str_endsi(name, ".hdf");
+}
+
+/* mount an image read-only; volpath receives "DAn:" */
+BOOL arc_mount_image(const char *path, char *volpath, ULONG len)
+{
+    char cmd[ZPATH_MAX + 96], dev[8];
+    int u, i;
+    BPTR l;
+
+    if (!(l = Lock((STRPTR)"C:DAControl", SHARED_LOCK)))
+        return FALSE;
+    UnLock(l);
+    /* DA9 downwards: the low units are what people mount by hand */
+    for (u = DA_UNITS - 1; u >= 0; u--) {
+        snprintf(dev, sizeof(dev), "DA%d", u);
+        if (!device_exists(dev))
+            break;
+    }
+    if (u < 0)
+        return FALSE;
+    snprintf(cmd, sizeof(cmd), "C:DAControl LOAD DEVICE=%s: \"%s\" WRITEPROTECTED=YES QUIET", dev, path);
+    if (run_quiet(cmd) != 0)
+        return FALSE;
+    da_ours[u] = TRUE;
+    snprintf(volpath, len, "%s:", dev);
+    /* wait for the file system to come up (up to 3 s) */
+    for (i = 0; i < 30; i++) {
+        struct Process *me = (struct Process *)FindTask(NULL);
+        APTR old = me->pr_WindowPtr;
+        me->pr_WindowPtr = (APTR)-1;
+        l = Lock((STRPTR)volpath, SHARED_LOCK);
+        me->pr_WindowPtr = old;
+        if (l) {
+            UnLock(l);
+            return TRUE;
+        }
+        Delay(5);
+    }
+    return TRUE;
+}
+
+void arc_unmount_all(void)
+{
+    int u;
+    char cmd[64];
+    for (u = 0; u < DA_UNITS; u++)
+        if (da_ours[u]) {
+            snprintf(cmd, sizeof(cmd), "C:DAControl EJECT DEVICE=DA%d: QUIET", u);
+            run_quiet(cmd);
+            da_ours[u] = FALSE;
+        }
+}
