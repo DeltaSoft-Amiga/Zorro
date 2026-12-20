@@ -266,6 +266,7 @@ int main(void)
     if (forward_to_desktop(path, desk))
         return 0;
     prefs_load();
+    theme_set(zprefs.theme);
 
     for (i = 0; i < ZPANES; i++) {
         pane_init(&zpane[i], i);
@@ -387,6 +388,7 @@ out:
     wbp_remove();
     gui_close();
     grid_cleanup();
+    theme_free();
     preview_free();
     places_free();
     timer_close();

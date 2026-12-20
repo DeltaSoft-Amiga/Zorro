@@ -61,6 +61,7 @@ typedef struct DIcon {
     char   path[ZPATH_MAX];     /* "Work:" or "SYS:Utilities/Clock" */
     char   label[ZNAME_MAX];
     struct DiskObject *dob;
+    struct DiskObject *tdob;    /* the icon theme's image, drawn instead (not ours) */
     BOOL   owndob;              /* dob is the object's own .info (we free it) */
     WORD   x, y;                /* image top-left, window coordinates */
     WORD   iw, ih;              /* image size */
@@ -398,9 +399,10 @@ static void draw_icon(struct RastPort *rp, DIcon *d)
     struct Rectangle r;
     WORD tx, ty;
     LONG n = strlen(d->label);
+    struct DiskObject *img = d->tdob ? d->tdob : d->dob;
 
-    if (d->dob && GetIconRectangle(rp, d->dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
-        DrawIconState(rp, d->dob, NULL, d->x - r.MinX, d->y - r.MinY,
+    if (img && GetIconRectangle(rp, img, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
+        DrawIconState(rp, img, NULL, d->x - r.MinX, d->y - r.MinY,
                       d->sel ? IDS_SELECTED : IDS_NORMAL,
                       ICONDRAWA_Frameless, TRUE,
                       ICONDRAWA_Borderless, TRUE,
@@ -477,10 +479,22 @@ static void handle_refresh(void)
 /* ------------------------------------------------------------------ */
 /* the icons                                                           */
 
+/* the theme's image for an icon, if the theme has one for it */
+static void pick_theme(DIcon *d)
+{
+    d->tdob = NULL;
+    if (!ztheme[0] || d->app)
+        return;
+    d->tdob = theme_for(d->kind, d->owndob ? d->dob : NULL, d->vol ? d->path : NULL);
+}
+
 static void measure(DIcon *d)
 {
     struct Rectangle r;
-    if (d->dob && GetIconRectangle(zdesk->RPort, d->dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
+    struct DiskObject *img;
+    pick_theme(d);
+    img = d->tdob ? d->tdob : d->dob;
+    if (img && GetIconRectangle(zdesk->RPort, img, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
         d->iw = r.MaxX - r.MinX + 1;
         d->ih = r.MaxY - r.MinY + 1;
     } else {
@@ -523,7 +537,13 @@ static BOOL spot_free(DIcon *d, WORD x, WORD y)
  * spot down the left edge, then the next column */
 static void auto_place(DIcon *d)
 {
-    WORD gh = GRID_H + fonth, col, row;
+    WORD gh, col, row, maxh = 0;
+    LONG i;
+    /* rows as high as the tallest icon (themes have bigger ones) */
+    for (i = 0; i < nic; i++)
+        if (ic[i].ih > maxh)
+            maxh = ic[i].ih;
+    gh = (maxh + 12 > GRID_H ? maxh + 12 : GRID_H) + fonth;
     WORD cols = zdesk->Width / GRID_W, rows = (zdesk->Height - 4) / gh;
     if (rows < 1) rows = 1;
     for (col = 0; col < cols; col++) {
@@ -1231,6 +1251,17 @@ void desktop_tick(void)
         DBG("desktop: back to front");
         WindowToFront(zdesk);
     }
+}
+
+void desktop_retheme(void)
+{
+    LONG i;
+    if (!zdesk)
+        return;
+    for (i = 0; i < nic; i++)
+        measure(&ic[i]);
+    place_all(TRUE);                    /* sizes changed: no overlaps */
+    repaint_all();
 }
 
 void desktop_update(void)

@@ -9,6 +9,7 @@ ULONG desktop_sigmask(void);
 BOOL  desktop_handle(void);     /* FALSE = the user closed the desktop */
 void  desktop_update(void);     /* volumes or left-out icons changed */
 void  desktop_apps_changed(void);
-void  desktop_tick(void);       /* about once a second */
+void  desktop_tick(void);
+void  desktop_retheme(void);     /* the icon theme changed */       /* about once a second */
 
 #endif

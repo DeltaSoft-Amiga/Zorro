@@ -24,6 +24,7 @@ static void set_value(const char *k, const char *v)
     else if (!Stricmp((STRPTR)k, (STRPTR)"Split"))        zprefs.split = n;
     else if (!Stricmp((STRPTR)k, (STRPTR)"Preview"))      zprefs.preview = n != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"ShowIconFiles"))zprefs.showinfo = n != 0;
+    else if (!Stricmp((STRPTR)k, (STRPTR)"IconTheme"))    xstrlcpy(zprefs.theme, v, sizeof(zprefs.theme));
     else if (!Strnicmp((STRPTR)k, (STRPTR)"Pane", 4) && k[4] >= '0' && k[4] < '0' + ZPANES) {
         int i = k[4] - '0';
         const char *f = k + 5;
@@ -63,6 +64,7 @@ static void write_to(const char *file)
             (LONG)zprefs.x, (LONG)zprefs.y, (LONG)zprefs.w, (LONG)zprefs.h);
     FPrintf(fh, (STRPTR)"Split=%ld\nPreview=%ld\nShowIconFiles=%ld\n",
             (LONG)zprefs.split, (LONG)zprefs.preview, (LONG)zprefs.showinfo);
+    FPrintf(fh, (STRPTR)"IconTheme=%s\n", (ULONG)ztheme);
     for (i = 0; i < ZPANES; i++) {
         FPrintf(fh, (STRPTR)"Pane%ldView=%ld\nPane%ldSort=%ld\nPane%ldReverse=%ld\n",
                 (LONG)i, (LONG)zprefs.view[i], (LONG)i, (LONG)zprefs.sort[i], (LONG)i, (LONG)zprefs.rev[i]);
