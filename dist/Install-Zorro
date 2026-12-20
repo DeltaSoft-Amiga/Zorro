@@ -1,4 +1,4 @@
-; $VER: Install-Zorro 0.2 (18.12.2026)
+; $VER: Install-Zorro 0.3 (21.12.2026)
 ; Installer script for Zorro, a file manager for AmigaOS 3.2+
 
 (set @app-name "Zorro")
@@ -6,7 +6,7 @@
 (if (< (/ (getversion "intuition.library" (resident)) 65536) 47)
     (abort "Zorro needs AmigaOS 3.2 or newer."))
 
-(welcome "Welcome to the installation of Zorro 0.2, a modern file manager for AmigaOS 3.2.")
+(welcome "Welcome to the installation of Zorro 0.3, a modern file manager and desktop for AmigaOS 3.2.")
 
 (set #dest
     (askdir
@@ -29,6 +29,42 @@
     (dest #dest)
     (infos))
 
+(set #start
+    (askchoice
+        (prompt "How should Zorro start?")
+        (help "Desktop: when Workbench starts, Zorro takes over its desktop: it shows the disks and the icons left out on them, the icons programs put there (AppIcons) and the Tools menu, and opens drawers in its file manager window. Workbench keeps running underneath, so all programs work as before; quit the desktop from its menu to get Workbench's own back.\n\nFile manager window: Zorro opens its window when Workbench starts.\n\nThe choice is a script in SYS:WBStartup named Zorro; delete it to undo.")
+        (choices "Desktop: Zorro replaces the Workbench desktop (recommended)"
+                 "File manager window at startup"
+                 "Do not start Zorro automatically")
+        (default 0)))
+
+(if (< #start 2)
+    (
+        (textfile
+            (prompt "Starting Zorro with Workbench")
+            (help @textfile-help)
+            (dest "SYS:WBStartup/Zorro")
+            (append "; Starts Zorro with Workbench (written by Install-Zorro)\n")
+            (if (= #start 0)
+                (append (cat "Run >NIL: \"" (tackon #dest "Zorro") "\" DESKTOP\n"
+                             "; wait until it watches for AppIcons, before the other WBStartup programs\n"
+                             "SYS:Rexxc/WaitForPort ZORRO.DESKTOP\n"))
+                (append (cat "Run >NIL: \"" (tackon #dest "Zorro") "\"\n"))))
+        (copyfiles
+            (source "Zorro-Startup.info")
+            (dest "SYS:WBStartup")
+            (newname "Zorro.info"))
+        (tooltype
+            (dest "SYS:WBStartup/Zorro")
+            (settooltype "STARTPRI" "100")
+            (settooltype "WINDOW" "NIL:"))
+    )
+    (if (exists "SYS:WBStartup/Zorro")
+        (
+            (delete "SYS:WBStartup/Zorro" (optional "force"))
+            (delete "SYS:WBStartup/Zorro.info" (optional "force"))
+        )))
+
 (makedir "ENVARC:Zorro" (safe))
 (makedir "ENVARC:Zorro/ssh" (safe))
 
@@ -44,4 +80,4 @@
 (if (<> #notes "")
     (message (cat "Zorro is installed. Optional parts that are missing:\n" #notes)))
 
-(exit "Zorro is installed. Open it from " #dest ".")
+(exit (if (= #start 0) "Zorro is installed. Its desktop starts with Workbench from the next boot on." (cat "Zorro is installed. Open it from " #dest ".")))

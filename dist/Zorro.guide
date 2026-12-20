@@ -1,16 +1,17 @@
 @database Zorro.guide
-@$VER: Zorro.guide 0.2 (18.12.2026)
+@$VER: Zorro.guide 0.3 (21.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 0.2@{ub}
-       A modern file manager for AmigaOS 3.2
+                    @{b}Zorro 0.3@{ub}
+  A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
    @{" Requirements       " link Requirements}
    @{" Installation       " link Install}
    @{" Using Zorro        " link Using}
+   @{" The desktop        " link Desktop}
    @{" Keyboard           " link Keys}
    @{" Archives and disks " link Archives}
    @{" FTP and SFTP       " link Network}
@@ -46,7 +47,9 @@ Optional:
 @node Install "Installation"
 @{b}Installation@{ub}
 
-Double-click "Install-Zorro" and choose a drawer (SYS:Utilities by default). The installer copies Zorro, its icon and this manual, and tells you which optional parts are missing.
+Double-click "Install-Zorro" and choose a drawer (SYS:Utilities by default). The installer copies Zorro, its icon and this manual, asks how Zorro should start (as the @{"desktop" link Desktop}, as a file manager window, or not at all) and tells you which optional parts are missing.
+
+The start choice is a small script, SYS:WBStartup/Zorro; delete it (and its icon) to undo it.
 
 To install by hand, copy Zorro, Zorro.info and Zorro.guide anywhere.
 @endnode
@@ -63,6 +66,26 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 @{b}Preview@{ub} (Ctrl+P) shows the details of the file under the cursor, pictures (through datatypes, scaled) and the start of text files.
 
 @{b}Bookmarks@{ub}: one path or address per line in ENVARC:Zorro/Bookmarks.
+@endnode
+
+@node Desktop "The desktop"
+@{b}The desktop@{ub}
+
+Started with DESKTOP (Shell argument or tool type), Zorro takes over the Workbench desktop. It shows what Workbench shows there, over the same wallpaper and with the same icon font:
+
+  - the disks, and the icons left out on them
+  - the icons programs put on Workbench (AppIcons, such as BenchTrash)
+  - the Tools menu of the programs (AppMenuItems)
+
+Disks and drawers open in Zorro's file manager window; programs and projects open as on Workbench. Closing the file manager window only hides it; Amiga+N on the desktop opens it again, and starting Zorro again (from its icon or a Shell) opens a folder in the running Zorro.
+
+@{b}Mouse@{ub}: click and Shift+click select, drag on the empty desktop draws a lasso, drag icons to move them. Let icons go over a disk or drawer to copy them there, over the file manager window to copy them into its folder, over an AppIcon or a program's window to hand them to it, over a program's icon to start it with them.
+
+@{b}Menus@{ub}: Desktop (File Manager, Execute Command, Redraw, Update, Quit Desktop), Window (Select Contents, Clean Up, Snapshot All), Icons (Open, Information, Snapshot, Put Away) and Tools.
+
+Workbench keeps running behind the desktop, so all programs work as before. Quit the desktop from its menu to see Workbench's own icons again.
+
+Zorro has to start before the programs that make AppIcons; the installer's WBStartup script takes care of that. AppIcons made while the desktop was not running appear when their programs are started again.
 @endnode
 
 @node Keys "Keyboard"
@@ -153,12 +176,16 @@ Example:
 
 Zorro remembers its window, the split, the view of each pane, sorting, the preview panel and the last folders in ENVARC:Zorro/Zorro.prefs. Delete that file to start afresh.
 
-Start options (Shell or tool types): PATH (a folder to open) and SPLIT.
+Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
 @endnode
 
 @node History "History"
 @{b}History@{ub}
 
+0.3 (21.12.2026)
+  - desktop mode: Workbench desktop with disks, left-out icons, AppIcons and Tools menu
+  - Devices and Desktop views in the file manager
+  - installer: start as desktop or file manager
 0.2 (18.12.2026)
   - icon view, archives, disk images, FTP, SFTP, settings
 0.1
