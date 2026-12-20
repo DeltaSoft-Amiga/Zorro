@@ -1,6 +1,7 @@
 /*
- * aclick X Y [RIGHT] [DOUBLE] - test helper: move the pointer to X,Y on the
- * front screen and click, by sending events to input.device.
+ * aclick X Y [RIGHT] [DOUBLE] [DOWN|UP|MOVE] - test helper: move the pointer
+ * to X,Y on the front screen and click, by sending events to input.device.
+ * DOWN only presses the button, UP only lets it go, MOVE only moves (drags).
  */
 #include <exec/memory.h>
 #include <devices/input.h>
@@ -33,8 +34,8 @@ static void button(UWORD code)
 
 int main(void)
 {
-    LONG args[4] = {0};
-    struct RDArgs *rd = ReadArgs((STRPTR)"X/A/N,Y/A/N,RIGHT/S,DOUBLE/S", args, NULL);
+    LONG args[7] = {0};
+    struct RDArgs *rd = ReadArgs((STRPTR)"X/A/N,Y/A/N,RIGHT/S,DOUBLE/S,DOWN/S,UP/S,MOVE/S", args, NULL);
     struct MsgPort *port;
     struct InputEvent ie;
     struct IEPointerPixel pp;
@@ -56,6 +57,13 @@ int main(void)
     send(&ie);
     Delay(5);
     n = args[3] ? 2 : 1;
+    if (args[6])
+        n = 0;
+    else if (args[4] || args[5]) {
+        UWORD b = args[2] ? IECODE_RBUTTON : IECODE_LBUTTON;
+        button(args[5] ? (b | IECODE_UP_PREFIX) : b);
+        n = 0;
+    }
     for (k = 0; k < n; k++) {
         UWORD b = args[2] ? IECODE_RBUTTON : IECODE_LBUTTON;
         button(b);

@@ -23,6 +23,7 @@
 #include "archive.h"
 #include "net.h"
 #include "desktop.h"
+#include "wbpatch.h"
 
 #include <workbench/workbench.h>
 #include <proto/icon.h>
@@ -110,6 +111,8 @@ static void tick(void)
             grid_idle(p);
         }
     }
+    if ((zticks % 10) == 4)
+        desktop_tick();
     if ((zticks % 15) == 7) {
         ULONG h = places_volhash();
         if (volhash && h != volhash) {
@@ -272,6 +275,9 @@ int main(void)
     }
     znotifyport = CreateMsgPort();
 
+    /* first of all, so no AppIcon made from now on is missed */
+    if (desk)
+        wbp_install();
     if (!timer_open() || !gui_open(!desk)) {
         rc = 20;
         goto out;
@@ -316,7 +322,8 @@ int main(void)
         ULONG fsig = fileops_sigmask();
         ULONG dsig = desktop_sigmask();
         ULONG psig = fwdport ? 1UL << fwdport->mp_SigBit : 0;
-        ULONG sig = Wait(wsig | nsig | tsig | rsig | fsig | dsig | psig | SIGBREAKF_CTRL_C);
+        ULONG asig = wbp_sigmask();
+        ULONG sig = Wait(wsig | nsig | tsig | rsig | fsig | dsig | psig | asig | SIGBREAKF_CTRL_C);
 
         if (sig & SIGBREAKF_CTRL_C)
             break;
@@ -328,9 +335,12 @@ int main(void)
             arexx_handle();
         if (sig & psig)
             handle_forward(FALSE);
+        if ((sig & asig) && wbp_handle())
+            desktop_apps_changed();
         if ((sig & dsig) && !desktop_handle()) {
             /* desktop closed: the file manager goes on if it is open */
             desktop_close();
+            wbp_remove();
             if (fwdport) {
                 RemPort(fwdport);
                 handle_forward(TRUE);
@@ -374,6 +384,7 @@ out:
         pane_free(&zpane[i]);
     arexx_free();
     desktop_close();
+    wbp_remove();
     gui_close();
     grid_cleanup();
     preview_free();

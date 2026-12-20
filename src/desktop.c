@@ -49,6 +49,8 @@
 
 #include "zorro.h"
 #include "desktop.h"
+#include "wbpatch.h"
+#include "fileops.h"
 
 #define MAX_DICONS    256
 #define DRAG_START    4          /* pixels the mouse moves before a drag */
@@ -66,6 +68,7 @@ typedef struct DIcon {
     UBYTE  kind;
     BOOL   sel, vol, placed, seen;
     BOOL   hasxy;               /* x,y are a place to keep */
+    ULONG  app;                 /* AppIcon: its wbpatch serial, else 0 */
 } DIcon;
 
 struct Window *zdesk;
@@ -92,14 +95,21 @@ static LONG presshit = -1;
 static ULONG lsecs, lmics;
 static LONG lclick = -1;
 
+static LONG selected_paths(const char **v, LONG max, BOOL novol);
+
 /* ------------------------------------------------------------------ */
 /* menus                                                               */
 
 enum {
     DM_NONE, DM_OPEN, DM_INFO, DM_SNAPSHOT, DM_SNAPALL, DM_CLEANUP,
     DM_PUTAWAY, DM_SELALL, DM_BROWSER, DM_EXECUTE, DM_REDRAW, DM_UPDATE,
-    DM_ABOUT, DM_QUIT
+    DM_ABOUT, DM_QUIT,
+    DM_APPBASE = 1000           /* + index in toolserial[]: a Tools menu item */
 };
+
+#define MAX_TOOLS 48
+static ULONG toolserial[MAX_TOOLS];
+static struct NewMenu *dynmenu;
 
 static struct NewMenu dnewmenu[] = {
     { NM_TITLE, (STRPTR)"Desktop",              0, 0, 0, 0 },
@@ -122,6 +132,62 @@ static struct NewMenu dnewmenu[] = {
     {  NM_ITEM, (STRPTR)"Put Away",             (STRPTR)"P", 0, 0, (APTR)DM_PUTAWAY },
     {  NM_END,  0, 0, 0, 0, 0 }
 };
+#define N_DNEWMENU (sizeof(dnewmenu) / sizeof(dnewmenu[0]) - 1)
+
+/* the fixed menus plus a Tools menu with the programs' AppMenuItems */
+static void build_menus(void)
+{
+    struct NewMenu *nm;
+    LONG n = N_DNEWMENU, nt = 0;
+    ZApp *a;
+
+    if (zdesk && dmenus)
+        ClearMenuStrip(zdesk);
+    if (dmenus) FreeMenus(dmenus);
+    dmenus = NULL;
+    if (dynmenu) FreeVec(dynmenu);
+    if (!(dynmenu = AllocVec(sizeof(struct NewMenu) * (N_DNEWMENU + MAX_TOOLS * 2 + 2), MEMF_CLEAR)))
+        return;
+    nm = dynmenu;
+    CopyMem(dnewmenu, nm, sizeof(struct NewMenu) * N_DNEWMENU);
+    wbp_lock();
+    for (a = wbp_first(); a; a = wbp_next(a)) {
+        ZApp *b;
+        if (a->type != ZAPP_MENU || a->usekey || nt >= MAX_TOOLS)
+            continue;
+        if (!nt) {
+            nm[n].nm_Type = NM_TITLE;
+            nm[n++].nm_Label = (STRPTR)"Tools";
+        }
+        nm[n].nm_Type = NM_ITEM;
+        if (!strcmp(a->text, "~")) {        /* ToolsMenu's separator */
+            nm[n++].nm_Label = NM_BARLABEL;
+            continue;
+        }
+        nm[n].nm_Label = (STRPTR)a->text;
+        nm[n].nm_CommKey = a->key[0] ? (STRPTR)a->key : NULL;
+        if (a->getkey) {
+            nm[n++].nm_UserData = (APTR)DM_NONE;     /* a sub-menu title */
+            for (b = wbp_first(); b && nt < MAX_TOOLS; b = wbp_next(b))
+                if (b->type == ZAPP_MENU && b->usekey == a->getkey) {
+                    nm[n].nm_Type = NM_SUB;
+                    nm[n].nm_Label = (STRPTR)b->text;
+                    nm[n].nm_CommKey = b->key[0] ? (STRPTR)b->key : NULL;
+                    toolserial[nt] = b->serial;
+                    nm[n++].nm_UserData = (APTR)(DM_APPBASE + nt++);
+                }
+            continue;
+        }
+        toolserial[nt] = a->serial;
+        nm[n++].nm_UserData = (APTR)(DM_APPBASE + nt++);
+    }
+    nm[n].nm_Type = NM_END;
+    /* labels point into the records: lay out while they are locked */
+    if ((dmenus = CreateMenus(nm, GTMN_FrontPen, 0, TAG_DONE)) &&
+        LayoutMenus(dmenus, dvi, GTMN_NewLookMenus, TRUE, TAG_DONE) && zdesk)
+        SetMenuStrip(zdesk, dmenus);
+    wbp_unlock();
+}
 
 /* ------------------------------------------------------------------ */
 /* preferences: wallpaper and icon text                                */
@@ -503,7 +569,7 @@ static LONG find_icon(const char *path)
 {
     LONG i;
     for (i = 0; i < nic; i++)
-        if (!Stricmp((STRPTR)ic[i].path, (STRPTR)path))
+        if (!ic[i].app && !Stricmp((STRPTR)ic[i].path, (STRPTR)path))
             return i;
     return -1;
 }
@@ -574,6 +640,43 @@ static void reload(BOOL redraw)
         nn++;
     }
     listing_free(&l);
+
+    /* the AppIcons programs put on Workbench */
+    wbp_lock();
+    {
+        ZApp *a;
+        for (a = wbp_first(); a && nn < MAX_DICONS; a = wbp_next(a)) {
+            DIcon *d = &nw[nn];
+            if (a->type != ZAPP_ICON)
+                continue;
+            for (k = 0; k < nic; k++)
+                if (ic[k].app == a->serial)
+                    break;
+            if (k < nic) {
+                *d = ic[k];
+                d->hasxy = TRUE;
+                ic[k].dob = NULL;
+            } else {
+                d->app = a->serial;
+                d->kind = KIND_FILE;
+                xstrlcpy(d->label, a->text, sizeof(d->label));
+                if (a->dob && (d->dob = DupDiskObject(a->dob, TAG_DONE))) {
+                    d->owndob = TRUE;
+                    LayoutIcon(d->dob, zscr, TAG_DONE);
+                }
+                measure(d);
+                if (d->dob && d->dob->do_CurrentX != (LONG)NO_ICON_POSITION &&
+                    d->dob->do_CurrentY != (LONG)NO_ICON_POSITION) {
+                    d->x = d->dob->do_CurrentX;
+                    d->y = d->dob->do_CurrentY;
+                    d->hasxy = TRUE;
+                }
+            }
+            nn++;
+        }
+    }
+    wbp_unlock();
+
     for (j = 0; j < nic; j++)
         free_icon(&ic[j]);
     if (ic)
@@ -612,7 +715,12 @@ static void select_none(LONG except)
 
 static void open_icon(DIcon *d)
 {
-    BOOL drawer = d->vol || d->kind == KIND_DIR || d->kind == KIND_LINKDIR;
+    BOOL drawer;
+    if (d->app) {
+        wbp_send(d->app, AMCLASSICON_Open, 0, NULL, d->x, d->y);
+        return;
+    }
+    drawer = d->vol || d->kind == KIND_DIR || d->kind == KIND_LINKDIR;
     if (drawer) {
         gui_show(d->path);
         return;
@@ -635,7 +743,7 @@ static void open_selected(void)
 static void snapshot(DIcon *d)
 {
     char ip[ZPATH_MAX];
-    if (!d->dob || !d->owndob)
+    if (!d->dob || !d->owndob || d->app)
         return;
     xstrlcpy(ip, d->path, sizeof(ip));
     if (d->vol)
@@ -650,6 +758,8 @@ static void info_icon(DIcon *d)
     char dir[ZPATH_MAX];
     BPTR lk;
     const char *name;
+    if (d->app)
+        return;
     if (d->vol) {
         xstrlcpy(dir, d->path, sizeof(dir));
         name = "Disk";
@@ -728,6 +838,13 @@ static void execute_command(void)
 static BOOL menu_pick(ULONG id)
 {
     LONG i;
+    if (id >= DM_APPBASE && id < DM_APPBASE + MAX_TOOLS) {
+        /* the selected icons go with it, as on Workbench */
+        const char *v[64];
+        LONG n = selected_paths(v, 64, FALSE);
+        wbp_send(toolserial[id - DM_APPBASE], 0, n, v, 0, 0);
+        return TRUE;
+    }
     switch (id) {
     case DM_OPEN:     open_selected(); break;
     case DM_INFO:
@@ -867,6 +984,98 @@ static void mouse_move(WORD x, WORD y)
     draw_outlines(mx1 - mx0, my1 - my0);
 }
 
+/* the paths of the selected icons, AppIcons left out */
+static LONG selected_paths(const char **v, LONG max, BOOL novol)
+{
+    LONG i, n = 0;
+    for (i = 0; i < nic && n < max; i++)
+        if (ic[i].sel && !ic[i].app && !(novol && ic[i].vol))
+            v[n++] = ic[i].path;
+    return n;
+}
+
+static LONG hit_unselected(WORD x, WORD y)
+{
+    LONG i;
+    for (i = nic - 1; i >= 0; i--) {
+        struct Rectangle b;
+        if (ic[i].sel)
+            continue;
+        icon_box(&ic[i], &b);
+        if (x >= b.MinX && x <= b.MaxX && y >= b.MinY && y <= b.MaxY)
+            return i;
+    }
+    return -1;
+}
+
+/* icons let go at x,y: TRUE if something took them (they stay put) */
+static BOOL drop(WORD x, WORD y)
+{
+    const char *v[64];
+    LONG n, t = hit_unselected(x, y);
+    WORD sx = zdesk->LeftEdge + x, sy = zdesk->TopEdge + y;
+    struct Layer *ly;
+    struct Window *w = NULL;
+
+    if (t >= 0) {
+        DIcon *d = &ic[t];
+        if (d->app) {
+            n = selected_paths(v, 64, FALSE);
+            if (n)
+                wbp_send(d->app, AMCLASSICON_Open, n, v, x, y);
+            return TRUE;
+        }
+        if (d->vol || d->kind == KIND_DIR || d->kind == KIND_LINKDIR) {
+            if ((n = selected_paths(v, 64, TRUE)))
+                fileops_transfer(v, n, d->path, FALSE);
+            return TRUE;
+        }
+        if (d->kind == KIND_EXEC) {
+            /* a program started with the icons as its arguments */
+            LONG i;
+            struct TagItem tags[64 * 2 + 1];
+            BPTR locks[64];
+            char dirs[8][ZPATH_MAX];
+            n = selected_paths(v, 8, FALSE);
+            for (i = 0; i < n; i++) {
+                xstrlcpy(dirs[i], v[i], ZPATH_MAX);
+                path_parent(dirs[i]);
+                locks[i] = Lock((STRPTR)dirs[i], SHARED_LOCK);
+                tags[i * 2].ti_Tag = WBOPENA_ArgLock;
+                tags[i * 2].ti_Data = (ULONG)locks[i];
+                tags[i * 2 + 1].ti_Tag = WBOPENA_ArgName;
+                tags[i * 2 + 1].ti_Data = (ULONG)path_file(v[i]);
+            }
+            tags[n * 2].ti_Tag = TAG_DONE;
+            OpenWorkbenchObjectA((STRPTR)d->path, tags);
+            for (i = 0; i < n; i++)
+                if (locks[i]) UnLock(locks[i]);
+            return TRUE;
+        }
+        return FALSE;
+    }
+
+    LockLayerInfo(&zscr->LayerInfo);
+    if ((ly = WhichLayer(&zscr->LayerInfo, sx, sy)))
+        w = (struct Window *)ly->Window;
+    UnlockLayerInfo(&zscr->LayerInfo);
+    if (!w || w == zdesk)
+        return FALSE;
+    if (w == zwin) {
+        /* into the folder the file manager shows */
+        Pane *p = &zpane[zactive];
+        if (p->path[0] && !p->virt && !p->arc && (n = selected_paths(v, 64, TRUE)))
+            fileops_transfer(v, n, p->path, FALSE);
+        return TRUE;
+    }
+    {
+        ULONG s = wbp_appwindow(w);
+        if (s && (n = selected_paths(v, 64, FALSE)))
+            wbp_send(s, 0, n, v, sx - w->LeftEdge, sy - w->TopEdge);
+    }
+    return TRUE;                        /* never under another window */
+}
+
 static void mouse_up(void)
 {
     LONG i;
@@ -893,6 +1102,8 @@ static void mouse_up(void)
         WORD dx = mx1 - mx0, dy = my1 - my0;
         draw_outlines(dx, dy);
         dragging = FALSE;
+        if (drop(mx1, my1))
+            return;
         for (i = 0; i < nic; i++) {
             if (!ic[i].sel)
                 continue;
@@ -939,10 +1150,8 @@ BOOL desktop_open(void)
         TAG_DONE);
     if (!zdesk)
         return FALSE;
-    if ((dvi = GetVisualInfo(zscr, TAG_DONE)) &&
-        (dmenus = CreateMenus(dnewmenu, GTMN_FrontPen, 0, TAG_DONE)) &&
-        LayoutMenus(dmenus, dvi, GTMN_NewLookMenus, TRUE, TAG_DONE))
-        SetMenuStrip(zdesk, dmenus);
+    if ((dvi = GetVisualInfo(zscr, TAG_DONE)))
+        build_menus();
     load_font();
     load_wallpaper();
     reload(FALSE);
@@ -961,6 +1170,8 @@ void desktop_close(void)
     zdesk = NULL;
     if (dmenus) FreeMenus(dmenus);
     if (dvi) FreeVisualInfo(dvi);
+    if (dynmenu) FreeVec(dynmenu);
+    dynmenu = NULL;
     dmenus = NULL;
     dvi = NULL;
     for (i = 0; i < nic; i++)
@@ -980,6 +1191,46 @@ void desktop_close(void)
 ULONG desktop_sigmask(void)
 {
     return zdesk ? 1UL << zdesk->UserPort->mp_SigBit : 0;
+}
+
+/* programs added or removed AppIcons or Tools menu items */
+void desktop_apps_changed(void)
+{
+    if (!zdesk)
+        return;
+    build_menus();
+    reload(TRUE);
+}
+
+/* Workbench may open its backdrop window again (after a Prefs change):
+ * stay in front of it */
+void desktop_tick(void)
+{
+    static char title[128];
+    static BOOL showing;
+    struct Layer *l;
+    BOOL behind = FALSE;
+    if (!zdesk)
+        return;
+    /* copies started from the desktop: progress in the screen title */
+    if (zjob && fileops_progress(title, sizeof(title))) {
+        SetWindowTitles(zdesk, (UBYTE *)~0, (UBYTE *)title);
+        showing = TRUE;
+    } else if (showing) {
+        SetWindowTitles(zdesk, (UBYTE *)~0, (UBYTE *)"Zorro " ZORRO_VERSION " Desktop");
+        showing = FALSE;
+    }
+    LockLayerInfo(&zscr->LayerInfo);
+    for (l = zdesk->WLayer->front; l; l = l->front)
+        if (l->Flags & LAYERBACKDROP) {
+            behind = TRUE;
+            break;
+        }
+    UnlockLayerInfo(&zscr->LayerInfo);
+    if (behind) {
+        DBG("desktop: back to front");
+        WindowToFront(zdesk);
+    }
 }
 
 void desktop_update(void)

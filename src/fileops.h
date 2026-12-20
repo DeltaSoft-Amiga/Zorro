@@ -45,5 +45,6 @@ void  fileops_rename(Pane *p);
 void  fileops_mkdir(Pane *p);
 void  fileops_extract(Pane *p);
 void  fileops_compress(Pane *p);
+void  fileops_transfer(const char **paths, ULONG n, const char *dest, BOOL move);
 
 #endif

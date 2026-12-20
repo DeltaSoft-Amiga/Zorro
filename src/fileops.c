@@ -1073,6 +1073,21 @@ void fileops_copy_to_other(Pane *p, BOOL move)
         job_start(j);
 }
 
+/* copy or move the given paths into a folder (drops from the desktop) */
+void fileops_transfer(const char **paths, ULONG n, const char *dest, BOOL move)
+{
+    char **v;
+    ULONG i, k = 0;
+    ZJob *j;
+    if (!n || !(v = AllocVec(n * sizeof(char *), MEMF_ANY | MEMF_CLEAR)))
+        return;
+    for (i = 0; i < n; i++)
+        if ((v[k] = AllocVec(strlen(paths[i]) + 1, MEMF_ANY)))
+            strcpy(v[k++], paths[i]);
+    if ((j = job_new(move ? OP_MOVE : OP_COPY, v, k, dest)))
+        job_start(j);
+}
+
 void fileops_delete(Pane *p)
 {
     ULONG n;
