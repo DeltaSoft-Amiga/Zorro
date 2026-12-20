@@ -108,8 +108,12 @@ static void tick(void)
     }
     if ((zticks % 15) == 7) {
         ULONG h = places_volhash();
-        if (volhash && h != volhash)
+        if (volhash && h != volhash) {
             places_refresh();
+            for (i = 0; i < ZPANES; i++)
+                if (zpane[i].virt)
+                    pane_refresh(&zpane[i], TRUE);
+        }
         volhash = h;
     }
 }

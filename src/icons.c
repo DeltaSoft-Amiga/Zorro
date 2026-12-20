@@ -53,6 +53,7 @@ int kind_icon(int kind)
     case KIND_FONT:      return ZI_FONT;
     case KIND_DOCUMENT:  return ZI_DOCUMENT;
     case KIND_INFO:      return ZI_INFO;
+    case KIND_VOLUME:    return ZI_DRIVE;
     default:             return ZI_FILE;
     }
 }

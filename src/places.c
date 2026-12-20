@@ -90,6 +90,7 @@ static void collect(void)
     nplaces = 0;
     add_place("Places", "", -1);
     add_place("System", "SYS:", ZI_HOME);
+    add_place("Desktop", VIRT_DESKTOP_PATH, ZI_FOLDER);
     add_place("RAM Disk", "RAM:", ZI_RAM);
     if (exists("Work:"))
         add_place("Work", "Work:", ZI_DRIVE);
@@ -114,7 +115,7 @@ static void collect(void)
     }
     UnLockDosList(LDF_VOLUMES | LDF_READ);
 
-    add_place("Devices", "", -1);
+    add_place("Devices", VIRT_DEVICES_PATH, -1);
     for (i = 0; i < nv; i++) {
         char path[40];
         snprintf(path, sizeof(path), "%s:", names[i]);
@@ -160,7 +161,7 @@ static void build(void)
         if (pl->icon < 0)
             n = AllocListBrowserNode(2,
                     LBNA_UserData, (ULONG)pl,
-                    LBNA_Flags, LBFLG_READONLY,
+                    LBNA_Flags, pl->path[0] ? 0 : LBFLG_READONLY,
                     LBNA_Column, 0, LBNCA_Text, (ULONG)"",
                     LBNA_Column, 1, LBNCA_Text, (ULONG)pl->label,
                                     LBNCA_FGPen, zdri ? zdri->dri_Pens[HIGHLIGHTTEXTPEN] : 2,
@@ -216,7 +217,7 @@ BOOL places_path(LONG index, char *buf, ULONG len)
         if (i == index) {
             struct Place *pl = NULL;
             GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&pl, TAG_DONE);
-            if (!pl || pl->icon < 0)
+            if (!pl || !pl->path[0])
                 return FALSE;
             xstrlcpy(buf, pl->path, len);
             return TRUE;

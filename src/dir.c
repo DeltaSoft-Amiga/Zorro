@@ -22,7 +22,7 @@
 static const char *kind_names[KIND_COUNT] = {
     "Folder", "File", "Text", "Image", "Audio", "Video", "Archive",
     "Disk image", "Program", "Script", "Library", "Font", "Document",
-    "Icon", "Link"
+    "Icon", "Link", "Drive"
 };
 
 const char *kind_name(int kind)

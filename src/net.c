@@ -418,7 +418,7 @@ static void set_date(ZEntry *e, int y, int mo, int d, int h, int mi)
     }
 }
 
-static ZEntry *new_entry(ZListing *l, const char *name, BOOL dir)
+ZEntry *lst_new_entry(ZListing *l, const char *name, BOOL dir)
 {
     ZEntry *e;
     if (!name[0] || !strcmp(name, ".") || !strcmp(name, ".."))
@@ -431,7 +431,7 @@ static ZEntry *new_entry(ZListing *l, const char *name, BOOL dir)
     return e;
 }
 
-static BOOL finish_entry(ZListing *l, ZEntry *e)
+BOOL lst_finish_entry(ZListing *l, ZEntry *e)
 {
     char tmp[32];
     if (!e || !e->name)
@@ -491,10 +491,10 @@ static void parse_mlsd(ZListing *l, char *line)
             sscanf(f + 7, "%4d%2d%2d%2d%2d", &y, &mo, &d, &h, &mi);
         f = next;
     }
-    if ((e = new_entry(l, name, dir))) {
+    if ((e = lst_new_entry(l, name, dir))) {
         e->size = dir ? 0 : size;
         set_date_utc(e, y, mo, d, h, mi);
-        finish_entry(l, e);
+        lst_finish_entry(l, e);
     }
 }
 
@@ -538,10 +538,10 @@ static void parse_list(ZListing *l, char *line)
             sscanf(tm, "%d:%d", &h, &mi);
         } else
             y = atoi(tm);
-        if ((e = new_entry(l, name, dir))) {
+        if ((e = lst_new_entry(l, name, dir))) {
             e->size = dir ? 0 : size;
             set_date(e, y, mo, day, h, mi);
-            finish_entry(l, e);
+            lst_finish_entry(l, e);
         }
         return;
     }
@@ -553,10 +553,10 @@ static void parse_list(ZListing *l, char *line)
             if ((ap[0] == 'P' || ap[0] == 'p') && h < 12) h += 12;
             if ((ap[0] == 'A' || ap[0] == 'a') && h == 12) h = 0;
             if (y < 100) y += y < 70 ? 2000 : 1900;
-            if ((e = new_entry(l, line + n, dir))) {
+            if ((e = lst_new_entry(l, line + n, dir))) {
                 e->size = dir ? 0 : strtoul(what, NULL, 10);
                 set_date(e, y, mo, d, h, mi);
-                finish_entry(l, e);
+                lst_finish_entry(l, e);
             }
         }
     }
@@ -757,7 +757,7 @@ BOOL rem_listing_begin(ZListing *l)
 
 BOOL rem_listing_add(ZListing *l, const char *name, BOOL dir, ULONG size, LONG utcsecs)
 {
-    ZEntry *e = new_entry(l, name, dir);
+    ZEntry *e = lst_new_entry(l, name, dir);
     if (!e)
         return FALSE;
     e->size = dir ? 0 : size;
@@ -767,7 +767,7 @@ BOOL rem_listing_add(ZListing *l, const char *name, BOOL dir, ULONG size, LONG u
         e->date.ds_Days = s / 86400;
         e->date.ds_Minute = (s % 86400) / 60;
     }
-    return finish_entry(l, e);
+    return lst_finish_entry(l, e);
 }
 
 static BOOL is_sftp(const ZUrl *u)

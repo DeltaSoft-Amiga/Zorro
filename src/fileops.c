@@ -86,10 +86,10 @@ static char **collect_selected(Pane *p, ULONG *count)
             ZEntry *e = NULL;
             GetListBrowserNodeAttrs(n, LBNA_Selected, (ULONG)&s, LBNA_UserData, (ULONG)&e, TAG_DONE);
             if (s && e && (v[i] = AllocVec(ZPATH_MAX, MEMF_ANY)))
-                path_join(v[i++], ZPATH_MAX, p->path, e->name);
+                pane_entry_path(p, e, v[i++], ZPATH_MAX);
         }
     } else if ((v[0] = AllocVec(ZPATH_MAX, MEMF_ANY)))
-        path_join(v[i++], ZPATH_MAX, p->path, cur->name);
+        pane_entry_path(p, cur, v[i++], ZPATH_MAX);
     *count = i;
     return v;
 }

@@ -325,6 +325,11 @@ static void read_volume(Pane *p)
         snprintf(p->voltxt, sizeof(p->voltxt), "%s %s", rem_proto_name(p->rem), p->rem->url.host);
         return;
     }
+    if (p->virt) {
+        snprintf(p->voltxt, sizeof(p->voltxt), "%s",
+                 p->virt == VIRT_DEVICES ? "Drives and volumes" : "Desktop");
+        return;
+    }
     lock = Lock(p->path, SHARED_LOCK);
     if (p->arc) {
         if (lock) UnLock(lock);
@@ -553,6 +558,7 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
     }
     pane_notify_stop(p);
     apply_listing(p, &nl);
+    p->virt = VIRT_NONE;
     if (p->arc) {
         arc_close(p->arc);
         p->arc = NULL;
@@ -593,8 +599,64 @@ void pane_remote_path(Pane *p, const char *name, char *out, ULONG len)
 
 /* Go to a location: a folder, an archive file, a folder inside an
  * archive ("Work:x.lha/docs") or an FTP address. */
+static BOOL go_virtual(Pane *p, int kind, BOOL addhist)
+{
+    ZListing nl;
+    gui_busy(TRUE);
+    listing_init(&nl);
+    virt_list(kind, &nl);
+    pane_notify_stop(p);
+    apply_listing(p, &nl);
+    if (p->arc) {
+        arc_close(p->arc);
+        p->arc = NULL;
+    }
+    if (p->rem) {
+        rem_close(p->rem);
+        p->rem = NULL;
+    }
+    p->virt = kind;
+    p->inner[0] = 0;
+    xstrlcpy(p->path, kind == VIRT_DEVICES ? VIRT_DEVICES_PATH : VIRT_DESKTOP_PATH, sizeof(p->path));
+    if (addhist)
+        hist_push(p, p->path);
+    read_volume(p);
+    grid_reload(p, TRUE);
+    if (p->lb)
+        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
+                       LISTBROWSER_Top, 0,
+                       LISTBROWSER_Selected, -1,
+                       TAG_DONE);
+    p->dirty = FALSE;
+    gui_busy(FALSE);
+    gui_update_location();
+    gui_update_status();
+    return TRUE;
+}
+
+/* the full path of an entry: virtual views keep it in the entry */
+void pane_entry_path(Pane *p, ZEntry *e, char *out, ULONG len)
+{
+    if (e->target)
+        xstrlcpy(out, e->target, len);
+    else
+        path_join(out, len, p->path, e->name);
+}
+
+/* where the entry's icon is: "Vol:Disk" for a volume */
+void entry_icon_path(Pane *p, ZEntry *e, char *out, ULONG len)
+{
+    pane_entry_path(p, e, out, len);
+    if (e->kind == KIND_VOLUME)
+        xstrlcpy(out + strlen(out), "Disk", len - strlen(out));
+}
+
 BOOL pane_go(Pane *p, const char *path, BOOL addhist)
 {
+    int vk = virt_kind(path);
+    if (vk)
+        return go_virtual(p, vk, addhist);
     if (url_is_remote(path))
         return go_remote(p, path, addhist);
     if (p->rem) {
@@ -656,6 +718,7 @@ static BOOL pane_go_local(Pane *p, const char *path, BOOL addhist)
 
     pane_notify_stop(p);
     apply_listing(p, &nl);
+    p->virt = VIRT_NONE;
     if (p->arc && p->arc != na)
         arc_close(p->arc);
     p->arc = na;
@@ -689,6 +752,8 @@ static BOOL pane_go_local(Pane *p, const char *path, BOOL addhist)
 /* read the current location again (archives are re-read from disk) */
 static LONG reread(Pane *p, ZListing *nl)
 {
+    if (p->virt)
+        return virt_list(p->virt, nl);
     if (p->rem) {
         char rp[ZPATH_MAX];
         pane_remote_path(p, NULL, rp, sizeof(rp));
@@ -814,6 +879,8 @@ void pane_parent(Pane *p)
 
     xstrlcpy(child, path_file(p->path), sizeof(child));
     up[0] = 0;
+    if (p->virt)
+        return;
     if (p->rem) {
         ZUrl u;
         char rp[ZPATH_MAX];
@@ -837,8 +904,37 @@ void pane_parent(Pane *p)
     }
     if (!up[0]) {
         xstrlcpy(up, p->path, sizeof(up));
-        if (!path_parent(up))
+        if (!path_parent(up)) {
+            /* the root of a volume: up is the list of drives */
+            char vol[ZNAME_MAX];
+            LONG n = 0;
+            if (p->arc)
+                return;
+            while (p->path[n] && p->path[n] != ':' && n < (LONG)sizeof(vol) - 1) {
+                vol[n] = p->path[n];
+                n++;
+            }
+            vol[n] = 0;
+            {
+                /* show the volume's real name, not the device or assign */
+                BPTR l = Lock(p->path, SHARED_LOCK);
+                if (l) {
+                    char full[ZPATH_MAX];
+                    if (NameFromLock(l, full, sizeof(full))) {
+                        n = 0;
+                        while (full[n] && full[n] != ':' && n < (LONG)sizeof(vol) - 1) {
+                            vol[n] = full[n];
+                            n++;
+                        }
+                        vol[n] = 0;
+                    }
+                    UnLock(l);
+                }
+            }
+            if (pane_go(p, VIRT_DEVICES_PATH, TRUE))
+                select_name(p, vol);
             return;
+        }
     }
     if (pane_go(p, up, TRUE) && child[0])
         select_name(p, child);
@@ -883,7 +979,7 @@ void pane_set_sort(Pane *p, int by)
 static void open_entry(Pane *p, ZEntry *e)
 {
     char full[ZPATH_MAX];
-    path_join(full, sizeof(full), p->path, e->name);
+    pane_entry_path(p, e, full, sizeof(full));
     if (e->dtype > 0) {
         pane_go(p, full, TRUE);
         return;
@@ -963,7 +1059,7 @@ void pane_open_wb(Pane *p)
     char full[ZPATH_MAX];
     if (!e || p->arc)
         return;
-    path_join(full, sizeof(full), p->path, e->name);
+    pane_entry_path(p, e, full, sizeof(full));
     OpenWorkbenchObjectA(full, NULL);
 }
 
@@ -1007,7 +1103,14 @@ void pane_idle(Pane *p)
         if (e->kind != KIND_FILE || (e->flags & ZEF_SNIFFED))
             continue;
         budget--;
-        if (sniff_kind(e, p->path) && e->kind != KIND_FILE && e->lbnode)
+        if (e->target) {
+            /* virtual view: sniff in the entry's own folder */
+            char d[ZPATH_MAX];
+            xstrlcpy(d, e->target, sizeof(d));
+            if (!path_parent(d) || !sniff_kind(e, d) || e->kind == KIND_FILE || !e->lbnode)
+                continue;
+            changed++;
+        } else if (sniff_kind(e, p->path) && e->kind != KIND_FILE && e->lbnode)
             changed++;
     }
     if (changed && p->grid)
@@ -1050,7 +1153,7 @@ static BOOL dir_date(const char *path, struct DateStamp *ds)
 void pane_poll(Pane *p)
 {
     struct DateStamp ds;
-    if (!p->path[0] || p->rem)
+    if (!p->path[0] || p->rem || p->virt)
         return;
     if (dir_date(p->arc ? p->arc->path : p->path, &ds) && CompareDates(&ds, &p->ddate) != 0) {
         if (p->ddate.ds_Days || p->ddate.ds_Minute || p->ddate.ds_Tick)

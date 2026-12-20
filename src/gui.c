@@ -437,7 +437,10 @@ void gui_update_location(void)
     {
         /* "Prefs - Zorro", or "WorkBenchP32 - Zorro" at a volume root */
         const char *f = path_file(p->path);
-        if (f[0])
+        if (p->virt)
+            snprintf(wintitle, sizeof(wintitle), "%s - Zorro",
+                     p->virt == VIRT_DEVICES ? "Devices" : "Desktop");
+        else if (f[0])
             snprintf(wintitle, sizeof(wintitle), "%s - Zorro", f);
         else {
             int l = strlen(p->path);
@@ -744,6 +747,10 @@ static void toggle_preview(void)
 /* archives open in a pane are read-only */
 static BOOL writable(Pane *p)
 {
+    if (p->virt) {
+        gui_flash("Open a drive or folder to change files");
+        return FALSE;
+    }
     if (p->arc) {
         gui_flash("This archive is read-only: copy files out of it instead");
         return FALSE;
@@ -760,6 +767,12 @@ BOOL gui_command(ULONG cmd)
     case CMD_CUT: case CMD_PASTE: case CMD_DELETE: case CMD_RENAME: case CMD_MKDIR:
     case CMD_MOVE_OTHER:
         if (!writable(p)) return TRUE;
+        break;
+    case CMD_COPY: case CMD_COPY_OTHER: case CMD_EXTRACT: case CMD_COMPRESS:
+        if (p->virt == VIRT_DEVICES || (p->virt && cmd != CMD_COPY && cmd != CMD_COPY_OTHER)) {
+            gui_flash("Open a drive to copy its files");
+            return TRUE;
+        }
         break;
     }
     if ((cmd == CMD_COPY_OTHER || cmd == CMD_MOVE_OTHER) && zsplit != SPLIT_NONE && !writable(o))
