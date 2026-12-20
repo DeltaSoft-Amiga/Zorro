@@ -247,7 +247,8 @@ void   preview_resized(void);
 void   preview_invalidate(void);
 
 /* gui.c */
-BOOL   gui_open(void);
+BOOL   gui_open(BOOL show);
+void   gui_show(const char *path);
 void   gui_close(void);
 void   gui_update_location(void);
 void   gui_update_status(void);

@@ -33,6 +33,7 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "desktop.h"
 #include "net.h"
 #include "icons16.h"
 #include "cmd.h"
@@ -555,7 +556,7 @@ void gui_set_split(int mode)
 
 /* ------------------------------------------------------------------ */
 
-BOOL gui_open(void)
+BOOL gui_open(BOOL show)
 {
     ULONG w, h;
 
@@ -668,10 +669,46 @@ BOOL gui_open(void)
     End;
 
     DBG("winobj %x", zwinobj);
-    if (!zwinobj || !(zwin = RA_OpenWindow(zwinobj)))
+    if (!zwinobj)
         return FALSE;
-    SetGadgetAttrs((struct Gadget *)tbbtn[7], zwin, NULL, GA_Disabled, TRUE, TAG_DONE);
+    SetAttrs(tbbtn[7], GA_Disabled, TRUE, TAG_DONE);
+    if (!show)
+        return TRUE;                    /* desktop mode: opened on demand */
+    if (!(zwin = RA_OpenWindow(zwinobj)))
+        return FALSE;
     fit_columns();
+    return TRUE;
+}
+
+/* open (or bring to front) the file manager window; path: go there */
+void gui_show(const char *path)
+{
+    if (!zwinobj)
+        return;
+    if (!zwin) {
+        if (!(zwin = RA_OpenWindow(zwinobj)))
+            return;
+        fit_columns();
+    }
+    WindowToFront(zwin);
+    ActivateWindow(zwin);
+    if (path && path[0]) {
+        pane_go(&zpane[zactive], path, TRUE);
+        gui_update_location();
+        gui_update_status();
+    }
+}
+
+/* desktop mode: closing the window only hides it */
+static BOOL gui_hide(void)
+{
+    if (!zdesk)
+        return FALSE;
+    gui_save_state();
+    if (zwin) {
+        RA_CloseWindow(zwinobj);
+        zwin = NULL;
+    }
     return TRUE;
 }
 
@@ -781,8 +818,8 @@ BOOL gui_command(ULONG cmd)
     switch (cmd) {
     case CMD_OPEN:       pane_open_selected(p); break;
     case CMD_LOCATION:   activate_path(); break;
-    case CMD_QUIT:       return FALSE;
-    case CMD_CLOSE:      return FALSE;
+    case CMD_QUIT:       return gui_hide();
+    case CMD_CLOSE:      return gui_hide();
     case CMD_SELALL:     pane_select_all(p, TRUE); gui_update_status(); break;
     case CMD_SELNONE:    pane_select_all(p, FALSE); gui_update_status(); break;
     case CMD_REFRESH:    pane_refresh(p, TRUE); places_refresh(); break;
@@ -1036,7 +1073,7 @@ BOOL gui_handle(ULONG result, UWORD code)
 
     switch (result & WMHI_CLASSMASK) {
     case WMHI_CLOSEWINDOW:
-        return FALSE;
+        return gui_hide();
 
     case WMHI_RAWKEY: {
         ULONG qual = 0;

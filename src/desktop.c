@@ -1,0 +1,1040 @@
+/*
+ * Zorro - desktop mode
+ *
+ * A borderless backdrop window on the Workbench screen, in front of
+ * Workbench's own backdrop, that shows what Workbench shows there: the
+ * mounted volumes and the icons left out on them (desktop:// in virt.c),
+ * at the positions saved in their icons, over the Workbench wallpaper
+ * (ENV:Sys/WBPattern.prefs) with the icon text font and pens from
+ * ENV:Sys/Font.prefs.
+ *
+ * Workbench keeps running underneath, so AppIcons in its own window,
+ * WBStartup, OpenWorkbenchObject() and programs started from icons work
+ * as before. Drawers and volumes open in Zorro's file manager window.
+ *
+ *   click, Shift+click, lasso      select
+ *   drag                           move (Snapshot keeps the place)
+ *   double-click, Enter            open
+ */
+#include <exec/memory.h>
+#include <intuition/intuition.h>
+#include <intuition/gadgetclass.h>
+#include <graphics/gfxmacros.h>
+#include <graphics/rastport.h>
+#include <graphics/regions.h>
+#include <libraries/gadtools.h>
+#include <datatypes/datatypes.h>
+#include <datatypes/pictureclass.h>
+#include <prefs/prefhdr.h>
+#include <prefs/wbpattern.h>
+#include <prefs/font.h>
+#include <workbench/workbench.h>
+#include <workbench/icon.h>
+#include <devices/inputevent.h>
+#include <dos/dostags.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/intuition.h>
+#include <proto/graphics.h>
+#include <proto/layers.h>
+#include <proto/gadtools.h>
+#include <proto/datatypes.h>
+#include <proto/diskfont.h>
+#include <proto/icon.h>
+#include <proto/wb.h>
+#include <proto/utility.h>
+#include <clib/alib_protos.h>
+#include <string.h>
+#include <stdio.h>
+
+#include "zorro.h"
+#include "desktop.h"
+
+#define MAX_DICONS    256
+#define DRAG_START    4          /* pixels the mouse moves before a drag */
+#define GRID_W        90         /* auto placement cell */
+#define GRID_H        52         /* + the font height */
+
+typedef struct DIcon {
+    char   path[ZPATH_MAX];     /* "Work:" or "SYS:Utilities/Clock" */
+    char   label[ZNAME_MAX];
+    struct DiskObject *dob;
+    BOOL   owndob;              /* dob is the object's own .info (we free it) */
+    WORD   x, y;                /* image top-left, window coordinates */
+    WORD   iw, ih;              /* image size */
+    WORD   lw;                  /* label width */
+    UBYTE  kind;
+    BOOL   sel, vol, placed, seen;
+    BOOL   hasxy;               /* x,y are a place to keep */
+} DIcon;
+
+struct Window *zdesk;
+static struct Menu *dmenus;
+static APTR dvi;
+static DIcon *ic;
+static LONG nic;
+static struct TextFont *dfont;
+static UBYTE fpen = 1, bpen = 0, fmode = JAM1;
+static WORD fonth = 8;
+
+/* wallpaper */
+static Object *wpobj;
+static struct BitMap *wpbm;
+static WORD wpw, wph;
+static UWORD wpplace;
+static UWORD *wppat;            /* chip RAM pattern, 16 rows x depth */
+static BYTE wpdepth;
+
+/* mouse state */
+static BOOL lmb, dragging, lasso;
+static WORD mx0, my0, mx1, my1;    /* press point, last point */
+static LONG presshit = -1;
+static ULONG lsecs, lmics;
+static LONG lclick = -1;
+
+/* ------------------------------------------------------------------ */
+/* menus                                                               */
+
+enum {
+    DM_NONE, DM_OPEN, DM_INFO, DM_SNAPSHOT, DM_SNAPALL, DM_CLEANUP,
+    DM_PUTAWAY, DM_SELALL, DM_BROWSER, DM_EXECUTE, DM_REDRAW, DM_UPDATE,
+    DM_ABOUT, DM_QUIT
+};
+
+static struct NewMenu dnewmenu[] = {
+    { NM_TITLE, (STRPTR)"Desktop",              0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"File Manager",         (STRPTR)"N", 0, 0, (APTR)DM_BROWSER },
+    {  NM_ITEM, (STRPTR)"Execute Command...",   (STRPTR)"E", 0, 0, (APTR)DM_EXECUTE },
+    {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Redraw All",           0, 0, 0, (APTR)DM_REDRAW },
+    {  NM_ITEM, (STRPTR)"Update All",           0, 0, 0, (APTR)DM_UPDATE },
+    {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"About Zorro...",       0, 0, 0, (APTR)DM_ABOUT },
+    {  NM_ITEM, (STRPTR)"Quit Desktop...",      (STRPTR)"Q", 0, 0, (APTR)DM_QUIT },
+    { NM_TITLE, (STRPTR)"Window",               0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Select Contents",      (STRPTR)"A", 0, 0, (APTR)DM_SELALL },
+    {  NM_ITEM, (STRPTR)"Clean Up",             (STRPTR)".", 0, 0, (APTR)DM_CLEANUP },
+    {  NM_ITEM, (STRPTR)"Snapshot All",         0, 0, 0, (APTR)DM_SNAPALL },
+    { NM_TITLE, (STRPTR)"Icons",                0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Open",                 (STRPTR)"O", 0, 0, (APTR)DM_OPEN },
+    {  NM_ITEM, (STRPTR)"Information...",       (STRPTR)"I", 0, 0, (APTR)DM_INFO },
+    {  NM_ITEM, (STRPTR)"Snapshot",             (STRPTR)"S", 0, 0, (APTR)DM_SNAPSHOT },
+    {  NM_ITEM, (STRPTR)"Put Away",             (STRPTR)"P", 0, 0, (APTR)DM_PUTAWAY },
+    {  NM_END,  0, 0, 0, 0, 0 }
+};
+
+/* ------------------------------------------------------------------ */
+/* preferences: wallpaper and icon text                                */
+
+/* the chunks of an IFF PREF file, one by one */
+static LONG read_file(const char *name, UBYTE **out)
+{
+    BPTR fh = Open((STRPTR)name, MODE_OLDFILE);
+    LONG len;
+    UBYTE *buf;
+    *out = NULL;
+    if (!fh)
+        return 0;
+    Seek(fh, 0, OFFSET_END);
+    len = Seek(fh, 0, OFFSET_BEGINNING);
+    if (len <= 12 || len > 65536 || !(buf = AllocVec(len, MEMF_ANY))) {
+        Close(fh);
+        return 0;
+    }
+    if (Read(fh, buf, len) != len) {
+        FreeVec(buf);
+        len = 0;
+        buf = NULL;
+    }
+    Close(fh);
+    *out = buf;
+    return len;
+}
+
+static UBYTE *next_chunk(UBYTE *buf, LONG len, LONG *pos, ULONG id, ULONG *clen)
+{
+    while (*pos + 8 <= len) {
+        ULONG cid = *(ULONG *)(buf + *pos), l = *(ULONG *)(buf + *pos + 4);
+        UBYTE *data = buf + *pos + 8;
+        *pos += 8 + ((l + 1) & ~1UL);
+        if (*pos > len + 1)
+            break;
+        if (cid == id) {
+            *clen = l;
+            return data;
+        }
+    }
+    return NULL;
+}
+
+#ifndef ID_PTRN
+#define ID_PTRN MAKE_ID('P', 'T', 'R', 'N')
+#endif
+#ifndef ID_FONT
+#define ID_FONT MAKE_ID('F', 'O', 'N', 'T')
+#endif
+
+static void load_wallpaper(void)
+{
+    UBYTE *buf, *c;
+    LONG len, pos = 12;
+    ULONG cl;
+
+    if (!(len = read_file("ENV:Sys/WBPattern.prefs", &buf)))
+        return;
+    while ((c = next_chunk(buf, len, &pos, ID_PTRN, &cl))) {
+        struct WBPatternPrefs *wp = (struct WBPatternPrefs *)c;
+        UBYTE *data = c + sizeof(*wp);
+        if (cl < sizeof(*wp) || wp->wbp_Which != WBP_ROOT)
+            continue;
+        if (wp->wbp_Flags & WBPF_PATTERN) {
+            LONG n = 32 * (wp->wbp_Depth > 0 ? wp->wbp_Depth : 1), i;
+            BOOL any = FALSE;
+            for (i = 0; i < wp->wbp_DataLength && i < n; i++)
+                if (data[i]) any = TRUE;
+            if (any && wp->wbp_Depth > 0 && wp->wbp_DataLength >= n &&
+                (wppat = AllocVec(n, MEMF_CHIP))) {
+                CopyMem(data, wppat, n);
+                wpdepth = wp->wbp_Depth;
+            }
+        } else if (wp->wbp_DataLength > 1) {
+            char name[256];
+            struct BitMapHeader *bmh = NULL;
+            xstrlcpy(name, (char *)data, wp->wbp_DataLength + 1 < (LONG)sizeof(name) ?
+                     wp->wbp_DataLength + 1 : sizeof(name));
+            wpplace = wp->wbp_Flags & WBPF_PLACEMENT_MASK;
+            wpobj = NewDTObject((APTR)name,
+                                DTA_GroupID, GID_PICTURE,
+                                PDTA_Screen, (ULONG)zscr,
+                                PDTA_Remap, !(wp->wbp_Flags & WBPF_NOREMAP),
+                                PDTA_DestMode, PMODE_V43,
+                                PDTA_UseFriendBitMap, TRUE,
+                                PDTA_FreeSourceBitMap, TRUE,
+                                TAG_DONE);
+            if (!wpobj)
+                continue;
+            if ((wpplace == WBPF_PLACEMENT_SCALE || wpplace == WBPF_PLACEMENT_SCALEGOOD) && zdesk)
+                DoMethod(wpobj, PDTM_SCALE, (ULONG)zdesk->Width, (ULONG)zdesk->Height, 0UL);
+            if (DoDTMethod(wpobj, NULL, NULL, DTM_PROCLAYOUT, NULL, TRUE) &&
+                GetDTAttrs(wpobj, PDTA_DestBitMap, (ULONG)&wpbm, PDTA_BitMapHeader, (ULONG)&bmh,
+                           TAG_DONE) == 2 && wpbm && bmh) {
+                wpw = GetBitMapAttr(wpbm, BMA_WIDTH);
+                wph = GetBitMapAttr(wpbm, BMA_HEIGHT);
+                if (bmh->bmh_Width && bmh->bmh_Width < wpw) wpw = bmh->bmh_Width;
+                if (bmh->bmh_Height && bmh->bmh_Height < wph) wph = bmh->bmh_Height;
+            } else {
+                DisposeDTObject(wpobj);
+                wpobj = NULL;
+                wpbm = NULL;
+            }
+        }
+        break;
+    }
+    FreeVec(buf);
+}
+
+static void load_font(void)
+{
+    UBYTE *buf, *c;
+    LONG len, pos = 12;
+    ULONG cl;
+
+    if ((len = read_file("ENV:Sys/Font.prefs", &buf))) {
+        while ((c = next_chunk(buf, len, &pos, ID_FONT, &cl))) {
+            struct FontPrefs *fp = (struct FontPrefs *)c;
+            struct TextAttr ta;
+            if (cl < sizeof(*fp) || fp->fp_Type != FP_WBFONT)
+                continue;
+            fpen = fp->fp_FrontPen;
+            bpen = fp->fp_BackPen;
+            fmode = fp->fp_DrawMode;
+            ta = fp->fp_TextAttr;
+            ta.ta_Name = (STRPTR)fp->fp_Name;
+            dfont = OpenDiskFont(&ta);
+            break;
+        }
+        FreeVec(buf);
+    }
+    if (dfont)
+        SetFont(zdesk->RPort, dfont);
+    fonth = zdesk->RPort->Font->tf_YSize;
+}
+
+/* ------------------------------------------------------------------ */
+/* drawing                                                             */
+
+static void fill_bg(struct RastPort *rp, WORD x0, WORD y0, WORD x1, WORD y1)
+{
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 >= zdesk->Width) x1 = zdesk->Width - 1;
+    if (y1 >= zdesk->Height) y1 = zdesk->Height - 1;
+    if (x1 < x0 || y1 < y0)
+        return;
+
+    if (wpbm && wpw > 0 && wph > 0) {
+        if (wpplace == WBPF_PLACEMENT_CENTER) {
+            WORD ox = (zdesk->Width - wpw) / 2, oy = (zdesk->Height - wph) / 2;
+            WORD ax = x0 > ox ? x0 : ox, ay = y0 > oy ? y0 : oy;
+            WORD bx = x1 < ox + wpw - 1 ? x1 : ox + wpw - 1, by = y1 < oy + wph - 1 ? y1 : oy + wph - 1;
+            SetAPen(rp, zdri->dri_Pens[BACKGROUNDPEN]);
+            RectFill(rp, x0, y0, x1, y1);
+            if (bx >= ax && by >= ay)
+                BltBitMapRastPort(wpbm, ax - ox, ay - oy, rp, ax, ay, bx - ax + 1, by - ay + 1, 0xC0);
+        } else {
+            /* tiled (a scaled picture is one big tile) */
+            WORD ty;
+            for (ty = (y0 / wph) * wph; ty <= y1; ty += wph) {
+                WORD tx;
+                for (tx = (x0 / wpw) * wpw; tx <= x1; tx += wpw) {
+                    WORD ax = tx < x0 ? x0 : tx, ay = ty < y0 ? y0 : ty;
+                    WORD bx = tx + wpw - 1 > x1 ? x1 : tx + wpw - 1;
+                    WORD by = ty + wph - 1 > y1 ? y1 : ty + wph - 1;
+                    BltBitMapRastPort(wpbm, ax - tx, ay - ty, rp, ax, ay, bx - ax + 1, by - ay + 1, 0xC0);
+                }
+            }
+        }
+        return;
+    }
+    if (wppat) {
+        SetAfPt(rp, wppat, -4);
+        SetAPen(rp, 255);
+        SetBPen(rp, 0);
+        SetDrMd(rp, JAM2);
+        RectFill(rp, x0, y0, x1, y1);
+        SetAfPt(rp, NULL, 0);
+        return;
+    }
+    SetAPen(rp, zdri->dri_Pens[BACKGROUNDPEN]);
+    SetDrMd(rp, JAM1);
+    RectFill(rp, x0, y0, x1, y1);
+}
+
+/* the box an icon covers: image and label */
+static void icon_box(DIcon *d, struct Rectangle *r)
+{
+    WORD cx = d->x + d->iw / 2;
+    WORD l = d->lw > d->iw ? cx - d->lw / 2 - 2 : d->x;
+    WORD rr = d->lw > d->iw ? cx + (d->lw + 1) / 2 + 2 : d->x + d->iw - 1;
+    r->MinX = l;
+    r->MinY = d->y;
+    r->MaxX = rr;
+    r->MaxY = d->y + d->ih + 2 + fonth;
+}
+
+static BOOL overlaps(const struct Rectangle *a, const struct Rectangle *b)
+{
+    return a->MinX <= b->MaxX && b->MinX <= a->MaxX && a->MinY <= b->MaxY && b->MinY <= a->MaxY;
+}
+
+static void draw_icon(struct RastPort *rp, DIcon *d)
+{
+    struct Rectangle r;
+    WORD tx, ty;
+    LONG n = strlen(d->label);
+
+    if (d->dob && GetIconRectangle(rp, d->dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
+        DrawIconState(rp, d->dob, NULL, d->x - r.MinX, d->y - r.MinY,
+                      d->sel ? IDS_SELECTED : IDS_NORMAL,
+                      ICONDRAWA_Frameless, TRUE,
+                      ICONDRAWA_Borderless, TRUE,
+                      ICONDRAWA_EraseBackground, FALSE,
+                      ICONDRAWA_DrawInfo, (ULONG)zdri,
+                      TAG_DONE);
+    } else {
+        icon_draw_scaled(rp, kind_icon(d->kind), d->x, d->y, 2);
+    }
+    tx = d->x + (d->iw - d->lw) / 2;
+    ty = d->y + d->ih + 2;
+    if (d->sel) {
+        SetAPen(rp, zdri->dri_Pens[FILLPEN]);
+        RectFill(rp, tx - 2, ty - 1, tx + d->lw + 1, ty + fonth - 1);
+        SetAPen(rp, zdri->dri_Pens[FILLTEXTPEN]);
+        SetDrMd(rp, JAM1);
+    } else {
+        SetAPen(rp, fpen);
+        SetBPen(rp, bpen);
+        SetDrMd(rp, fmode == JAM2 ? JAM2 : JAM1);
+    }
+    Move(rp, tx, ty + rp->Font->tf_Baseline);
+    Text(rp, d->label, n);
+    SetDrMd(rp, JAM1);
+}
+
+/* repaint one area of the desktop: background and the icons in it */
+static void repaint(WORD x0, WORD y0, WORD x1, WORD y1)
+{
+    struct Region *rg, *old;
+    struct Rectangle area = { x0, y0, x1, y1 };
+    LONG i;
+
+    if (!zdesk || !(rg = NewRegion()))
+        return;
+    OrRectRegion(rg, &area);
+    LockLayer(0, zdesk->WLayer);
+    old = InstallClipRegion(zdesk->WLayer, rg);
+    fill_bg(zdesk->RPort, x0, y0, x1, y1);
+    for (i = 0; i < nic; i++) {
+        struct Rectangle b;
+        icon_box(&ic[i], &b);
+        if (overlaps(&b, &area))
+            draw_icon(zdesk->RPort, &ic[i]);
+    }
+    InstallClipRegion(zdesk->WLayer, old);
+    UnlockLayer(zdesk->WLayer);
+    DisposeRegion(rg);
+}
+
+static void repaint_icon(DIcon *d)
+{
+    struct Rectangle b;
+    icon_box(d, &b);
+    repaint(b.MinX, b.MinY, b.MaxX, b.MaxY);
+}
+
+static void repaint_all(void)
+{
+    if (zdesk)
+        repaint(0, 0, zdesk->Width - 1, zdesk->Height - 1);
+}
+
+static void handle_refresh(void)
+{
+    LONG i;
+    BeginRefresh(zdesk);
+    fill_bg(zdesk->RPort, 0, 0, zdesk->Width - 1, zdesk->Height - 1);
+    for (i = 0; i < nic; i++)
+        draw_icon(zdesk->RPort, &ic[i]);
+    EndRefresh(zdesk, TRUE);
+}
+
+/* ------------------------------------------------------------------ */
+/* the icons                                                           */
+
+static void measure(DIcon *d)
+{
+    struct Rectangle r;
+    if (d->dob && GetIconRectangle(zdesk->RPort, d->dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
+        d->iw = r.MaxX - r.MinX + 1;
+        d->ih = r.MaxY - r.MinY + 1;
+    } else {
+        d->iw = 32;
+        d->ih = 32;
+    }
+    d->lw = TextLength(zdesk->RPort, d->label, strlen(d->label));
+}
+
+static void free_icon(DIcon *d)
+{
+    if (d->dob && d->owndob)
+        FreeDiskObject(d->dob);
+    d->dob = NULL;
+}
+
+/* does d, at x,y, keep clear of every icon already placed? */
+static BOOL spot_free(DIcon *d, WORD x, WORD y)
+{
+    struct Rectangle a, b;
+    WORD ox = d->x, oy = d->y;
+    LONG i;
+    d->x = x;
+    d->y = y;
+    icon_box(d, &a);
+    d->x = ox;
+    d->y = oy;
+    a.MinX -= 2; a.MinY -= 2; a.MaxX += 2; a.MaxY += 2;
+    for (i = 0; i < nic; i++) {
+        if (!ic[i].placed || &ic[i] == d)
+            continue;
+        icon_box(&ic[i], &b);
+        if (overlaps(&a, &b))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+/* where Workbench puts an icon with no (usable) place: the first free
+ * spot down the left edge, then the next column */
+static void auto_place(DIcon *d)
+{
+    WORD gh = GRID_H + fonth, col, row;
+    WORD cols = zdesk->Width / GRID_W, rows = (zdesk->Height - 4) / gh;
+    if (rows < 1) rows = 1;
+    for (col = 0; col < cols; col++) {
+        for (row = 0; row < rows; row++) {
+            WORD x = 4 + col * GRID_W + (GRID_W - d->iw) / 2, y = 8 + row * gh;
+            if (x < 0) x = 0;
+            if (spot_free(d, x, y)) {
+                d->x = x;
+                d->y = y;
+                d->placed = TRUE;
+                return;
+            }
+        }
+    }
+    d->x = 4;
+    d->y = 8;
+    d->placed = TRUE;
+}
+
+/* saved places first, unless one would cover another; then the rest */
+static void place_all(BOOL usesaved)
+{
+    LONG i;
+    for (i = 0; i < nic; i++)
+        ic[i].placed = FALSE;
+    if (usesaved) {
+        /* volumes keep their places before left-out icons do */
+        for (i = 0; i < nic * 2; i++) {
+            DIcon *d = &ic[i % nic];
+            if ((i < nic) != d->vol || d->placed)
+                continue;
+            if (d->hasxy && d->x >= 0 && d->y >= 0 &&
+                d->x < zdesk->Width - 8 && d->y < zdesk->Height - 8 && spot_free(d, d->x, d->y))
+                d->placed = TRUE;
+        }
+    }
+    for (i = 0; i < nic; i++)
+        if (!ic[i].placed)
+            auto_place(&ic[i]);
+}
+
+static LONG find_icon(const char *path)
+{
+    LONG i;
+    for (i = 0; i < nic; i++)
+        if (!Stricmp((STRPTR)ic[i].path, (STRPTR)path))
+            return i;
+    return -1;
+}
+
+static struct DiskObject *load_dob(DIcon *d, BOOL *own)
+{
+    char ip[ZPATH_MAX];
+    struct DiskObject *o;
+    xstrlcpy(ip, d->path, sizeof(ip));
+    if (d->vol)
+        xstrlcpy(ip + strlen(ip), "Disk", sizeof(ip) - strlen(ip));
+    o = GetIconTags((STRPTR)ip, ICONGETA_FailIfUnavailable, TRUE,
+                    ICONGETA_Screen, (ULONG)zscr, TAG_DONE);
+    *own = TRUE;
+    if (!o) {
+        /* no Disk.info: the system's default disk icon */
+        o = GetIconTags(NULL, ICONGETA_GetDefaultType, d->vol ? WBDISK :
+                        d->kind == KIND_DIR ? WBDRAWER : WBPROJECT,
+                        ICONGETA_Screen, (ULONG)zscr, TAG_DONE);
+    }
+    return o;
+}
+
+/* read desktop:// again; icons that stay keep their place and selection */
+static void reload(BOOL redraw)
+{
+    ZListing l;
+    ULONG i;
+    LONG j, k;
+    DIcon *nw;
+    LONG nn = 0;
+
+    listing_init(&l);
+    if (virt_list(VIRT_DESKTOP, &l) != 0) {
+        listing_free(&l);
+        return;
+    }
+    if (!(nw = AllocVec(sizeof(DIcon) * MAX_DICONS, MEMF_CLEAR))) {
+        listing_free(&l);
+        return;
+    }
+    for (j = 0; j < nic; j++)
+        ic[j].seen = FALSE;
+    for (i = 0; i < l.count && nn < MAX_DICONS; i++) {
+        ZEntry *e = l.ent[i];
+        DIcon *d = &nw[nn];
+        if (!e->target)
+            continue;
+        if ((k = find_icon(e->target)) >= 0) {
+            *d = ic[k];                 /* keeps dob, place, selection */
+            d->hasxy = TRUE;
+            ic[k].seen = TRUE;
+            ic[k].dob = NULL;
+        } else {
+            xstrlcpy(d->path, e->target, sizeof(d->path));
+            xstrlcpy(d->label, e->name, sizeof(d->label));
+            d->vol = e->kind == KIND_VOLUME;
+            d->kind = e->kind;
+            d->dob = load_dob(d, &d->owndob);
+            measure(d);
+            if (d->dob && d->dob->do_CurrentX != (LONG)NO_ICON_POSITION &&
+                d->dob->do_CurrentY != (LONG)NO_ICON_POSITION) {
+                d->x = d->dob->do_CurrentX;
+                d->y = d->dob->do_CurrentY;
+                d->hasxy = TRUE;
+            }
+        }
+        nn++;
+    }
+    listing_free(&l);
+    for (j = 0; j < nic; j++)
+        free_icon(&ic[j]);
+    if (ic)
+        FreeVec(ic);
+    ic = nw;
+    nic = nn;
+    place_all(TRUE);
+    if (redraw)
+        repaint_all();
+}
+
+/* ------------------------------------------------------------------ */
+/* actions                                                             */
+
+static LONG hit(WORD x, WORD y)
+{
+    LONG i;
+    for (i = nic - 1; i >= 0; i--) {
+        struct Rectangle b;
+        icon_box(&ic[i], &b);
+        if (x >= b.MinX && x <= b.MaxX && y >= b.MinY && y <= b.MaxY)
+            return i;
+    }
+    return -1;
+}
+
+static void select_none(LONG except)
+{
+    LONG i;
+    for (i = 0; i < nic; i++)
+        if (ic[i].sel && i != except) {
+            ic[i].sel = FALSE;
+            repaint_icon(&ic[i]);
+        }
+}
+
+static void open_icon(DIcon *d)
+{
+    BOOL drawer = d->vol || d->kind == KIND_DIR || d->kind == KIND_LINKDIR;
+    if (drawer) {
+        gui_show(d->path);
+        return;
+    }
+    if (!OpenWorkbenchObjectA((STRPTR)d->path, NULL)) {
+        char msg[ZPATH_MAX + 64];
+        snprintf(msg, sizeof(msg), "Workbench could not open\n\"%s\".", d->label);
+        gui_message("Zorro", msg);
+    }
+}
+
+static void open_selected(void)
+{
+    LONG i;
+    for (i = 0; i < nic; i++)
+        if (ic[i].sel)
+            open_icon(&ic[i]);
+}
+
+static void snapshot(DIcon *d)
+{
+    char ip[ZPATH_MAX];
+    if (!d->dob || !d->owndob)
+        return;
+    xstrlcpy(ip, d->path, sizeof(ip));
+    if (d->vol)
+        xstrlcpy(ip + strlen(ip), "Disk", sizeof(ip) - strlen(ip));
+    d->dob->do_CurrentX = d->x;
+    d->dob->do_CurrentY = d->y;
+    PutIconTags((STRPTR)ip, d->dob, ICONPUTA_OnlyUpdatePosition, TRUE, TAG_DONE);
+}
+
+static void info_icon(DIcon *d)
+{
+    char dir[ZPATH_MAX];
+    BPTR lk;
+    const char *name;
+    if (d->vol) {
+        xstrlcpy(dir, d->path, sizeof(dir));
+        name = "Disk";
+    } else {
+        xstrlcpy(dir, d->path, sizeof(dir));
+        path_parent(dir);
+        name = path_file(d->path);
+    }
+    if ((lk = Lock((STRPTR)dir, SHARED_LOCK))) {
+        WBInfo(lk, (STRPTR)name, zscr);
+        UnLock(lk);
+    }
+}
+
+/* take a left-out icon back: drop its line from the volume's .backdrop */
+static void put_away(DIcon *d)
+{
+    char vol[40], bd[48], rel[ZPATH_MAX], line[ZPATH_MAX];
+    const char *colon = strchr(d->path, ':');
+    BPTR in, out;
+    UBYTE *keep;
+    LONG kl = 0, cap = 8192;
+
+    if (d->vol || !colon || colon - d->path >= (LONG)sizeof(vol) - 1)
+        return;
+    memcpy(vol, d->path, colon - d->path);
+    vol[colon - d->path] = 0;
+    snprintf(bd, sizeof(bd), "%s:.backdrop", vol);
+    snprintf(rel, sizeof(rel), ":%s", colon + 1);
+    if (!(keep = AllocVec(cap, MEMF_ANY)))
+        return;
+    if ((in = Open((STRPTR)bd, MODE_OLDFILE))) {
+        while (FGets(in, line, sizeof(line))) {
+            LONG n = strlen(line);
+            while (n && (line[n - 1] == '\n' || line[n - 1] == '\r'))
+                line[--n] = 0;
+            if (!n || !Stricmp((STRPTR)line, (STRPTR)rel))
+                continue;
+            if (kl + n + 1 < cap) {
+                memcpy(keep + kl, line, n);
+                kl += n;
+                keep[kl++] = '\n';
+            }
+        }
+        Close(in);
+        if ((out = Open((STRPTR)bd, MODE_NEWFILE))) {
+            Write(out, keep, kl);
+            Close(out);
+        }
+    }
+    FreeVec(keep);
+}
+
+static void clean_up(void)
+{
+    LONG i;
+    for (i = 0; i < nic; i++)
+        ic[i].hasxy = FALSE;
+    place_all(FALSE);
+    repaint_all();
+}
+
+static void execute_command(void)
+{
+    static char cmd[512];
+    if (!gui_ask("Execute Command", "Command:", cmd, sizeof(cmd)) || !cmd[0])
+        return;
+    {
+        BPTR con = Open((STRPTR)"CON:0/40/640/200/Zorro Output/AUTO/CLOSE/WAIT", MODE_NEWFILE);
+        if (SystemTags((STRPTR)cmd, SYS_Input, (ULONG)con, SYS_Output, 0,
+                       SYS_Asynch, TRUE, NP_StackSize, 16384, TAG_DONE) != 0 && con)
+            Close(con);
+    }
+}
+
+static BOOL menu_pick(ULONG id)
+{
+    LONG i;
+    switch (id) {
+    case DM_OPEN:     open_selected(); break;
+    case DM_INFO:
+        for (i = 0; i < nic; i++)
+            if (ic[i].sel)
+                info_icon(&ic[i]);
+        break;
+    case DM_SNAPSHOT:
+        for (i = 0; i < nic; i++)
+            if (ic[i].sel)
+                snapshot(&ic[i]);
+        break;
+    case DM_SNAPALL:
+        for (i = 0; i < nic; i++)
+            snapshot(&ic[i]);
+        break;
+    case DM_CLEANUP:  clean_up(); break;
+    case DM_PUTAWAY:
+        for (i = 0; i < nic; i++)
+            if (ic[i].sel)
+                put_away(&ic[i]);
+        reload(TRUE);
+        break;
+    case DM_SELALL:
+        for (i = 0; i < nic; i++)
+            ic[i].sel = TRUE;
+        repaint_all();
+        break;
+    case DM_BROWSER:  gui_show(NULL); break;
+    case DM_EXECUTE:  execute_command(); break;
+    case DM_REDRAW:   repaint_all(); break;
+    case DM_UPDATE:   reload(TRUE); break;
+    case DM_ABOUT:
+        gui_message("About Zorro",
+                    "Zorro " ZORRO_VERSION " (" ZORRO_DATE ")\n"
+                    "File manager and desktop for AmigaOS 3.2");
+        break;
+    case DM_QUIT: {
+        struct EasyStruct es = { sizeof(es), 0, (UBYTE *)"Zorro",
+                                 (UBYTE *)"Close the Zorro desktop?\nWorkbench's own icons come back.",
+                                 (UBYTE *)"Close|Cancel" };
+        if (EasyRequest(zdesk, &es, NULL) == 1)
+            return FALSE;
+        break;
+    }
+    }
+    return TRUE;
+}
+
+/* ------------------------------------------------------------------ */
+/* mouse                                                               */
+
+/* outlines while dragging or lassoing, drawn and undrawn by XOR */
+static void draw_outlines(WORD dx, WORD dy)
+{
+    struct RastPort *rp = zdesk->RPort;
+    LONG i;
+    SetDrMd(rp, COMPLEMENT);
+    SetDrPt(rp, 0xCCCC);
+    if (lasso) {
+        WORD x0 = mx0 < mx1 ? mx0 : mx1, x1 = mx0 < mx1 ? mx1 : mx0;
+        WORD y0 = my0 < my1 ? my0 : my1, y1 = my0 < my1 ? my1 : my0;
+        Move(rp, x0, y0); Draw(rp, x1, y0); Draw(rp, x1, y1); Draw(rp, x0, y1); Draw(rp, x0, y0 + 1);
+    } else {
+        for (i = 0; i < nic; i++) {
+            WORD x0, y0, x1, y1;
+            if (!ic[i].sel)
+                continue;
+            x0 = ic[i].x + dx;
+            y0 = ic[i].y + dy;
+            x1 = x0 + ic[i].iw - 1;
+            y1 = y0 + ic[i].ih - 1;
+            Move(rp, x0, y0); Draw(rp, x1, y0); Draw(rp, x1, y1); Draw(rp, x0, y1); Draw(rp, x0, y0 + 1);
+        }
+    }
+    SetDrPt(rp, 0xFFFF);
+    SetDrMd(rp, JAM1);
+}
+
+static void mouse_down(WORD x, WORD y, UWORD qual, ULONG secs, ULONG mics)
+{
+    LONG h = hit(x, y);
+    BOOL shift = (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
+    BOOL dbl = h >= 0 && h == lclick && DoubleClick(lsecs, lmics, secs, mics);
+
+    lmb = TRUE;
+    mx0 = mx1 = x;
+    my0 = my1 = y;
+    presshit = h;
+    lsecs = secs;
+    lmics = mics;
+    lclick = dbl ? -1 : h;
+
+    if (h < 0) {
+        if (!shift)
+            select_none(-1);
+        lasso = TRUE;
+        draw_outlines(0, 0);
+        return;
+    }
+    if (shift) {
+        ic[h].sel = !ic[h].sel;
+        repaint_icon(&ic[h]);
+    } else if (!ic[h].sel) {
+        select_none(h);
+        ic[h].sel = TRUE;
+        repaint_icon(&ic[h]);
+    }
+    if (dbl) {
+        lmb = FALSE;
+        select_none(-1);
+        open_icon(&ic[h]);
+    }
+}
+
+static void mouse_move(WORD x, WORD y)
+{
+    if (!lmb)
+        return;
+    if (lasso) {
+        draw_outlines(0, 0);
+        mx1 = x;
+        my1 = y;
+        draw_outlines(0, 0);
+        return;
+    }
+    if (presshit < 0 || !ic[presshit].sel)
+        return;
+    if (!dragging) {
+        if (x - mx0 < DRAG_START && mx0 - x < DRAG_START && y - my0 < DRAG_START && my0 - y < DRAG_START)
+            return;
+        dragging = TRUE;
+    } else
+        draw_outlines(mx1 - mx0, my1 - my0);
+    mx1 = x;
+    my1 = y;
+    draw_outlines(mx1 - mx0, my1 - my0);
+}
+
+static void mouse_up(void)
+{
+    LONG i;
+    if (!lmb)
+        return;
+    lmb = FALSE;
+    if (lasso) {
+        struct Rectangle a;
+        draw_outlines(0, 0);
+        lasso = FALSE;
+        a.MinX = mx0 < mx1 ? mx0 : mx1; a.MaxX = mx0 < mx1 ? mx1 : mx0;
+        a.MinY = my0 < my1 ? my0 : my1; a.MaxY = my0 < my1 ? my1 : my0;
+        for (i = 0; i < nic; i++) {
+            struct Rectangle b;
+            icon_box(&ic[i], &b);
+            if (overlaps(&a, &b) && !ic[i].sel) {
+                ic[i].sel = TRUE;
+                repaint_icon(&ic[i]);
+            }
+        }
+        return;
+    }
+    if (dragging) {
+        WORD dx = mx1 - mx0, dy = my1 - my0;
+        draw_outlines(dx, dy);
+        dragging = FALSE;
+        for (i = 0; i < nic; i++) {
+            if (!ic[i].sel)
+                continue;
+            repaint_icon(&ic[i]);       /* where it was */
+            ic[i].x += dx;
+            ic[i].y += dy;
+            if (ic[i].x < 0) ic[i].x = 0;
+            if (ic[i].y < 0) ic[i].y = 0;
+            if (ic[i].x > zdesk->Width - ic[i].iw) ic[i].x = zdesk->Width - ic[i].iw;
+            if (ic[i].y > zdesk->Height - ic[i].ih - fonth - 2) ic[i].y = zdesk->Height - ic[i].ih - fonth - 2;
+            ic[i].hasxy = TRUE;
+        }
+        for (i = 0; i < nic; i++)
+            if (ic[i].sel)
+                repaint_icon(&ic[i]);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* public                                                              */
+
+BOOL desktop_open(void)
+{
+    if (zdesk)
+        return TRUE;
+    if (!zscr)
+        return FALSE;
+    zdesk = OpenWindowTags(NULL,
+        WA_PubScreen, (ULONG)zscr,
+        WA_Left, 0,
+        WA_Top, zscr->BarHeight + 1,
+        WA_Width, zscr->Width,
+        WA_Height, zscr->Height - zscr->BarHeight - 1,
+        WA_Backdrop, TRUE,
+        WA_Borderless, TRUE,
+        WA_SimpleRefresh, TRUE,
+        WA_NewLookMenus, TRUE,
+        WA_ReportMouse, TRUE,
+        WA_RMBTrap, FALSE,
+        WA_Activate, FALSE,
+        WA_ScreenTitle, (ULONG)"Zorro " ZORRO_VERSION " Desktop",
+        WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_MENUPICK |
+                  IDCMP_REFRESHWINDOW | IDCMP_DISKINSERTED | IDCMP_DISKREMOVED,
+        TAG_DONE);
+    if (!zdesk)
+        return FALSE;
+    if ((dvi = GetVisualInfo(zscr, TAG_DONE)) &&
+        (dmenus = CreateMenus(dnewmenu, GTMN_FrontPen, 0, TAG_DONE)) &&
+        LayoutMenus(dmenus, dvi, GTMN_NewLookMenus, TRUE, TAG_DONE))
+        SetMenuStrip(zdesk, dmenus);
+    load_font();
+    load_wallpaper();
+    reload(FALSE);
+    repaint_all();
+    DBG("desktop open: %d icons", nic);
+    return TRUE;
+}
+
+void desktop_close(void)
+{
+    LONG i;
+    if (!zdesk)
+        return;
+    ClearMenuStrip(zdesk);
+    CloseWindow(zdesk);
+    zdesk = NULL;
+    if (dmenus) FreeMenus(dmenus);
+    if (dvi) FreeVisualInfo(dvi);
+    dmenus = NULL;
+    dvi = NULL;
+    for (i = 0; i < nic; i++)
+        free_icon(&ic[i]);
+    if (ic) FreeVec(ic);
+    ic = NULL;
+    nic = 0;
+    if (wpobj) DisposeDTObject(wpobj);
+    wpobj = NULL;
+    wpbm = NULL;
+    if (wppat) FreeVec(wppat);
+    wppat = NULL;
+    if (dfont) CloseFont(dfont);
+    dfont = NULL;
+}
+
+ULONG desktop_sigmask(void)
+{
+    return zdesk ? 1UL << zdesk->UserPort->mp_SigBit : 0;
+}
+
+void desktop_update(void)
+{
+    if (zdesk)
+        reload(TRUE);
+}
+
+/* FALSE: the user closed the desktop */
+BOOL desktop_handle(void)
+{
+    struct IntuiMessage *im;
+    BOOL keep = TRUE;
+    if (!zdesk)
+        return TRUE;
+    while (keep && (im = (struct IntuiMessage *)GetMsg(zdesk->UserPort))) {
+        ULONG cl = im->Class, secs = im->Seconds, mics = im->Micros;
+        UWORD code = im->Code, qual = im->Qualifier;
+        WORD x = im->MouseX, y = im->MouseY;
+        ReplyMsg((struct Message *)im);
+        switch (cl) {
+        case IDCMP_REFRESHWINDOW:
+            handle_refresh();
+            break;
+        case IDCMP_MOUSEBUTTONS:
+            if (code == SELECTDOWN)
+                mouse_down(x, y, qual, secs, mics);
+            else if (code == SELECTUP)
+                mouse_up();
+            break;
+        case IDCMP_MOUSEMOVE:
+            mouse_move(x, y);
+            break;
+        case IDCMP_MENUPICK: {
+            UWORD num = code;
+            while (keep && num != MENUNULL && zdesk) {
+                struct MenuItem *it = ItemAddress(dmenus, num);
+                if (!it)
+                    break;
+                keep = menu_pick((ULONG)GTMENUITEM_USERDATA(it));
+                num = it->NextSelect;
+            }
+            break;
+        }
+        case IDCMP_RAWKEY:
+            if (code == 0x44 || code == 0x43)       /* Return, Enter */
+                open_selected();
+            else if (code == 0x45)                  /* Esc */
+                select_none(-1);
+            break;
+        case IDCMP_DISKINSERTED:
+        case IDCMP_DISKREMOVED:
+            reload(TRUE);
+            break;
+        }
+    }
+    return keep;
+}

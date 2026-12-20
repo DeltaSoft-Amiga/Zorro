@@ -22,6 +22,10 @@
 #include "fileops.h"
 #include "archive.h"
 #include "net.h"
+#include "desktop.h"
+
+#include <workbench/workbench.h>
+#include <proto/icon.h>
 
 static const char vers[] __attribute__((used)) =
     "$VER: Zorro " ZORRO_VERSION " (" ZORRO_DATE ") File manager for AmigaOS 3.2";
@@ -110,6 +114,7 @@ static void tick(void)
         ULONG h = places_volhash();
         if (volhash && h != volhash) {
             places_refresh();
+            desktop_update();
             for (i = 0; i < ZPANES; i++)
                 if (zpane[i].virt)
                     pane_refresh(&zpane[i], TRUE);
@@ -131,15 +136,89 @@ static void handle_notify(void)
     }
 }
 
-static void start_path(char *buf, ULONG len, BOOL *split)
+/* ------------------------------------------------------------------ */
+/* one desktop: a second Zorro started while the desktop runs hands its
+ * folder to it through this port and ends                             */
+
+#define FWD_PORT "ZORRO.DESKTOP"
+
+struct FwdMsg {
+    struct Message m;
+    char path[ZPATH_MAX];
+};
+
+static struct MsgPort *fwdport;
+
+static BOOL forward_to_desktop(const char *path, BOOL desk)
+{
+    struct MsgPort *reply, *port;
+    struct FwdMsg *fm;
+    BOOL done = FALSE;
+
+    if (!(reply = CreateMsgPort()))
+        return FALSE;
+    if (!(fm = AllocVec(sizeof(*fm), MEMF_PUBLIC | MEMF_CLEAR))) {
+        DeleteMsgPort(reply);
+        return FALSE;
+    }
+    fm->m.mn_ReplyPort = reply;
+    fm->m.mn_Length = sizeof(*fm);
+    xstrlcpy(fm->path, desk ? "" : path, sizeof(fm->path));
+    Forbid();
+    if ((port = FindPort((STRPTR)FWD_PORT))) {
+        PutMsg(port, &fm->m);
+        done = TRUE;
+    }
+    Permit();
+    if (done) {
+        WaitPort(reply);
+        GetMsg(reply);
+    }
+    FreeVec(fm);
+    DeleteMsgPort(reply);
+    return done;
+}
+
+static void handle_forward(BOOL drain)
+{
+    struct FwdMsg *fm;
+    while ((fm = (struct FwdMsg *)GetMsg(fwdport))) {
+        char path[ZPATH_MAX];
+        xstrlcpy(path, fm->path, sizeof(path));
+        ReplyMsg(&fm->m);
+        if (!drain)
+            gui_show(path[0] ? path : NULL);
+    }
+}
+
+/* DESKTOP in the program icon's tool types */
+static BOOL tooltype_desktop(struct WBArg *a)
+{
+    struct DiskObject *dob;
+    BPTR old;
+    BOOL on = FALSE;
+    if (!a->wa_Name)
+        return FALSE;
+    old = CurrentDir(a->wa_Lock);
+    if ((dob = GetDiskObject(a->wa_Name))) {
+        on = FindToolType((STRPTR *)dob->do_ToolTypes, (STRPTR)"DESKTOP") != NULL;
+        FreeDiskObject(dob);
+    }
+    CurrentDir(old);
+    return on;
+}
+
+static void start_path(char *buf, ULONG len, BOOL *split, BOOL *desk)
 {
     extern struct WBStartup *_WBenchMsg;
-    LONG args[2] = { 0, 0 };
+    LONG args[3] = { 0, 0, 0 };
     struct RDArgs *rd;
 
     buf[0] = 0;                         /* none given: the last folder */
     *split = FALSE;
+    *desk = FALSE;
     if (_WBenchMsg) {
+        *desk = tooltype_desktop(&_WBenchMsg->sm_ArgList[0]);
         /* a drawer dropped on Zorro's icon, or a project using it as tool */
         if (_WBenchMsg->sm_NumArgs > 1) {
             struct WBArg *a = &_WBenchMsg->sm_ArgList[1];
@@ -151,10 +230,11 @@ static void start_path(char *buf, ULONG len, BOOL *split)
         }
         return;
     }
-    if ((rd = ReadArgs((STRPTR)"PATH,SPLIT/S", args, NULL))) {
+    if ((rd = ReadArgs((STRPTR)"PATH,SPLIT/S,DESKTOP/S", args, NULL))) {
         if (args[0])
             xstrlcpy(buf, (char *)args[0], len);
         *split = args[1] != 0;
+        *desk = args[2] != 0;
         FreeArgs(rd);
     }
 }
@@ -162,7 +242,7 @@ static void start_path(char *buf, ULONG len, BOOL *split)
 int main(void)
 {
     char path[ZPATH_MAX];
-    BOOL split, run = TRUE;
+    BOOL split, desk, run = TRUE;
     int i, rc = 0;
 
     if (((struct Library *)IntuitionBase)->lib_Version < 47) {
@@ -170,8 +250,18 @@ int main(void)
         return 20;
     }
     DBG("--- start");
-    start_path(path, sizeof(path), &split);
-    DBG("path=%s", path);
+    start_path(path, sizeof(path), &split, &desk);
+    DBG("path=%s desk=%d", path, desk);
+    if (path[0] && !desk) {
+        /* a relative path means nothing to the other process */
+        BPTR lk = Lock((STRPTR)path, SHARED_LOCK);
+        if (lk) {
+            NameFromLock(lk, path, sizeof(path));
+            UnLock(lk);
+        }
+    }
+    if (forward_to_desktop(path, desk))
+        return 0;
     prefs_load();
 
     for (i = 0; i < ZPANES; i++) {
@@ -182,9 +272,20 @@ int main(void)
     }
     znotifyport = CreateMsgPort();
 
-    if (!timer_open() || !gui_open()) {
+    if (!timer_open() || !gui_open(!desk)) {
         rc = 20;
         goto out;
+    }
+    if (desk) {
+        if (!desktop_open()) {
+            rc = 20;
+            goto out;
+        }
+        if ((fwdport = CreateMsgPort())) {
+            fwdport->mp_Node.ln_Name = (char *)FWD_PORT;
+            fwdport->mp_Node.ln_Pri = 0;
+            AddPort(fwdport);
+        }
     }
     DBG("gui open");
     arexx_init();
@@ -213,7 +314,9 @@ int main(void)
         ULONG tsig = 1UL << tport->mp_SigBit;
         ULONG rsig = arexx_sigmask();
         ULONG fsig = fileops_sigmask();
-        ULONG sig = Wait(wsig | nsig | tsig | rsig | fsig | SIGBREAKF_CTRL_C);
+        ULONG dsig = desktop_sigmask();
+        ULONG psig = fwdport ? 1UL << fwdport->mp_SigBit : 0;
+        ULONG sig = Wait(wsig | nsig | tsig | rsig | fsig | dsig | psig | SIGBREAKF_CTRL_C);
 
         if (sig & SIGBREAKF_CTRL_C)
             break;
@@ -223,7 +326,21 @@ int main(void)
             handle_notify();
         if (sig & rsig)
             arexx_handle();
-        if (sig & wsig) {
+        if (sig & psig)
+            handle_forward(FALSE);
+        if ((sig & dsig) && !desktop_handle()) {
+            /* desktop closed: the file manager goes on if it is open */
+            desktop_close();
+            if (fwdport) {
+                RemPort(fwdport);
+                handle_forward(TRUE);
+                DeleteMsgPort(fwdport);
+                fwdport = NULL;
+            }
+            if (!zwin)
+                break;
+        }
+        if ((sig & wsig) && zwinobj) {
             ULONG result;
             UWORD code;
             while ((result = RA_HandleInput(zwinobj, &code)) != WMHI_LASTMSG) {
@@ -245,11 +362,18 @@ int main(void)
 
 out:
     DBG("exit");
+    if (fwdport) {
+        RemPort(fwdport);
+        handle_forward(TRUE);
+        DeleteMsgPort(fwdport);
+        fwdport = NULL;
+    }
     fileops_cleanup();
     gui_save_state();
     for (i = 0; i < ZPANES; i++)
         pane_free(&zpane[i]);
     arexx_free();
+    desktop_close();
     gui_close();
     grid_cleanup();
     preview_free();
