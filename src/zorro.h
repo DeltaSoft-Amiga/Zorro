@@ -28,7 +28,7 @@
 enum {
     KIND_DIR, KIND_FILE, KIND_TEXT, KIND_IMAGE, KIND_AUDIO, KIND_VIDEO,
     KIND_ARCHIVE, KIND_DISKIMAGE, KIND_EXEC, KIND_SCRIPT, KIND_LIBRARY,
-    KIND_FONT, KIND_DOCUMENT, KIND_INFO, KIND_LINKDIR,
+    KIND_FONT, KIND_DOCUMENT, KIND_INFO, KIND_LINKDIR, KIND_VOLUME,
     KIND_COUNT
 };
 
@@ -55,6 +55,7 @@ typedef struct ZEntry {
     UWORD  sortkey;             /* reserved */
     struct Node *lbnode;        /* listbrowser node (list view) */
     struct DiskObject *icon;    /* its .info, loaded by the icon view */
+    STRPTR target;              /* full path, in virtual views (Devices, Desktop) */
 } ZEntry;
 
 /* a directory listing */
@@ -101,10 +102,22 @@ typedef struct Pane {
     /* inside an archive: path is "<archive>/<inner>" for display */
     struct ZArc *arc;
     struct ZRemote *rem;        /* remote location (path is the URL) */
+    int      virt;              /* VIRT_xxx: a virtual view, not a folder */
     char     inner[ZPATH_MAX];
     /* volume information for the status bar */
     char     voltxt[64];
 } Pane;
+
+/* virtual views (virt.c) */
+enum { VIRT_NONE, VIRT_DEVICES, VIRT_DESKTOP };
+#define VIRT_DEVICES_PATH "devices://"
+#define VIRT_DESKTOP_PATH "desktop://"
+int  virt_kind(const char *path);
+LONG virt_list(int kind, ZListing *l);
+ZEntry *lst_new_entry(ZListing *l, const char *name, BOOL dir);
+BOOL lst_finish_entry(ZListing *l, ZEntry *e);
+void pane_entry_path(Pane *p, ZEntry *e, char *out, ULONG len);
+void entry_icon_path(Pane *p, ZEntry *e, char *out, ULONG len);
 
 /* split layout */
 enum { SPLIT_NONE, SPLIT_VERT, SPLIT_HORIZ };

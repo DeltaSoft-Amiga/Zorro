@@ -317,7 +317,7 @@ static void load(void)
     curpath[0] = 0;
     if (!e)
         goto show;
-    path_join(curpath, sizeof(curpath), p->path, e->name);
+    pane_entry_path(p, e, curpath, sizeof(curpath));
     info = *e;
     xstrlcpy(iname, e->name, sizeof(iname));
     xstrlcpy(icomment, e->comment ? (char *)e->comment : "", sizeof(icomment));
@@ -325,8 +325,12 @@ static void load(void)
     xstrlcpy(idate, e->datetxt, sizeof(idate));
     if (p->arc || p->rem)
         goto show;                      /* details only: no local file */
-    if (!(e->flags & ZEF_SNIFFED) && e->kind == KIND_FILE)
-        sniff_kind(&info, p->path);
+    if (!(e->flags & ZEF_SNIFFED) && e->kind == KIND_FILE) {
+        char d[ZPATH_MAX];
+        xstrlcpy(d, curpath, sizeof(d));
+        if (path_parent(d))
+            sniff_kind(&info, d);
+    }
 
     GetAttr(SPACE_AreaBox, zpreview, (ULONG *)&box);
     if (e->dtype < 0 && box) {
@@ -355,7 +359,7 @@ void preview_tick(void)
     p = &zpane[zactive];
     e = pane_cursor(p);
     if (e)
-        path_join(now, sizeof(now), p->path, e->name);
+        pane_entry_path(p, e, now, sizeof(now));
     else
         now[0] = 0;
     if (strcmp(now, wantpath)) {

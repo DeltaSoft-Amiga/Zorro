@@ -68,7 +68,7 @@ struct GridInst { int pane; };
 static const char *defname[KIND_COUNT] = {
     "drawer", "project", "ascii", "picture", "sound", "video",
     "archive", "adf", "tool", "script", "library",
-    "font", "pdf", "project", "drawer"
+    "font", "pdf", "project", "drawer", "disk"
 };
 static struct DiskObject *defobj[KIND_COUNT];
 static BOOL deftried[KIND_COUNT];
@@ -86,7 +86,7 @@ static struct DiskObject *default_icon(int kind)
                                    TAG_DONE);
         if (!defobj[kind]) {
             LONG t = (kind == KIND_DIR || kind == KIND_LINKDIR) ? WBDRAWER :
-                     kind == KIND_EXEC ? WBTOOL : WBPROJECT;
+                     kind == KIND_EXEC ? WBTOOL : kind == KIND_VOLUME ? WBDISK : WBPROJECT;
             defobj[kind] = GetIconTags(NULL,
                                        ICONGETA_GetDefaultType, t,
                                        ICONGETA_Screen, (ULONG)scr,
@@ -493,7 +493,7 @@ BOOL grid_idle(Pane *p)
             continue;
         e->flags |= ZEF_ICONTRIED;
         budget--;
-        path_join(path, sizeof(path), p->path, e->name);
+        entry_icon_path(p, e, path, sizeof(path));
         e->icon = GetIconTags((STRPTR)path,
                               ICONGETA_FailIfUnavailable, TRUE,
                               ICONGETA_Screen, (ULONG)zwin->WScreen,
