@@ -12,6 +12,8 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/utility.h>
+#include <proto/icon.h>
+#include <workbench/workbench.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -120,8 +122,24 @@ static void add_leftouts(ZListing *l, const char *vol)
             continue;
         /* ":Utilities/Clock" relative to the volume's root */
         snprintf(full, sizeof(full), "%s:%s", vol, line[0] == ':' ? line + 1 : line);
-        if (!(lk = Lock((STRPTR)full, SHARED_LOCK)))
+        if (!(lk = Lock((STRPTR)full, SHARED_LOCK))) {
+            /* Workbench shows a left-out icon even when the object behind
+             * it is gone: only the .info has to be there */
+            char inf[ZPATH_MAX + 8];
+            struct DiskObject *dob;
+            snprintf(inf, sizeof(inf), "%s.info", full);
+            if (quiet_exists(inf) && (dob = GetDiskObject((STRPTR)full))) {
+                BOOL dir = dob->do_Type == WBDRAWER || dob->do_Type == WBGARBAGE;
+                if ((e = lst_new_entry(l, path_file(full), dir))) {
+                    e->dtype = dir ? ST_USERDIR : ST_FILE;
+                    e->target = pool_strdup(l->pool, full);
+                    e->flags |= ZEF_HASINFO;
+                    lst_finish_entry(l, e);
+                }
+                FreeDiskObject(dob);
+            }
             continue;
+        }
         if (Examine(lk, &fib) && (e = lst_new_entry(l, path_file(full), fib.fib_DirEntryType > 0))) {
             e->dtype = fib.fib_DirEntryType;
             e->size = fib.fib_Size;
@@ -148,12 +166,31 @@ LONG virt_list(int kind, ZListing *l)
     if (!rem_listing_begin(l))
         return ERROR_NO_FREE_STORE;
     n = get_volumes(vols, MAX_VOLS);
+    {
+        /* the boot volume first, as on Workbench */
+        char sys[40];
+        BPTR lk = Lock((STRPTR)"SYS:", SHARED_LOCK);
+        if (lk && NameFromLock(lk, sys, sizeof(sys))) {
+            char *c = strchr(sys, ':');
+            if (c) *c = 0;
+            for (i = 1; i < n; i++)
+                if (!Stricmp((STRPTR)vols[i].name, (STRPTR)sys)) {
+                    struct Vol t = vols[i];
+                    memmove(&vols[1], &vols[0], i * sizeof(vols[0]));
+                    vols[0] = t;
+                    break;
+                }
+        }
+        if (lk) UnLock(lk);
+    }
     me->pr_WindowPtr = (APTR)-1;        /* no "insert volume" requesters */
-    for (i = 0; i < n; i++)
+    /* each volume followed by the icons left out on it, as Workbench
+     * lays them out */
+    for (i = 0; i < n; i++) {
         add_volume(l, &vols[i]);
-    if (kind == VIRT_DESKTOP)
-        for (i = 0; i < n; i++)
+        if (kind == VIRT_DESKTOP)
             add_leftouts(l, vols[i].name);
+    }
     me->pr_WindowPtr = oldwin;
     return 0;
 }
