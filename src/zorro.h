@@ -14,7 +14,7 @@
 #include <intuition/classusr.h>
 
 #define ZORRO_NAME     "Zorro"
-#define ZORRO_VERSION  "0.3"
+#define ZORRO_VERSION  "0.4"
 #define ZORRO_DATE     "21.12.2026"
 
 #define ZPATH_MAX      512
@@ -141,6 +141,7 @@ typedef struct ZPrefs {
     int  view[ZPANES], sort[ZPANES];
     BOOL rev[ZPANES];
     char path[ZPANES][ZPATH_MAX];
+    char theme[32];             /* icon theme, "" = Amiga icons */
 } ZPrefs;
 extern ZPrefs zprefs;
 void prefs_load(void);
@@ -184,6 +185,16 @@ void   icons_free(void);
 void   icon_draw(struct RastPort *rp, int icon, WORD x, WORD y);
 void   icon_draw_scaled(struct RastPort *rp, int icon, WORD x, WORD y, int scale);
 int    kind_icon(int kind);
+
+/* theme.c */
+extern char ztheme[32];
+struct DiskObject;
+struct DiskObject *theme_icon(const char *key);
+struct DiskObject *theme_for(int kind, struct DiskObject *own, const char *vol);
+const char *theme_volume_key(const char *vol);
+void   theme_set(const char *name);
+void   theme_free(void);
+int    theme_list(char names[][32], int max);
 
 /* grid.c (icon view) */
 BOOL   grid_init(void);

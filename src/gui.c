@@ -155,6 +155,16 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"as List      Ctrl+1", 0, 0, 0, (APTR)CMD_VIEW_LIST },
     {  NM_ITEM, (STRPTR)"as Icons     Ctrl+2", 0, 0, 0, (APTR)CMD_VIEW_ICONS },
+    {  NM_ITEM, (STRPTR)"Icon Theme",        0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"Amiga Icons",       0, CHECKIT, 0, (APTR)CMD_THEME0 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME1 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME2 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME3 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME4 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME5 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME6 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME7 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME8 },
     { NM_TITLE, (STRPTR)"Go",                0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Back",              0, 0, 0, (APTR)CMD_BACK },
     {  NM_ITEM, (STRPTR)"Forward",           0, 0, 0, (APTR)CMD_FWD },
@@ -188,6 +198,33 @@ static void fix_mutex(void)
     }
     for (i = 0; i < k; i++)
         v[i]->nm_MutualExclude = ((1 << pos[0]) | (1 << pos[1]) | (1 << pos[2])) & ~(1 << pos[i]);
+}
+
+/* the Icon Theme sub-menu: Amiga Icons and the themes found */
+static char themenames[8][32];
+static int nthemes;
+
+static void fix_themes(void)
+{
+    struct NewMenu *nm;
+    int k = 0;
+    nthemes = theme_list(themenames, 8);
+    for (nm = newmenu; nm->nm_Type != NM_END; nm++) {
+        ULONG c = (ULONG)nm->nm_UserData;
+        if (nm->nm_Type != NM_SUB || c < CMD_THEME0 || c > CMD_THEME8)
+            continue;
+        k = c - CMD_THEME0;
+        nm->nm_MutualExclude = 0x1FF & ~(1 << k);
+        nm->nm_Flags = CHECKIT | ((k == 0 && !ztheme[0]) ||
+                       (k > 0 && k <= nthemes && !Stricmp((STRPTR)ztheme, (STRPTR)themenames[k - 1])) ? CHECKED : 0);
+        if (k > 0) {
+            if (k <= nthemes) {
+                nm->nm_Label = (STRPTR)themenames[k - 1];
+                nm->nm_Type = NM_SUB;
+            } else
+                nm->nm_Type = NM_SUB | NM_IGNORE;
+        }
+    }
 }
 
 static struct MenuItem *find_item(ULONG cmd)
@@ -569,6 +606,7 @@ BOOL gui_open(BOOL show)
 
     measure_columns();
     fix_mutex();
+    fix_themes();
     if ((vi = GetVisualInfo(zscr, TAG_DONE)) &&
         (menus = CreateMenus(newmenu, GTMN_FrontPen, 0, TAG_DONE)))
         LayoutMenus(menus, vi, GTMN_NewLookMenus, TRUE, TAG_DONE);
@@ -828,6 +866,19 @@ BOOL gui_command(ULONG cmd)
     case CMD_SPLITV:     gui_set_split(SPLIT_VERT); break;
     case CMD_SPLITH:     gui_set_split(SPLIT_HORIZ); break;
     case CMD_VIEW_LIST:
+    case CMD_THEME0: case CMD_THEME1: case CMD_THEME2: case CMD_THEME3: case CMD_THEME4:
+    case CMD_THEME5: case CMD_THEME6: case CMD_THEME7: case CMD_THEME8: {
+        int k = cmd - CMD_THEME0, i;
+        if (k > nthemes)
+            break;
+        theme_set(k ? themenames[k - 1] : "");
+        for (i = 0; i < ZPANES; i++)
+            if (zpane[i].grid)
+                grid_redraw(&zpane[i]);
+        desktop_retheme();
+        prefs_save();
+        break;
+    }
     case CMD_VIEW_ICONS: {
         int v = cmd == CMD_VIEW_ICONS ? VIEW_ICONS : VIEW_LIST;
         if (p->view != v) {

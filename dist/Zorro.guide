@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 0.3 (21.12.2026)
+@$VER: Zorro.guide 0.4 (21.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 0.3@{ub}
+                    @{b}Zorro 0.4@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -12,6 +12,7 @@
    @{" Installation       " link Install}
    @{" Using Zorro        " link Using}
    @{" The desktop        " link Desktop}
+   @{" Icon themes        " link Themes}
    @{" Keyboard           " link Keys}
    @{" Archives and disks " link Archives}
    @{" FTP and SFTP       " link Network}
@@ -86,6 +87,22 @@ Disks and drawers open in Zorro's file manager window; programs and projects ope
 Workbench keeps running behind the desktop, so all programs work as before. Quit the desktop from its menu to see Workbench's own icons again.
 
 Zorro has to start before the programs that make AppIcons; the installer's WBStartup script takes care of that. AppIcons made while the desktop was not running appear when their programs are started again.
+@endnode
+
+@node Themes "Icon themes"
+@{b}Icon themes@{ub}
+
+View > Icon Theme switches between the Amiga icons and icon themes made from Linux desktops:
+
+  Adwaita   the icons of GNOME
+  Mint-Y    the icons of Linux Mint (Cinnamon)
+  Papirus   much used with XFCE and KDE
+
+A theme's images replace the default icons, and the icons of drawers, disks, the trashcan and documents, in the file manager and on the desktop. Programs keep the icons their authors drew.
+
+Themes are drawers of .info files in the "Themes" drawer next to Zorro, named after the freedesktop icon names (folder.info, drive-harddisk.info, text-x-generic.info...), so you can make or change them with any icon editor. tools/mktheme.py in Zorro's sources makes one from any Linux icon theme.
+
+The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file of each in the Themes drawer.
 @endnode
 
 @node Keys "Keyboard"
@@ -176,12 +193,14 @@ Example:
 
 Zorro remembers its window, the split, the view of each pane, sorting, the preview panel and the last folders in ENVARC:Zorro/Zorro.prefs. Delete that file to start afresh.
 
-Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
+Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP. The icon theme is kept as IconTheme.
 @endnode
 
 @node History "History"
 @{b}History@{ub}
 
+0.4 (21.12.2026)
+  - icon themes from Linux: Adwaita (GNOME), Mint-Y, Papirus
 0.3 (21.12.2026)
   - desktop mode: Workbench desktop with disks, left-out icons, AppIcons and Tools menu
   - Devices and Desktop views in the file manager

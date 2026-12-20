@@ -146,7 +146,18 @@ static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
     SetAPen(rp, pens[BACKGROUNDPEN]);
     RectFill(rp, x, y, x + CELL_W - 1, y + ch - 1);
 
-    dob = e->icon ? e->icon : default_icon(e->kind);
+    {
+        /* a theme's image first, then the own icon, then the default */
+        struct DiskObject *th = NULL;
+        if (ztheme[0]) {
+            char vol[40];
+            vol[0] = 0;
+            if (e->kind == KIND_VOLUME && e->target)
+                xstrlcpy(vol, e->target, sizeof(vol));
+            th = theme_for(e->kind, e->icon, vol[0] ? vol : NULL);
+        }
+        dob = th ? th : e->icon ? e->icon : default_icon(e->kind);
+    }
     if (dob && GetIconRectangle(rp, dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
         WORD iw = r.MaxX - r.MinX + 1, ih = r.MaxY - r.MinY + 1;
         WORD ix = x + (CELL_W - iw) / 2, iy = y + 2 + (ih < ICON_H ? ICON_H - ih : 0);

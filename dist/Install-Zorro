@@ -1,4 +1,4 @@
-; $VER: Install-Zorro 0.3 (21.12.2026)
+; $VER: Install-Zorro 0.4 (21.12.2026)
 ; Installer script for Zorro, a file manager for AmigaOS 3.2+
 
 (set @app-name "Zorro")
@@ -6,7 +6,7 @@
 (if (< (/ (getversion "intuition.library" (resident)) 65536) 47)
     (abort "Zorro needs AmigaOS 3.2 or newer."))
 
-(welcome "Welcome to the installation of Zorro 0.3, a modern file manager and desktop for AmigaOS 3.2.")
+(welcome "Welcome to the installation of Zorro 0.4, a modern file manager and desktop for AmigaOS 3.2.")
 
 (set #dest
     (askdir
@@ -65,7 +65,37 @@
             (delete "SYS:WBStartup/Zorro.info" (optional "force"))
         )))
 
+(copyfiles
+    (prompt "Copying the icon themes")
+    (help @copyfiles-help)
+    (source "Themes")
+    (dest (tackon #dest "Themes"))
+    (all))
+
+(set #theme
+    (askchoice
+        (prompt "Which icons should Zorro show?\n(View > Icon Theme changes it later)")
+        (help "The icon themes are made from Linux desktops: Adwaita is GNOME's, Mint-Y Linux Mint's (Cinnamon), Papirus is much used with XFCE and KDE. Their images replace the icons of drawers, disks and documents; programs keep their own icons.")
+        (choices "Amiga icons" "Adwaita (GNOME)" "Mint-Y (Cinnamon)" "Papirus (XFCE, KDE)")
+        (default 0)))
+(set #themename (select #theme "" "Adwaita" "Mint-Y" "Papirus"))
+
 (makedir "ENVARC:Zorro" (safe))
+(makedir "ENV:Zorro" (safe))
+; the choice goes after the settings there are; a later line wins
+(if (exists "ENVARC:Zorro/Zorro.prefs")
+    (
+        (copyfiles (source "ENVARC:Zorro/Zorro.prefs") (dest "T:") (newname "Zorro.prefs.old"))
+        (textfile
+            (dest "ENVARC:Zorro/Zorro.prefs")
+            (include "T:Zorro.prefs.old")
+            (append (cat "IconTheme=" #themename "\n")))
+        (delete "T:Zorro.prefs.old")
+    )
+    (textfile
+        (dest "ENVARC:Zorro/Zorro.prefs")
+        (append (cat "# Zorro settings\nIconTheme=" #themename "\n"))))
+(copyfiles (source "ENVARC:Zorro/Zorro.prefs") (dest "ENV:Zorro"))
 (makedir "ENVARC:Zorro/ssh" (safe))
 
 (set #notes "")

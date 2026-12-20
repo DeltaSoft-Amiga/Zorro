@@ -39,7 +39,9 @@ static const char *cmd_names[CMD_COUNT] = {
     "COPY", "CUT", "PASTE", "DELETE", "RENAME", "MKDIR",
     "COPYOTHER", "MOVEOTHER", "ABORT", "PREVIEW",
     "EXTRACT", "COMPRESS", "OPENWB", "CONNECT",
-    "VIEWLIST", "VIEWICONS"
+    "VIEWLIST", "VIEWICONS",
+    "THEME0", "THEME1", "THEME2", "THEME3", "THEME4",
+    "THEME5", "THEME6", "THEME7", "THEME8"
 };
 
 ULONG cmd_from_name(const char *name)

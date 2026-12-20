@@ -1,0 +1,40 @@
+#!/bin/sh
+# release.sh - build release/Zorro-<version>.lha: the program, the manual,
+# the installer and the icon themes. The theme .info files and the LhA
+# archive are made inside the Zorro-Test emulator (it must be running, see
+# ~/Amiga/tools/amictl.py), as only icon.library and C:LhA write them right.
+set -e
+cd "$(dirname "$0")/.."
+V=$(sed -n 's/^#define ZORRO_VERSION *"\(.*\)"/\1/p' src/zorro.h)
+PY="$HOME/Amiga/tools/venv/bin/python"
+AMIRUN="$HOME/Amiga/tools/amirun.sh"
+W=/home/blackman/FS-UAE/Zorro-Test/Work
+THEMES="Adwaita Mint-Y Papirus"
+SIZE=48
+
+make clean >/dev/null && make >/dev/null
+mkdir -p build/themes release
+for t in $THEMES; do
+    [ -f build/themes/$t-$SIZE.ztb ] || $PY -I tools/mktheme.py $t $SIZE build/themes/$t-$SIZE.ztb >/dev/null
+done
+
+P=$W/pkg/Zorro-$V
+rm -rf $W/pkg && mkdir -p $P/Themes
+cp Zorro dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zorro \
+   dist/Install-Zorro.info dist/Zorro-Startup.info $P/
+cp tools/amiga/zmktheme $W/zmktheme
+cmds=""
+for t in $THEMES; do
+    cp build/themes/$t-$SIZE.ztb $W/pkg/
+    pkg=$(dpkg -S /usr/share/icons/$t/index.theme | cut -d: -f1)
+    { echo "The $t icon theme, converted for Zorro (${SIZE}x${SIZE}, 256 colours) from"
+      echo "the Linux package $pkg. Its licence:"; echo
+      cat /usr/share/doc/$pkg/copyright; } > $P/Themes/$t.license
+    cmds="$cmds|Work:zmktheme Work:pkg/$t-$SIZE.ztb Work:pkg/Zorro-$V/Themes/$t"
+done
+IFS='|'
+AMIRUN_TIMEOUT=300 $AMIRUN $cmds 'Delete >NIL: Work:pkg/#?.ztb' 'CD Work:pkg' \
+    "Delete >NIL: Work:Zorro-$V.lha" "C:LhA -r -a -q a Work:Zorro-$V.lha Zorro-$V" "C:LhA -q t Work:Zorro-$V.lha"
+unset IFS
+cp $W/Zorro-$V.lha release/
+ls -l release/Zorro-$V.lha
