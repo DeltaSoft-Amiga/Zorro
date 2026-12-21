@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 0.6 (21.12.2026)
+@$VER: Zorro.guide 0.7 (21.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 0.6@{ub}
+                    @{b}Zorro 0.7@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -63,7 +63,9 @@ Double-click a folder to open it, a file to open it with its Workbench tool (Shi
 
 The toolbar has Back, Forward, Parent, System and Reload; on the right the split, list, icon and "show .info files" buttons.
 
-@{b}Split view@{ub}: F3 splits and unsplits; Ctrl+F3 switches between side by side and top/bottom. Tab moves to the other pane. Shift+F5 copies and Shift+F6 moves the selection to the other pane.
+@{b}Split view@{ub}: F3 splits and unsplits; Ctrl+F3 switches between side by side and top/bottom. Tab moves to the other pane. Shift+F5 copies and Shift+F6 moves the selection to the other pane. The active pane has the coloured title; a click anywhere in a pane makes it active, and Places, the location field and the toolbar work on it.
+
+@{b}Drag and drop@{ub}: drag selected files sideways out of the list (or any way in the icon view) and let them go over the other pane, a folder in either pane, another Zorro window, a disk or drawer on the desktop, or a program's AppWindow. They are copied; hold Shift when you let go to move them. The right mouse button cancels.
 
 @{b}Preview@{ub} (Ctrl+P) shows the details of the file under the cursor, pictures (through datatypes, scaled) and the start of text files.
 
@@ -213,6 +215,11 @@ Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
 @node History "History"
 @{b}History@{ub}
 
+0.7 (21.12.2026)
+  - drag and drop of files between panes, folders, windows and the desktop
+  - the active pane is clearly marked, and a click on its empty space
+    makes it active
+  - a new window opens quietly when its last folder is gone
 0.6 (21.12.2026)
   - SMB 2/3: Windows shares, Samba and NAS (smb://)
   - FTP/SFTP/SMB: names in Greek and other non-Latin-1 scripts work

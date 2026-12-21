@@ -280,6 +280,18 @@ void pane_grid_click(Pane *p)
     UWORD qual;
     BOOL dbl;
     LONG idx = grid_last_click(p, &qual, &dbl);
+    if (grid_dragging(p)) {
+        /* dragging an icon that was not selected takes it alone */
+        if (idx >= 0 && idx < node_count(p) && !node_selected(node_at(p, idx))) {
+            if (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT | IEQUALIFIER_CONTROL)) {
+                SetListBrowserNodeAttrs(node_at(p, idx), LBNA_Selected, TRUE, TAG_DONE);
+                p->cursor = idx;
+                grid_redraw(p);
+            } else
+                select_only(p, idx);
+        }
+        return;
+    }
     if (idx < 0 || idx >= node_count(p)) {
         if (!(qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)))
             pane_select_all(p, FALSE);

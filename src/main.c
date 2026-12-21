@@ -412,6 +412,7 @@ out:
     wbp_remove();
     gui_close();
     grid_cleanup();
+    dnd_cleanup();
     theme_free();
     preview_free();
     places_free();

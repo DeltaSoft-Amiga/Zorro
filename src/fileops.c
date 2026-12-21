@@ -1081,6 +1081,30 @@ void fileops_copy_to_other(Pane *p, BOOL move)
         job_start(j);
 }
 
+/* the selected entries of p dragged into dest */
+void fileops_drop(Pane *p, const char *dest, BOOL move)
+{
+    ULONG n;
+    char **v;
+    ZJob *j;
+    if (!(v = collect_selected(p, &n)) || !n) {
+        free_paths(v, 0);
+        return;
+    }
+    if ((j = job_new(move ? OP_MOVE : OP_COPY, v, n, dest)))
+        job_start(j);
+}
+
+char **fileops_selected(Pane *p, ULONG *n)
+{
+    return collect_selected(p, n);
+}
+
+void fileops_free_paths(char **v, ULONG n)
+{
+    free_paths(v, n);
+}
+
 /* copy or move the given paths into a folder (drops from the desktop) */
 void fileops_transfer(const char **paths, ULONG n, const char *dest, BOOL move)
 {

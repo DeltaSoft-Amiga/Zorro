@@ -11,6 +11,7 @@ void  desktop_update(void);     /* volumes or left-out icons changed */
 void  desktop_apps_changed(void);
 void  desktop_tick(void);       /* about once a second */
 void  desktop_retheme(void);     /* the icon theme changed */
-void  desktop_leave_out(const char **paths, ULONG n);   /* put icons on the desktop */
+void  desktop_leave_out(const char **paths, ULONG n);
+void  desktop_drop(const char **v, ULONG n, WORD sx, WORD sy, BOOL move);   /* put icons on the desktop */
 
 #endif
