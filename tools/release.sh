@@ -16,6 +16,7 @@ make clean >/dev/null && make >/dev/null
 mkdir -p build/themes release
 for t in $THEMES; do
     [ -f build/themes/$t-$SIZE.ztb ] || $PY -I tools/mktheme.py $t $SIZE build/themes/$t-$SIZE.ztb >/dev/null
+    [ -f build/themes/$t-16.ztb ] || $PY -I tools/mktheme.py $t 16 build/themes/$t-16.ztb >/dev/null
 done
 
 P=$W/pkg/Zorro-$V
@@ -25,12 +26,12 @@ cp Zorro dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zor
 cp tools/amiga/zmktheme $W/zmktheme
 cmds=""
 for t in $THEMES; do
-    cp build/themes/$t-$SIZE.ztb $W/pkg/
+    cp build/themes/$t-$SIZE.ztb build/themes/$t-16.ztb $W/pkg/
     pkg=$(dpkg -S /usr/share/icons/$t/index.theme | cut -d: -f1)
-    { echo "The $t icon theme, converted for Zorro (${SIZE}x${SIZE}, 256 colours) from"
+    { echo "The $t icon theme, converted for Zorro (${SIZE}x${SIZE} and 16x16, 256 colours) from"
       echo "the Linux package $pkg. Its licence:"; echo
       cat /usr/share/doc/$pkg/copyright; } > $P/Themes/$t.license
-    cmds="$cmds|Work:zmktheme Work:pkg/$t-$SIZE.ztb Work:pkg/Zorro-$V/Themes/$t"
+    cmds="$cmds|Work:zmktheme Work:pkg/$t-$SIZE.ztb Work:pkg/Zorro-$V/Themes/$t|Work:zmktheme Work:pkg/$t-16.ztb Work:pkg/Zorro-$V/Themes/$t/16"
 done
 IFS='|'
 AMIRUN_TIMEOUT=300 $AMIRUN $cmds 'Delete >NIL: Work:pkg/#?.ztb' 'CD Work:pkg' \

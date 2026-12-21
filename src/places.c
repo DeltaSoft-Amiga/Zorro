@@ -49,10 +49,20 @@ static ULONG place_render(struct Hook *h, struct Node *node, struct LBDrawMsg *m
         return LBCB_UNKNOWN;
     GetListBrowserNodeAttrs(node, LBNA_UserData, (ULONG)&pl, TAG_DONE);
     if (pl && pl->icon >= 0) {
+        WORD x = b->MinX + ((b->MaxX - b->MinX + 1) - 16) / 2;
+        WORD y = b->MinY + ((b->MaxY - b->MinY + 1) - 16) / 2;
+        const char *key = zi_theme_key(pl->icon);
+        LONG l = strlen(pl->path);
         SetDrMd(msg->lbdm_RastPort, JAM1);
-        icon_draw(msg->lbdm_RastPort, pl->icon,
-                  b->MinX + ((b->MaxX - b->MinX + 1) - 16) / 2,
-                  b->MinY + ((b->MaxY - b->MinY + 1) - 16) / 2);
+        if (ztheme[0]) {
+            if ((pl->icon == ZI_DRIVE || pl->icon == ZI_FLOPPY || pl->icon == ZI_RAM) &&
+                l && pl->path[l - 1] == ':')
+                key = theme_volume_key(pl->path);
+            else if (!strcmp(pl->path, VIRT_DESKTOP_PATH))
+                key = "user-desktop";
+        }
+        if (!theme_draw16(msg->lbdm_RastPort, key, x, y))
+            icon_draw(msg->lbdm_RastPort, pl->icon, x, y);
     }
     return LBCB_OK;
 }

@@ -32,11 +32,12 @@ static const char *keys[] = {
     "package-x-generic", "application-x-cd-image", "application-x-executable",
     "text-x-script", "application-x-sharedlib", "font-x-generic",
     "x-office-document", "application-pdf", "user-home", "computer", "folder-remote",
+    "text-html", "user-desktop",
     NULL
 };
 #define NKEYS (sizeof(keys) / sizeof(keys[0]) - 1)
-static struct DiskObject *tobj[NKEYS];
-static BOOL ttried[NKEYS];
+static struct DiskObject *tobj[2][NKEYS];    /* [0] big, [1] 16 px */
+static BOOL ttried[2][NKEYS];
 
 /* the theme's image for a kind of file */
 static const char *kind_key(int kind)
@@ -59,25 +60,41 @@ static const char *kind_key(int kind)
     }
 }
 
-struct DiskObject *theme_icon(const char *key)
+static struct DiskObject *load_key(const char *key, int small)
 {
     int i;
     if (!ztheme[0] || !key)
         return NULL;
     for (i = 0; keys[i]; i++)
         if (!strcmp(keys[i], key)) {
-            if (!ttried[i]) {
+            if (!ttried[small][i]) {
                 char path[96];
-                ttried[i] = TRUE;
-                snprintf(path, sizeof(path), "PROGDIR:Themes/%s/%s", ztheme, key);
-                tobj[i] = GetIconTags((STRPTR)path,
-                                      ICONGETA_FailIfUnavailable, TRUE,
-                                      ICONGETA_Screen, (ULONG)zscr,
-                                      TAG_DONE);
+                ttried[small][i] = TRUE;
+                snprintf(path, sizeof(path), "PROGDIR:Themes/%s/%s%s", ztheme, small ? "16/" : "", key);
+                tobj[small][i] = GetIconTags((STRPTR)path,
+                                             ICONGETA_FailIfUnavailable, TRUE,
+                                             ICONGETA_Screen, (ULONG)zscr,
+                                             TAG_DONE);
             }
-            return tobj[i];
+            return tobj[small][i];
         }
     return NULL;
+}
+
+struct DiskObject *theme_icon(const char *key)
+{
+    return load_key(key, 0);
+}
+
+/* the theme's 16 px image (lists, sidebar) */
+struct DiskObject *theme_icon16(const char *key)
+{
+    return load_key(key, 1);
+}
+
+const char *theme_kind_key(int kind)
+{
+    return kind_key(kind);
 }
 
 /* the kind of drive behind a volume: "media-floppy" for DF0: ... */
@@ -154,13 +171,14 @@ struct DiskObject *theme_for(int kind, struct DiskObject *own, const char *vol)
 
 void theme_free(void)
 {
-    int i;
-    for (i = 0; i < (int)NKEYS; i++) {
-        if (tobj[i])
-            FreeDiskObject(tobj[i]);
-        tobj[i] = NULL;
-        ttried[i] = FALSE;
-    }
+    int i, s;
+    for (s = 0; s < 2; s++)
+        for (i = 0; i < (int)NKEYS; i++) {
+            if (tobj[s][i])
+                FreeDiskObject(tobj[s][i]);
+            tobj[s][i] = NULL;
+            ttried[s][i] = FALSE;
+        }
 }
 
 void theme_set(const char *name)
