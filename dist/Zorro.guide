@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 0.4 (21.12.2026)
+@$VER: Zorro.guide 0.5 (21.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 0.4@{ub}
+                    @{b}Zorro 0.5@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -66,6 +66,10 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 
 @{b}Preview@{ub} (Ctrl+P) shows the details of the file under the cursor, pictures (through datatypes, scaled) and the start of text files.
 
+@{b}Windows@{ub}: Project > New Window opens another window on the same folder; each window has its own panes, view and preview. Closing a window closes only it; Zorro ends with the last one (unless the desktop runs).
+
+@{b}Leave Out on Desktop@{ub} (Project menu) puts the selected files and drawers on the desktop, as Workbench's Leave Out does; Put Away on the desktop takes them back.
+
 @{b}Bookmarks@{ub}: one path or address per line in ENVARC:Zorro/Bookmarks.
 @endnode
 
@@ -78,11 +82,13 @@ Started with DESKTOP (Shell argument or tool type), Zorro takes over the Workben
   - the icons programs put on Workbench (AppIcons, such as BenchTrash)
   - the Tools menu of the programs (AppMenuItems)
 
-Disks and drawers open in Zorro's file manager window; programs and projects open as on Workbench. Closing the file manager window only hides it; Amiga+N on the desktop opens it again, and starting Zorro again (from its icon or a Shell) opens a folder in the running Zorro.
+Disks and drawers open in file manager windows, one for each, as on Workbench (a drawer that is open already comes to the front); programs and projects open as on Workbench. Amiga+N on the desktop opens a window, and starting Zorro again (from its icon or a Shell) opens a folder in the running Zorro.
 
 @{b}Mouse@{ub}: click and Shift+click select, drag on the empty desktop draws a lasso, drag icons to move them. Let icons go over a disk or drawer to copy them there, over the file manager window to copy them into its folder, over an AppIcon or a program's window to hand them to it, over a program's icon to start it with them.
 
-@{b}Menus@{ub}: Desktop (File Manager, Execute Command, Redraw, Update, Quit Desktop), Window (Select Contents, Clean Up, Snapshot All), Icons (Open, Information, Snapshot, Put Away) and Tools.
+@{b}Menus@{ub}: Desktop (File Manager, Execute Command, Redraw, Update, Quit Desktop), Window (Select Contents, Clean Up, Snapshot All), Icons (Open, Information, Snapshot, Put Away, Format Disk, Empty Trash) and Tools.
+
+@{b}Format Disk@{ub} starts SYS:System/Format with the selected disk. @{b}Empty Trash@{ub} deletes what is in a selected trashcan (a left-out Trashcan drawer); BenchTrash empties itself from its own menu.
 
 Workbench keeps running behind the desktop, so all programs work as before. Quit the desktop from its menu to see Workbench's own icons again.
 
@@ -98,7 +104,7 @@ View > Icon Theme switches between the Amiga icons and icon themes made from Lin
   Mint-Y    the icons of Linux Mint (Cinnamon)
   Papirus   much used with XFCE and KDE
 
-A theme's images replace the default icons, and the icons of drawers, disks, the trashcan and documents, in the file manager and on the desktop. Programs keep the icons their authors drew.
+A theme's images replace the default icons, and the icons of drawers, disks, the trashcan and documents, in the file manager (icons, list and places) and on the desktop. Programs keep the icons their authors drew.
 
 Themes are drawers of .info files in the "Themes" drawer next to Zorro, named after the freedesktop icon names (folder.info, drive-harddisk.info, text-x-generic.info...), so you can make or change them with any icon editor. tools/mktheme.py in Zorro's sources makes one from any Linux icon theme.
 
@@ -170,13 +176,16 @@ Port: ZORRO
                       ORIENT, VIEWLIST, VIEWICONS, PREVIEW, BACK,
                       FORWARD, PARENT, HOME, SWITCH, SELALL, SELNONE,
                       SORTNAME, SORTSIZE, SORTTYPE, SORTDATE, CONNECT,
-                      OPENWB, TOGGLEINFO, ABORT, ABOUT, CLOSE, QUIT
+                      OPENWB, TOGGLEINFO, LEAVEOUT, NEWWINDOW,
+                      THEME0..THEME8, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
   STATUS              returns the status bar text
   COUNT PANE/N        returns the number of entries
   SELECT NAME/A       moves the cursor to a name (quote it: 'SELECT x')
   ERROR               returns the last error of GO
   ACTIVATE            brings the window to front
+
+Commands work on the window used last.
   QUIT
 
 Example:
@@ -199,6 +208,11 @@ Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
 @node History "History"
 @{b}History@{ub}
 
+0.5 (21.12.2026)
+  - several file manager windows; the desktop opens one per drawer
+  - theme icons in the list view and places too
+  - Leave Out on Desktop, Format Disk, Empty Trash
+  - fixed: View > as List (Ctrl+1) changed the icon theme
 0.4 (21.12.2026)
   - icon themes from Linux: Adwaita (GNOME), Mint-Y, Papirus
 0.3 (21.12.2026)
