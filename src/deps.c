@@ -22,36 +22,37 @@ static const struct {
 } dep[DEP_COUNT] = {
     { "A TCP/IP stack (bsdsocket.library)",
       "FTP, SFTP and SMB (network folders)",
-      "Install and start a TCP/IP stack: Roadshow (recommended,\n"
-      "www.roadshow-amiga.com), AmiTCP or Miami. The stack must be\n"
-      "running (online) when you connect.",
-      "TCP/IP stack: FTP, SFTP, SMB" },
+      "AmigaOS 3.2 has none of its own. Install and start one:\n"
+      "Roadshow (recommended, www.roadshow-amiga.com), AmiTCP or\n"
+      "Miami. It must be running (online) when you connect.",
+      "TCP/IP stack: FTP, SFTP, SMB (Roadshow, AmiTCP...)" },
     { "AmiSSL 5 (amisslmaster.library)",
       "SFTP (its encryption)",
       "Get AmiSSL 5 for AmigaOS 3 from Aminet (search \"AmiSSL\")\n"
       "or github.com/jens-maus/amissl, run its installer and try again.",
-      "AmiSSL 5: SFTP" },
+      "AmiSSL 5: SFTP (Aminet util/libs/AmiSSL-v5-OS3)" },
     { "XAD (xadmaster.library 12+)",
       "opening archives (LhA, Zip, RAR, 7-Zip...) and disk images\n"
       "like folders, and Extract",
       "Get xadmaster from Aminet (search \"xadmaster\"), copy\n"
       "xadmaster.library to LIBS: and its clients to LIBS:xad.",
-      "XAD: open archives and disk images" },
-    { "DAControl (C:DAControl)",
+      "XAD: open archives (Aminet util/arc/xadmaster)" },
+    { "DAControl (C:DAControl, DEVS:trackfile.device)",
       "mounting ADF and HDF disk images as disks",
-      "It comes with AmigaOS 3.2: copy C:DAControl back from the\n"
-      "3.2 Workbench disk. Without it, images open with XAD.",
-      "DAControl: mount ADF/HDF images" },
+      "AmigaOS 3.2 installs both (from its DiskDoctor disk). If they\n"
+      "were removed, copy C/DAControl and Devs/trackfile.device back\n"
+      "from that disk or the 3.2 CD. Without them, images open with XAD.",
+      "DAControl: mount disk images (AmigaOS 3.2)" },
     { "LhA (C:LhA)",
       "Compress... to .lha archives",
       "Get LhA from Aminet (util/arc/lha.run), run it and copy the\n"
       "LhA program for your CPU to C:LhA.",
-      "LhA: make .lha archives" },
+      "LhA: make .lha archives (Aminet util/arc/lha)" },
     { "Zip (C:Zip)",
       "Compress... to .zip archives",
       "Get Info-ZIP Zip from Aminet (search \"zip\" in util/arc) and\n"
       "copy the zip program to C:Zip.",
-      "Zip: make .zip archives" },
+      "Zip: make .zip archives (Aminet util/arc)" },
 };
 
 static BOOL have_lib(const char *name, LONG ver)
@@ -78,7 +79,7 @@ BOOL deps_have(int d)
     case DEP_TCPIP:     return have_lib("bsdsocket.library", 4);
     case DEP_AMISSL:    return have_lib("amisslmaster.library", 5);
     case DEP_XAD:       return have_lib("xadmaster.library", 12);
-    case DEP_DACONTROL: return have_file("C:DAControl");
+    case DEP_DACONTROL: return have_file("C:DAControl") && have_file("DEVS:trackfile.device");
     case DEP_LHA:       return have_file("C:LhA");
     case DEP_ZIP:       return have_file("C:Zip");
     }
@@ -119,8 +120,8 @@ void deps_report(void)
     }
     if (len < (int)sizeof(msg) - 1)
         snprintf(msg + len, sizeof(msg) - len, miss ?
-                 "\nZorro works without them; use a feature to see\n"
-                 "where to get what it needs." :
+                 "\nZorro works without the missing ones; only the\n"
+                 "features named need them." :
                  "\nEverything is installed.");
     gui_message("Zorro - Requirements", msg);
 }

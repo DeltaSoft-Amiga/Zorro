@@ -1,0 +1,22 @@
+[fs-uae]
+# Zorro test machine with a PLAIN AmigaOS 3.2 (from the 3.2 CD's ADFs, as the
+# installer puts them) and no add-ons: A1200, 68020, 2 MB chip + 8 MB fast,
+# native AGA screen, no RTG, no TCP/IP,
+# no MagicMenu. Shares Work: with Zorro-Test so the test tools work unchanged.
+amiga_model = A1200
+cpu = 68020
+fast_memory = 8192
+jit_compiler = 0
+kickstart_file = /home/blackman/FS-UAE/kickstart/Kickstart v3.1 rev 40.68 (1993)(Commodore)(A1200).rom
+hard_drive_0 = /home/blackman/FS-UAE/Zorro-Clean/SYS
+hard_drive_0_label = Workbench
+hard_drive_1 = /home/blackman/FS-UAE/Zorro-Test/Work
+hard_drive_1_label = Work
+fullscreen = 0
+window_width = 1280
+window_height = 720
+initial_input_grab = 0
+automatic_input_grab = 0
+joystick_port_0 = mouse
+joystick_port_1 = none
+title = Zorro-Test (plain 3.2)
