@@ -181,6 +181,17 @@ def to_indexed(im, matte):
     return data, pal, used
 
 
+def grey(im):
+    """an icon in shades of one colour (the symbolic, panel style)"""
+    sat = []
+    px = im.tobytes()
+    for i in range(0, len(px), 4):
+        r, g, b, a = px[i:i + 4]
+        if a > 128:
+            sat.append(max(r, g, b) - min(r, g, b))
+    return not sat or sum(sat) / len(sat) < 25
+
+
 def selected(pal):
     """the selected look: darker and a little blue"""
     out = []
@@ -215,6 +226,20 @@ def main():
             print("  missing: %s" % key)
             continue
         im = load(f, args.size)
+        if args.size < 32 and grey(im):
+            # some themes draw small places and devices in one colour, for
+            # panels; the big coloured one, scaled down, fits Zorro better
+            for n in names:
+                g = None
+                for t in themes:
+                    g = t.find(n, 48)
+                    if g:
+                        break
+                if g:
+                    big = load(g, 48).resize((args.size, args.size), Image.LANCZOS)
+                    if not grey(big):
+                        im, f = big, g
+                    break
         data, pal, n = to_indexed(im, matte)
         entries.append((key, wbtype, im.width, im.height, n, pal, data, selected(pal)))
         print("  %-26s %s (%d colours)" % (key, os.path.relpath(f, "/usr/share/icons"), n))

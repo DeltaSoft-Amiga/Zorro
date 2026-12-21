@@ -20,6 +20,9 @@
 #include <proto/intuition.h>
 #include <proto/utility.h>
 #include <proto/listbrowser.h>
+#include <proto/icon.h>
+#include <workbench/icon.h>
+#include <workbench/workbench.h>
 #include <clib/alib_protos.h>
 
 #include "zorro.h"
@@ -112,6 +115,53 @@ static void icon_draw_mono(struct RastPort *rp, int icon, WORD x, WORD y, LONG p
 /* ------------------------------------------------------------------ */
 /* listbrowser render hook: column 0 of every row                      */
 
+/* the theme name of one of Zorro's own small icons */
+const char *zi_theme_key(int zi)
+{
+    switch (zi) {
+    case ZI_FOLDER: case ZI_FOLDER_LINK: case ZI_BOOKMARK: return "folder";
+    case ZI_TEXT:     return "text-x-generic";
+    case ZI_IMAGE:    case ZI_INFO: return "image-x-generic";
+    case ZI_AUDIO:    return "audio-x-generic";
+    case ZI_VIDEO:    return "video-x-generic";
+    case ZI_ARCHIVE:  return "package-x-generic";
+    case ZI_DISK:     return "application-x-cd-image";
+    case ZI_EXEC:     return "application-x-executable";
+    case ZI_SCRIPT:   return "text-x-script";
+    case ZI_LIBRARY:  return "application-x-sharedlib";
+    case ZI_FONT:     return "font-x-generic";
+    case ZI_DOCUMENT: return "x-office-document";
+    case ZI_DRIVE:    return "drive-harddisk";
+    case ZI_RAM:      return "media-memory";
+    case ZI_FLOPPY:   return "media-floppy";
+    case ZI_NETWORK:  return "folder-remote";
+    case ZI_HOME:     return "user-home";
+    case ZI_FILE:     return "unknown";
+    default:          return NULL;
+    }
+}
+
+/* draw the icon theme's 16 px image in a 16x16 box; FALSE if it has none */
+BOOL theme_draw16(struct RastPort *rp, const char *key, WORD x, WORD y)
+{
+    struct DiskObject *dob;
+    struct Rectangle r;
+    WORD w, h;
+    if (!ztheme[0] || !key || !(dob = theme_icon16(key)))
+        return FALSE;
+    if (!GetIconRectangle(rp, dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE))
+        return FALSE;
+    w = r.MaxX - r.MinX + 1;
+    h = r.MaxY - r.MinY + 1;
+    DrawIconState(rp, dob, NULL, x + (16 - w) / 2 - r.MinX, y + (16 - h) / 2 - r.MinY, IDS_NORMAL,
+                  ICONDRAWA_Frameless, TRUE,
+                  ICONDRAWA_Borderless, TRUE,
+                  ICONDRAWA_EraseBackground, FALSE,
+                  ICONDRAWA_DrawInfo, (ULONG)zdri,
+                  TAG_DONE);
+    return TRUE;
+}
+
 static ULONG lb_render(struct Hook *h, struct Node *node, struct LBDrawMsg *msg)
 {
     ZEntry *e = NULL;
@@ -125,6 +175,12 @@ static ULONG lb_render(struct Hook *h, struct Node *node, struct LBDrawMsg *msg)
     x = b->MinX + ((b->MaxX - b->MinX + 1) - 16) / 2;
     y = b->MinY + ((b->MaxY - b->MinY + 1) - 16) / 2;
     SetDrMd(msg->lbdm_RastPort, JAM1);
+    if (ztheme[0] && e) {
+        const char *key = e->kind == KIND_VOLUME && e->target ? theme_volume_key(e->target)
+                                                              : theme_kind_key(e->kind);
+        if (theme_draw16(msg->lbdm_RastPort, key, x, y))
+            return LBCB_OK;
+    }
     icon_draw(msg->lbdm_RastPort, e ? kind_icon(e->kind) : ZI_FILE, x, y);
     return LBCB_OK;
 }

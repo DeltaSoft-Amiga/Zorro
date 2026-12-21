@@ -865,7 +865,6 @@ BOOL gui_command(ULONG cmd)
     case CMD_UNSPLIT:    gui_set_split(SPLIT_NONE); break;
     case CMD_SPLITV:     gui_set_split(SPLIT_VERT); break;
     case CMD_SPLITH:     gui_set_split(SPLIT_HORIZ); break;
-    case CMD_VIEW_LIST:
     case CMD_THEME0: case CMD_THEME1: case CMD_THEME2: case CMD_THEME3: case CMD_THEME4:
     case CMD_THEME5: case CMD_THEME6: case CMD_THEME7: case CMD_THEME8: {
         int k = cmd - CMD_THEME0, i;
@@ -875,10 +874,15 @@ BOOL gui_command(ULONG cmd)
         for (i = 0; i < ZPANES; i++)
             if (zpane[i].grid)
                 grid_redraw(&zpane[i]);
+            else if (zpane[i].lb && zwin)
+                RefreshGList((struct Gadget *)zpane[i].lb, zwin, NULL, 1);
+        if (zplaces && zwin)
+            RefreshGList((struct Gadget *)zplaces, zwin, NULL, 1);
         desktop_retheme();
         prefs_save();
         break;
     }
+    case CMD_VIEW_LIST:
     case CMD_VIEW_ICONS: {
         int v = cmd == CMD_VIEW_ICONS ? VIEW_ICONS : VIEW_LIST;
         if (p->view != v) {
