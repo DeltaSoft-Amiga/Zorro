@@ -328,6 +328,14 @@ void   places_refresh(void);
 BOOL   places_path(LONG index, char *buf, ULONG len);
 void   places_free(void);
 ULONG  places_volhash(void);
+enum { PLK_NONE, PLK_HEADER, PLK_BMHEADER, PLK_STANDARD, PLK_VOLUME, PLK_BOOKMARK };
+LONG   places_hit(ZWinCtx *c, WORD x, WORD y);
+int    places_kind(ZWinCtx *c, LONG index, char *path, ULONG len, char *label, ULONG llen);
+int    places_bookmark_add(const char *path);
+BOOL   places_bookmark_remove(const char *path);
+BOOL   places_bookmark_move(const char *path, int d);
+LONG   places_bookmark_pos(const char *path, LONG *count);
+void   places_highlight(LONG index);
 
 /* preview.c */
 Object *preview_create(void);

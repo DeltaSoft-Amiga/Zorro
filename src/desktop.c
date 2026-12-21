@@ -884,14 +884,20 @@ void desktop_leave_out(const char **paths, ULONG n)
 /* Format Disk: Workbench passes the disk to SYS:System/Format */
 static void format_disk(DIcon *d)
 {
-    BPTR lk;
     if (!d->vol || d->app)
         return;
-    if (!strcmp(theme_volume_key(d->path), "media-memory")) {
+    desktop_format(d->path);
+}
+
+/* also from the Places menu: path is a volume, "Name:" */
+void desktop_format(const char *path)
+{
+    BPTR lk;
+    if (!strcmp(theme_volume_key(path), "media-memory")) {
         gui_message("Zorro", "The RAM Disk cannot be formatted.");
         return;
     }
-    if (!(lk = Lock((STRPTR)d->path, SHARED_LOCK)))
+    if (!(lk = Lock((STRPTR)path, SHARED_LOCK)))
         return;
     if (!OpenWorkbenchObject((STRPTR)"SYS:System/Format",
                              WBOPENA_ArgLock, (ULONG)lk,
@@ -1346,7 +1352,7 @@ static BOOL drop(WORD x, WORD y)
         char dest[ZPATH_MAX];
         Pane *p;
         if (gui_drop_target(w, sx, sy, dest, sizeof(dest), &p)) {
-            if (p && dest[0] && !p->arc && (n = selected_paths(v, 64, TRUE)))
+            if (dest[0] && !(p && p->arc) && (n = selected_paths(v, 64, TRUE)))
                 fileops_transfer(v, n, dest, FALSE);
             return TRUE;
         }

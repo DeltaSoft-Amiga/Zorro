@@ -12,6 +12,7 @@
 #include <proto/intuition.h>
 #include <proto/graphics.h>
 #include <proto/listbrowser.h>
+#include <proto/utility.h>
 #include <utility/hooks.h>
 #include <clib/alib_protos.h>
 #include <string.h>
@@ -280,4 +281,221 @@ ULONG places_volhash(void)
     }
     UnLockDosList(LDF_VOLUMES | LDF_READ);
     return h;
+}
+
+/* ------------------------------------------------------------------ */
+/* hit test, kinds, bookmarks                                          */
+
+/* the row of window c's places list at window position x,y, -1 for none,
+ * -2 for the list's empty space below the last row */
+LONG places_hit(ZWinCtx *c, WORD x, WORD y)
+{
+    struct Gadget *g;
+    struct Window *w;
+    struct PlState *ps = (struct PlState *)c->pl;
+    struct Node *n;
+    LONG top = 0, row = 0, fh, yy;
+    if (!c || !c->places || !ps || !(w = c->win))
+        return -1;
+    g = (struct Gadget *)c->places;
+    if (x < g->LeftEdge || x >= g->LeftEdge + g->Width - 18 ||
+        y < g->TopEdge + 2 || y >= g->TopEdge + g->Height - 2)
+        return -1;
+    fh = w->RPort->Font ? w->RPort->Font->tf_YSize : 8;
+    GetAttr(LISTBROWSER_Top, (Object *)g, (ULONG *)&top);
+    /* rows differ: section headers are text only, the others have a
+     * 16 pixel icon; spacing 2 */
+    yy = g->TopEdge + 2;
+    for (n = ps->pnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, row++) {
+        struct Place *pl = NULL;
+        LONG h;
+        if (row < top)
+            continue;
+        GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&pl, TAG_DONE);
+        h = (pl && pl->icon < 0 ? fh : (fh > 16 ? fh : 16)) + 2;
+        if (y < yy + h)
+            return row;
+        yy += h;
+    }
+    return -2;
+}
+
+static struct Place *place_at(ZWinCtx *c, LONG index)
+{
+    struct Node *n;
+    struct PlState *ps = (struct PlState *)c->pl;
+    LONG i = 0;
+    if (!ps || index < 0)
+        return NULL;
+    for (n = ps->pnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++)
+        if (i == index) {
+            struct Place *pl = NULL;
+            GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&pl, TAG_DONE);
+            return pl;
+        }
+    return NULL;
+}
+
+/* what row index of window c is: PLK_xxx; path (may be "") and label */
+int places_kind(ZWinCtx *c, LONG index, char *path, ULONG len, char *label, ULONG llen)
+{
+    struct Place *pl = place_at(c, index);
+    struct PlState *ps = (struct PlState *)c->pl;
+    LONG i, bm = -1, dev = -1;
+    if (path) path[0] = 0;
+    if (label) label[0] = 0;
+    if (!pl)
+        return PLK_NONE;
+    if (path) xstrlcpy(path, pl->path, len);
+    if (label) xstrlcpy(label, pl->label, llen);
+    for (i = 0; i < ps->nplaces; i++)
+        if (ps->places[i].icon < 0) {
+            if (!strcmp(ps->places[i].label, "Bookmarks")) bm = i;
+            else if (!strcmp(ps->places[i].label, "Devices")) dev = i;
+        }
+    i = pl - ps->places;
+    if (pl->icon < 0)
+        return i == bm ? PLK_BMHEADER : PLK_HEADER;
+    if (bm >= 0 && i > bm)
+        return PLK_BOOKMARK;
+    if (dev >= 0 && i > dev)
+        return PLK_VOLUME;
+    return PLK_STANDARD;
+}
+
+#define BM_FILE "ENVARC:Zorro/Bookmarks"
+#define BM_MAX  64
+
+/* the bookmark lines, NULL-terminated, in one block (free with FreeVec) */
+static char **bm_read(LONG *count)
+{
+    char **v;
+    char *buf;
+    BPTR fh;
+    LONG n = 0;
+    *count = 0;
+    if (!(v = AllocVec(BM_MAX * sizeof(char *) + BM_MAX * (ZPATH_MAX / 2), MEMF_ANY | MEMF_CLEAR)))
+        return NULL;
+    buf = (char *)(v + BM_MAX);
+    if ((fh = Open((STRPTR)BM_FILE, MODE_OLDFILE))) {
+        while (n < BM_MAX - 1 && FGets(fh, buf, ZPATH_MAX / 2)) {
+            LONG l = strlen(buf);
+            while (l && (buf[l - 1] == '\n' || buf[l - 1] == '\r')) buf[--l] = 0;
+            if (!l)
+                continue;
+            v[n++] = buf;
+            buf += ZPATH_MAX / 2;
+        }
+        Close(fh);
+    }
+    *count = n;
+    return v;
+}
+
+static BOOL bm_write(char **v, LONG n)
+{
+    BPTR fh, lk;
+    LONG i;
+    if ((lk = CreateDir((STRPTR)"ENVARC:Zorro")))
+        UnLock(lk);
+    if (!(fh = Open((STRPTR)BM_FILE, MODE_NEWFILE)))
+        return FALSE;
+    for (i = 0; i < n; i++)
+        if (v[i]) {
+            FPuts(fh, (STRPTR)v[i]);
+            FPutC(fh, '\n');
+        }
+    Close(fh);
+    places_refresh();
+    return TRUE;
+}
+
+static LONG bm_find(char **v, LONG n, const char *path)
+{
+    LONG i;
+    for (i = 0; i < n; i++)
+        if (!Stricmp((STRPTR)v[i], (STRPTR)path))
+            return i;
+    return -1;
+}
+
+/* 1: added, 0: was there already, -1: failed */
+int places_bookmark_add(const char *path)
+{
+    LONG n;
+    char **v = bm_read(&n);
+    int r;
+    if (!v)
+        return -1;
+    if (bm_find(v, n, path) >= 0)
+        r = 0;
+    else if (n >= BM_MAX - 1)
+        r = -1;
+    else {
+        v[n] = (char *)path;
+        r = bm_write(v, n + 1) ? 1 : -1;
+    }
+    FreeVec(v);
+    return r;
+}
+
+BOOL places_bookmark_remove(const char *path)
+{
+    LONG n, i;
+    char **v = bm_read(&n);
+    BOOL ok = FALSE;
+    if (!v)
+        return FALSE;
+    if ((i = bm_find(v, n, path)) >= 0) {
+        v[i] = NULL;
+        ok = bm_write(v, n);
+    }
+    FreeVec(v);
+    return ok;
+}
+
+/* move a bookmark one place up (d < 0) or down (d > 0) */
+BOOL places_bookmark_move(const char *path, int d)
+{
+    LONG n, i, j;
+    char **v = bm_read(&n);
+    BOOL ok = FALSE;
+    if (!v)
+        return FALSE;
+    i = bm_find(v, n, path);
+    j = i + (d < 0 ? -1 : 1);
+    if (i >= 0 && j >= 0 && j < n) {
+        char *t = v[i];
+        v[i] = v[j];
+        v[j] = t;
+        ok = bm_write(v, n);
+    }
+    FreeVec(v);
+    return ok;
+}
+
+/* position of a bookmark (0..) and how many there are */
+LONG places_bookmark_pos(const char *path, LONG *count)
+{
+    LONG n, i;
+    char **v = bm_read(&n);
+    if (!v) {
+        *count = 0;
+        return -1;
+    }
+    i = bm_find(v, n, path);
+    *count = n;
+    FreeVec(v);
+    return i;
+}
+
+/* select row index of the current window (-1: none), e.g. while dragging */
+void places_highlight(LONG index)
+{
+    LONG cur = -1;
+    if (!zplaces || !zwin)
+        return;
+    GetAttr(LISTBROWSER_Selected, zplaces, (ULONG *)&cur);
+    if (cur != index)
+        SetGadgetAttrs((struct Gadget *)zplaces, zwin, NULL, LISTBROWSER_Selected, index, TAG_DONE);
 }

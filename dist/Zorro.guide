@@ -73,7 +73,7 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 
 @{b}Selecting by dragging@{ub}: press on a row that is not selected and drag up or down to select the rows in between; above or below the list it scrolls.
 
-@{b}Drag and drop@{ub}: press on the selection and drag it (or drag any row sideways) out of the list (or any way in the icon view) and let them go over the other pane, a folder in either pane, another Zorro window, a disk or drawer on the desktop, or a program's AppWindow. They are copied; hold Shift when you let go to move them. The right mouse button cancels.
+@{b}Drag and drop@{ub}: press on the selection and drag it (or drag any row sideways) out of the list (or any way in the icon view) and let them go over the other pane, a folder in either pane, a drive, folder or bookmark in Places, another Zorro window, a disk or drawer on the desktop, or a program's AppWindow. They are copied; hold Shift when you let go to move them. The right mouse button cancels.
 
 @{b}Preview@{ub} (Ctrl+P) shows the details of the file under the cursor, pictures (through datatypes, scaled) and the start of text files.
 
@@ -81,7 +81,7 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 
 @{b}Leave Out on Desktop@{ub} (Project menu) puts the selected files and drawers on the desktop, as Workbench's Leave Out does; Put Away on the desktop takes them back.
 
-@{b}Bookmarks@{ub}: one path or address per line in ENVARC:Zorro/Bookmarks.
+@{b}Bookmarks@{ub}: Go > Add Bookmark (Amiga+D) bookmarks the folder of the active pane; so does Add to Bookmarks in the right-click menu of a place, or dragging folders onto the empty part of Places or the Bookmarks heading. The right button on a bookmark moves it up or down or removes it. They are kept one path or address per line in ENVARC:Zorro/Bookmarks.
 @endnode
 
 @node Desktop "The desktop"
@@ -165,9 +165,11 @@ The right button over a file or folder opens a menu for it: Open, Open in New Wi
 
 Over empty space in a pane: Back, Forward, Parent Folder, New Folder, Paste, Select All, Reload, the view (list or icons, icon files, split), sorting, and Open Shell Here.
 
+Over Places: Open, Open in New Window or Other Pane, Paste Here, Open Shell Here, Information and Format Disk (drives), and Add to Bookmarks; on a bookmark Move Up, Move Down and Remove Bookmark. Below the places: Bookmark Current Folder and Reload Places.
+
 Over a desktop icon: Open, Information, Snapshot, Put Away, Format Disk and Empty Trash, as they apply. Over empty desktop space: File Manager, Open Shell, Execute Command, Select All Icons, Clean Up, Snapshot All, Update and About.
 
-Hold the button, move to an item and let go; or click and let go, then pick with either button or with the cursor keys and Return. Esc or a click elsewhere closes the menu. Over the toolbar, Places and the screen's title bar the right button shows the menu bar as usual.
+Hold the button, move to an item and let go; or click and let go, then pick with either button or with the cursor keys and Return. Esc or a click elsewhere closes the menu. Over the toolbar and the screen's title bar the right button shows the menu bar as usual.
 
 The wheel and the extra buttons need a mouse driver that sends them, as most USB and PS/2 mouse adapters, Subway, Poseidon and UAE do.
 @endnode
@@ -251,6 +253,9 @@ Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
 Next
   - right-click menus on files, folders, empty pane space and desktop
     icons, with Open Shell Here
+  - right-click menu on Places; bookmarks can be added (Amiga+D, the
+    menu or by dragging folders), moved and removed
+  - files can be dropped on a drive, folder or bookmark in Places
 
 0.8 (21.12.2026)
   - mouse wheel scrolls the pane under the pointer, in both views

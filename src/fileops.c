@@ -1048,6 +1048,12 @@ void fileops_abort(void)
 
 void fileops_paste(Pane *p)
 {
+    fileops_paste_to(p->path);
+}
+
+/* the clipboard's files into folder dest (a Places row) */
+void fileops_paste_to(const char *dest)
+{
     char **v;
     ULONG i;
     ZJob *j;
@@ -1061,7 +1067,7 @@ void fileops_paste(Pane *p)
     for (i = 0; i < nclip; i++)
         if ((v[i] = AllocVec(strlen(clip[i]) + 1, MEMF_ANY)))
             strcpy(v[i], clip[i]);
-    if ((j = job_new(clipcut ? OP_MOVE : OP_COPY, v, nclip, p->path))) {
+    if ((j = job_new(clipcut ? OP_MOVE : OP_COPY, v, nclip, dest))) {
         j->fromclip = TRUE;
         job_start(j);
     }
