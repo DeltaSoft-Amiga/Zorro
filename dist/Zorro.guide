@@ -250,7 +250,7 @@ Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
 @node History "History"
 @{b}History@{ub}
 
-Next
+0.9 (22.12.2026)
   - right-click menus on files, folders, empty pane space and desktop
     icons, with Open Shell Here
   - right-click menu on Places; bookmarks can be added (Amiga+D, the
