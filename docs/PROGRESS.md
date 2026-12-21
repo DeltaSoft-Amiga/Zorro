@@ -128,3 +128,15 @@
   - γραμμές λίστας 17px με font 8px, οπότε φαίνονται λίγες γραμμές·
   - κόβονται η στήλη Modified και τα ονόματα στα Places.
 - Δεξί κλικ σήμερα: δεν υπάρχει context menu. Στο βασικό WB εμφανίζεται η μπάρα μενού. Με το MagicMenu εμφανίζεται όλο το μενού στο σημείο του δείκτη.
+
+## Μενού δεξιού κλικ (21.12.2026)
+
+- Ζήτησε ο χρήστης: μενού στο δεξί κουμπί, όπως στα σύγχρονα συστήματα.
+- `src/ctxmenu.c`: δικό του borderless παράθυρο στη θέση του δείκτη, με τα χρώματα μενού της οθόνης (BARBLOCKPEN/BARDETAILPEN, FILLPEN για το επιλεγμένο). Έχει διαχωριστικά, συντομεύσεις δεξιά, check marks, και θολά (ghosted) τα ανενεργά. Δεν χρειάζεται popupmenu.library ή MagicMenu, άρα δουλεύει και σε βασικό 3.2. Φεύγει πάνω ή αριστερά αν δεν χωράει.
+- Χρήση: κρατάς το κουμπί, πας στο στοιχείο και αφήνεις· ή γρήγορο κλικ, και το μενού μένει ανοιχτό για αριστερό/δεξί κλικ ή βελάκια + Return. Esc ή κλικ αλλού το κλείνει.
+- Πώς πιάνεται το δεξί κουμπί: το `WFLG_RMBTRAP` ακολουθεί τον δείκτη (`rmb_track`, με `WA_ReportMouse` + `IDCMP_MOUSEMOVE`). Πάνω σε pane ή εικονίδιο της επιφάνειας το Zorro παίρνει το κουμπί· αλλού (toolbar, Places, γραμμή τίτλου, άδεια επιφάνεια) εμφανίζεται κανονικά η μπάρα μενού. Αποφεύχθηκε το `IDCMP_MENUVERIFY`, γιατί κρατά τα μενού όλης της οθόνης όσο το Zorro είναι απασχολημένο (π.χ. με ανοιχτό requester).
+- Σε αρχείο/φάκελο: Open, Open in New Window / Other Pane, Open with Workbench, Cut, Copy, Copy/Move to Other Pane, Rename, Move to Trash, Delete, Extract Here (αρχεία συμπίεσης), Compress, Leave Out, Information. Αν η γραμμή δεν είναι επιλεγμένη, γίνεται αυτή η επιλογή· αλλιώς το μενού δουλεύει σε όλη την επιλογή.
+- Σε κενό χώρο: New Folder, Paste (ανενεργό αν το πρόχειρο είναι άδειο), Select All, Reload, View as List/Icons, Show Icon Files, Split View, Sort by …, Open Shell Here (NewShell στον φάκελο).
+- Επιφάνεια (`icon_menu` στο desktop.c): Open, Information, Snapshot, Put Away, Format Disk, Empty Trash, ανάλογα με το εικονίδιο. Δουλεύει και όταν ενεργό είναι ένα παράθυρο του Zorro (`desktop_icon_at`, με έλεγχο layer ώστε να μην πιάνει εικονίδιο κάτω από παράθυρο).
+- Δοκιμάστηκαν στο Zorro-Test (με MagicMenu): μενού σε γραμμή λίστας και σε εικονίδιο του icon view, Open in Other Pane, κράτημα + άφημα σε View as Icons, κενός χώρος (ανοίγει προς τα πάνω), Information από εικονίδιο της επιφάνειας ενώ ήταν ενεργό το παράθυρο, μπάρα μενού πάνω από τα Places, Open Shell Here με τα πλήκτρα.
+- Δεν έγινε: μενού στα Places, «Open With» με επιλογή προγράμματος.

@@ -39,6 +39,7 @@
 #include "cmd.h"
 #include "fileops.h"
 #include "wbpatch.h"
+#include "ctxmenu.h"
 #include <proto/layers.h>
 #include <proto/wb.h>
 #include <dos/dostags.h>
@@ -776,10 +777,11 @@ BOOL gui_new_window(const char *path, BOOL split)
         WA_CloseGadget, TRUE,
         WA_Activate, TRUE,
         WA_NewLookMenus, TRUE,
+        WA_ReportMouse, TRUE,           /* the right button: see rmb_track() */
         WA_SizeBBottom, TRUE,
         WA_Zoom, (ULONG)G->zoombox,
         WA_IDCMP, IDCMP_RAWKEY | IDCMP_MENUPICK | IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE |
-                  IDCMP_ACTIVEWINDOW | IDCMP_GADGETDOWN | IDCMP_MOUSEBUTTONS,
+                  IDCMP_ACTIVEWINDOW | IDCMP_GADGETDOWN | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE,
         zprefs.w ? TAG_IGNORE : WINDOW_Position, WPOS_CENTERSCREEN,
         WINDOW_IconifyGadget, TRUE,
         WINDOW_IconTitle, (ULONG)"Zorro",
@@ -1532,6 +1534,175 @@ static void middle_click(void)
         gui_new_window(path, FALSE);
 }
 
+/* ------------------------------------------------------------------ */
+/* right-click menus                                                   */
+
+/* the pane at window position x,y, or NULL (not the fallback of
+ * pane_under_mouse) */
+static Pane *pane_at(WORD x, WORD y)
+{
+    int i;
+    for (i = 0; i < ZPANES; i++) {
+        Pane *p = &zpane[i];
+        if (zsplit == SPLIT_NONE && i != zactive)
+            continue;
+        if (in_gadget(p->lb, x, y) || in_gadget(p->grid, x, y))
+            return p;
+    }
+    return NULL;
+}
+
+/* Over a pane the right button opens Zorro's menu, elsewhere (toolbar,
+ * places, title bar) the menu bar as usual: RMBTRAP follows the pointer.
+ * Changing that flag directly is allowed (under Forbid). */
+static void rmb_track(void)
+{
+    BOOL want, have;
+    if (!zwin)
+        return;
+    want = pane_at(zwin->MouseX, zwin->MouseY) != NULL ||
+           desktop_icon_at(zscr->MouseX, zscr->MouseY);
+    have = (zwin->Flags & WFLG_RMBTRAP) != 0;
+    if (want == have)
+        return;
+    Forbid();
+    if (want)
+        zwin->Flags |= WFLG_RMBTRAP;
+    else
+        zwin->Flags &= ~WFLG_RMBTRAP;
+    Permit();
+}
+
+enum { CX_NEWWIN = 0x7000, CX_OTHERPANE, CX_SHELL };
+
+#define ADD(l, k, c, f) do { if (n < CTX_MAX) { it[n].label = (l); it[n].key = (k); \
+                             it[n].cmd = (c); it[n].flags = (f); n++; } } while (0)
+#define SEP() do { if (n && !(it[n - 1].flags & CTX_SEP)) ADD("", NULL, 0, CTX_SEP); } while (0)
+
+/* a Shell in the pane's folder (it inherits our current directory) */
+static void open_shell(Pane *p)
+{
+    BPTR lk, old, nil;
+    if (!(lk = Lock((STRPTR)p->path, SHARED_LOCK)))
+        return;
+    old = CurrentDir(lk);
+    nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+    if (SystemTags((STRPTR)"NewShell WINDOW \"CON:40/40/640/200/Zorro Shell/AUTO/CLOSE\"",
+                   SYS_Input, (ULONG)nil, SYS_Output, 0, SYS_Asynch, TRUE,
+                   NP_StackSize, 16384, TAG_DONE) == -1 && nil)
+        Close(nil);
+    CurrentDir(old);
+    UnLock(lk);
+}
+
+static void context_menu(Pane *p)
+{
+    CtxItem it[CTX_MAX];
+    int n = 0;
+    LONG idx = -1;
+    ZEntry *e = NULL;
+    ULONG cmd, nsel;
+    BOOL local = !p->rem && !p->arc && !p->virt;
+    BOOL split = zsplit != SPLIT_NONE;
+    WORD mx = zwin->MouseX, my = zwin->MouseY;
+
+    if (p->id != zactive)
+        gui_set_active(p->id);
+    if (p->grid)
+        idx = grid_hit(p, mx, my);
+    else if (p->lb)
+        idx = dnd_list_hit(p, mx, my);
+    if (idx >= 0) {
+        struct Node *nd;
+        LONG k = idx;
+        for (nd = p->lbnodes.lh_Head; nd->ln_Succ && k > 0; nd = nd->ln_Succ)
+            k--;
+        if (nd->ln_Succ)
+            GetListBrowserNodeAttrs(nd, LBNA_UserData, (ULONG)&e, TAG_DONE);
+        /* as elsewhere: a row outside the selection becomes the selection */
+        if (e && !pane_row_selected(p, idx))
+            pane_select_only(p, idx);
+        gui_update_status();
+    }
+    nsel = pane_selected_count(p);
+
+    if (e) {
+        BOOL dir = e->dtype > 0 || e->kind == KIND_DIR || e->kind == KIND_LINKDIR || e->kind == KIND_VOLUME;
+        ADD("Open", "Return", CMD_OPEN, 0);
+        if (dir) {
+            ADD("Open in New Window", NULL, CX_NEWWIN, nsel == 1 ? 0 : CTX_OFF);
+            if (split)
+                ADD("Open in Other Pane", NULL, CX_OTHERPANE, nsel == 1 ? 0 : CTX_OFF);
+        } else
+            ADD("Open with Workbench", "Shift+Return", CMD_OPENWB, local ? 0 : CTX_OFF);
+        SEP();
+        ADD("Cut", "Ctrl+X", CMD_CUT, p->virt || p->arc ? CTX_OFF : 0);
+        ADD("Copy", "Ctrl+C", CMD_COPY, p->virt == VIRT_DEVICES ? CTX_OFF : 0);
+        if (split) {
+            ADD("Copy to Other Pane", "Shift+F5", CMD_COPY_OTHER, p->virt == VIRT_DEVICES ? CTX_OFF : 0);
+            ADD("Move to Other Pane", "Shift+F6", CMD_MOVE_OTHER, p->virt || p->arc ? CTX_OFF : 0);
+        }
+        SEP();
+        ADD("Rename...", "F2", CMD_RENAME, nsel == 1 && !p->virt && !p->arc ? 0 : CTX_OFF);
+        ADD("Move to Trash", "Del", CMD_TRASH, local ? 0 : CTX_OFF);
+        ADD("Delete...", "Shift+Del", CMD_DELETE, p->virt || p->arc ? CTX_OFF : 0);
+        SEP();
+        if (e->kind == KIND_ARCHIVE || e->kind == KIND_DISKIMAGE)
+            ADD("Extract Here", NULL, CMD_EXTRACT, local ? 0 : CTX_OFF);
+        ADD("Compress...", NULL, CMD_COMPRESS, local ? 0 : CTX_OFF);
+        ADD("Leave Out on Desktop", NULL, CMD_LEAVEOUT, local ? 0 : CTX_OFF);
+        SEP();
+        ADD("Information...", "Alt+Return", CMD_INFO, local ? 0 : CTX_OFF);
+    } else {
+        ADD("New Folder...", "Ctrl+Shift+N", CMD_MKDIR, p->virt || p->arc ? CTX_OFF : 0);
+        ADD("Paste", "Ctrl+V", CMD_PASTE, clip_count() && !p->virt && !p->arc ? 0 : CTX_OFF);
+        SEP();
+        ADD("Select All", "Ctrl+A", CMD_SELALL, 0);
+        ADD("Reload", "F5", CMD_REFRESH, 0);
+        SEP();
+        ADD("View as List", "Ctrl+1", CMD_VIEW_LIST, p->grid ? CTX_CHECKABLE : CTX_CHECKED);
+        ADD("View as Icons", "Ctrl+2", CMD_VIEW_ICONS, p->grid ? CTX_CHECKED : CTX_CHECKABLE);
+        ADD("Show Icon Files", "Ctrl+H", CMD_TOGGLEINFO, p->showinfo ? CTX_CHECKED : CTX_CHECKABLE);
+        ADD("Split View", "F3", CMD_SPLIT_TOGGLE, split ? CTX_CHECKED : CTX_CHECKABLE);
+        SEP();
+        ADD("Sort by Name", NULL, CMD_SORT_NAME, p->sortby == SORT_NAME ? CTX_CHECKED : CTX_CHECKABLE);
+        ADD("Sort by Size", NULL, CMD_SORT_SIZE, p->sortby == SORT_SIZE ? CTX_CHECKED : CTX_CHECKABLE);
+        ADD("Sort by Type", NULL, CMD_SORT_TYPE, p->sortby == SORT_TYPE ? CTX_CHECKED : CTX_CHECKABLE);
+        ADD("Sort by Date", NULL, CMD_SORT_DATE, p->sortby == SORT_DATE ? CTX_CHECKED : CTX_CHECKABLE);
+        if (local) {
+            SEP();
+            ADD("Open Shell Here", NULL, CX_SHELL, 0);
+        }
+    }
+
+    cmd = ctxmenu_run(zwin, zscr->MouseX, zscr->MouseY, it, n);
+    switch (cmd) {
+    case 0:
+        break;
+    case CX_NEWWIN:
+    case CX_OTHERPANE: {
+        char path[ZPATH_MAX];
+        pane_entry_path(p, e, path, sizeof(path));
+        if (cmd == CX_NEWWIN)
+            gui_new_window(path, FALSE);
+        else {
+            Pane *o = &zpane[p->id ^ 1];
+            pane_go(o, path, TRUE);
+            gui_set_active(o->id);
+        }
+        break;
+    }
+    case CX_SHELL:
+        open_shell(p);
+        break;
+    default:
+        gui_command(cmd);
+        break;
+    }
+}
+#undef ADD
+#undef SEP
+
 /* Information (Alt+Enter): Workbench's own window for the entry */
 static void show_info(Pane *p)
 {
@@ -1841,9 +2012,22 @@ BOOL gui_handle(ULONG result, UWORD code)
         }
         break;
 
+    case WMHI_MOUSEMOVE:
+        rmb_track();
+        break;
+
     case WMHI_MOUSEBUTTONS:
         if (code == MIDDLEDOWN && !G->dragsrc) {
             middle_click();
+            break;
+        }
+        if (code == MENUDOWN && !G->dragsrc && zwin) {
+            Pane *cp = pane_at(zwin->MouseX, zwin->MouseY);
+            if (cp)
+                context_menu(cp);
+            else if (desktop_icon_at(zscr->MouseX, zscr->MouseY))
+                desktop_icon_menu(zscr->MouseX, zscr->MouseY);
+            rmb_track();
             break;
         }
         if (G->dragsrc) {

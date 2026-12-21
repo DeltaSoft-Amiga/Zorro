@@ -48,6 +48,7 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "ctxmenu.h"
 #include "desktop.h"
 #include "wbpatch.h"
 #include "fileops.h"
@@ -1048,6 +1049,93 @@ static BOOL menu_pick(ULONG id)
 }
 
 /* ------------------------------------------------------------------ */
+/* right-click menu on an icon                                         */
+
+/* the right button over an icon opens its menu, elsewhere the menu bar
+ * (RMBTRAP follows the pointer; changing it under Forbid is allowed) */
+static void rmb_track(WORD x, WORD y)
+{
+    BOOL want = !lmb && hit(x, y) >= 0, have = (zdesk->Flags & WFLG_RMBTRAP) != 0;
+    if (want == have)
+        return;
+    Forbid();
+    if (want)
+        zdesk->Flags |= WFLG_RMBTRAP;
+    else
+        zdesk->Flags &= ~WFLG_RMBTRAP;
+    Permit();
+}
+
+static BOOL icon_menu(WORD x, WORD y)
+{
+    CtxItem it[CTX_MAX];
+    int n = 0;
+    LONG k = hit(x, y), i;
+    DIcon *d;
+    ULONG cmd;
+    BOOL file;
+    if (k < 0)
+        return TRUE;
+    d = &ic[k];
+    if (!d->sel) {
+        select_none(k);
+        d->sel = TRUE;
+        repaint_icon(d);
+    }
+    file = !d->vol && !d->app;
+#define ADD(l, c, f) do { it[n].label = (l); it[n].key = NULL; it[n].cmd = (c); it[n].flags = (f); n++; } while (0)
+    ADD("Open", DM_OPEN, 0);
+    if (!d->app) {
+        ADD("", 0, CTX_SEP);
+        ADD("Information...", DM_INFO, 0);
+        ADD("Snapshot", DM_SNAPSHOT, d->owndob ? 0 : CTX_OFF);
+        if (file)
+            ADD("Put Away", DM_PUTAWAY, 0);
+        if (d->vol)
+            ADD("Format Disk...", DM_FORMAT, 0);
+        if (is_trash(d)) {
+            ADD("", 0, CTX_SEP);
+            ADD("Empty Trash", DM_EMPTYTRASH, 0);
+        }
+    }
+#undef ADD
+    cmd = ctxmenu_run(zdesk, zscr->MouseX, zscr->MouseY, it, n);
+    if (!cmd || !zdesk)
+        return TRUE;
+    /* Format and Empty Trash act on the icon that was clicked */
+    if (cmd == DM_FORMAT || cmd == DM_EMPTYTRASH) {
+        for (i = 0; i < nic; i++)
+            if (&ic[i] == d) {
+                if (cmd == DM_FORMAT) format_disk(d);
+                else empty_trash(d);
+            }
+        return TRUE;
+    }
+    return menu_pick(cmd);
+}
+
+/* for the file manager windows: the right button over a desktop icon
+ * while one of them is the active window */
+BOOL desktop_icon_at(WORD sx, WORD sy)
+{
+    struct Layer *ly;
+    if (!zdesk)
+        return FALSE;
+    LockLayerInfo(&zscr->LayerInfo);
+    ly = WhichLayer(&zscr->LayerInfo, sx, sy);
+    UnlockLayerInfo(&zscr->LayerInfo);
+    return ly == zdesk->WLayer && hit(sx - zdesk->LeftEdge, sy - zdesk->TopEdge) >= 0;
+}
+
+void desktop_icon_menu(WORD sx, WORD sy)
+{
+    if (!zdesk)
+        return;
+    ActivateWindow(zdesk);
+    icon_menu(sx - zdesk->LeftEdge, sy - zdesk->TopEdge);
+}
+
+/* ------------------------------------------------------------------ */
 /* mouse                                                               */
 
 /* outlines while dragging or lassoing, drawn and undrawn by XOR */
@@ -1453,9 +1541,15 @@ BOOL desktop_handle(void)
                 mouse_down(x, y, qual, secs, mics);
             else if (code == SELECTUP)
                 mouse_up();
+            else if (code == MENUDOWN && !lmb) {
+                keep = icon_menu(x, y);
+                if (zdesk)
+                    rmb_track(zdesk->MouseX, zdesk->MouseY);
+            }
             break;
         case IDCMP_MOUSEMOVE:
             mouse_move(x, y);
+            rmb_track(x, y);
             break;
         case IDCMP_MENUPICK: {
             UWORD num = code;

@@ -152,10 +152,21 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
 
 @{b}Mouse@{ub}
 
+  right button              a menu for what is under the pointer (see below)
   wheel                     scrolls the pane under the pointer
   middle button             opens the folder under the pointer in the other
                             pane (split) or in a new window
   back / forward buttons    back / forward in the pane under the pointer
+
+@{b}Right-click menus@{ub}
+
+The right button over a file or folder opens a menu for it: Open, Open in New Window or Other Pane, Open with Workbench, Cut, Copy, Rename, Move to Trash, Delete, Extract Here, Compress, Leave Out and Information. A file outside the selection becomes the selection first; over a selected one the menu works on the whole selection.
+
+Over empty space in a pane: New Folder, Paste, Select All, Reload, the view (list or icons, icon files, split), sorting, and Open Shell Here.
+
+Over a desktop icon: Open, Information, Snapshot, Put Away, Format Disk and Empty Trash, as they apply.
+
+Hold the button, move to an item and let go; or click and let go, then pick with either button or with the cursor keys and Return. Esc or a click elsewhere closes the menu. Everywhere else (toolbar, Places, the empty desktop) the right button shows the menu bar as usual.
 
 The wheel and the extra buttons need a mouse driver that sends them, as most USB and PS/2 mouse adapters, Subway, Poseidon and UAE do.
 @endnode
@@ -235,6 +246,10 @@ Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
 
 @node History "History"
 @{b}History@{ub}
+
+Next
+  - right-click menus on files, folders, empty pane space and desktop
+    icons, with Open Shell Here
 
 0.8 (21.12.2026)
   - mouse wheel scrolls the pane under the pointer, in both views
