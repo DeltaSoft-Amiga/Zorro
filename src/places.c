@@ -29,10 +29,13 @@ struct Place {
     WORD  icon;          /* -1 = section header */
 };
 
-Object *zplaces;
-static struct Place places[MAX_PLACES];
-static LONG nplaces;
-static struct List pnodes;
+/* each window has its own list */
+struct PlState {
+    struct Place places[MAX_PLACES];
+    LONG nplaces;
+    struct List pnodes;
+};
+#define PS ((struct PlState *)zcur->pl)
 static struct Hook phook;
 
 static struct ColumnInfo pcols[] = {
@@ -70,9 +73,9 @@ static ULONG place_render(struct Hook *h, struct Node *node, struct LBDrawMsg *m
 static void add_place(const char *label, const char *path, WORD icon)
 {
     struct Place *pl;
-    if (nplaces >= MAX_PLACES)
+    if (PS->nplaces >= MAX_PLACES)
         return;
-    pl = &places[nplaces++];
+    pl = &PS->places[PS->nplaces++];
     xstrlcpy(pl->label, label, sizeof(pl->label));
     xstrlcpy(pl->path, path, sizeof(pl->path));
     pl->icon = icon;
@@ -97,7 +100,7 @@ static void collect(void)
     int nv = 0, i;
     BPTR fh;
 
-    nplaces = 0;
+    PS->nplaces = 0;
     add_place("Places", "", -1);
     add_place("System", "SYS:", ZI_HOME);
     add_place("Desktop", VIRT_DESKTOP_PATH, ZI_FOLDER);
@@ -164,10 +167,10 @@ static void build(void)
     struct Node *n;
     LONG i;
 
-    while ((n = RemHead(&pnodes)))
+    while ((n = RemHead(&PS->pnodes)))
         FreeListBrowserNode(n);
-    for (i = 0; i < nplaces; i++) {
-        struct Place *pl = &places[i];
+    for (i = 0; i < PS->nplaces; i++) {
+        struct Place *pl = &PS->places[i];
         if (pl->icon < 0)
             n = AllocListBrowserNode(2,
                     LBNA_UserData, (ULONG)pl,
@@ -184,46 +187,59 @@ static void build(void)
                     LBNA_Column, 1, LBNCA_Text, (ULONG)pl->label,
                     TAG_DONE);
         if (n)
-            AddTail(&pnodes, n);
+            AddTail(&PS->pnodes, n);
     }
 }
 
 Object *places_create(void)
 {
-    NewList(&pnodes);
+    if (!zcur->pl && !(zcur->pl = AllocVec(sizeof(struct PlState), MEMF_ANY | MEMF_CLEAR)))
+        return NULL;
+    NewList(&PS->pnodes);
     phook.h_Entry = (APTR)HookEntry;
     phook.h_SubEntry = (APTR)place_render;
     collect();
-    DBG("places %d", nplaces);
+    DBG("places %d", PS->nplaces);
     build();
     return zplaces = ListBrowserObject,
         GA_ID, 100,                     /* GID_PLACES, see gui.c */
         GA_RelVerify, TRUE,
         LISTBROWSER_ColumnInfo, (ULONG)pcols,
-        LISTBROWSER_Labels, (ULONG)&pnodes,
+        LISTBROWSER_Labels, (ULONG)&PS->pnodes,
         LISTBROWSER_ShowSelected, TRUE,
         LISTBROWSER_AutoWheel, TRUE,
         LISTBROWSER_Spacing, 2,
     End;
 }
 
-void places_refresh(void)
+static void refresh_one(void)
 {
-    if (!zplaces)
+    if (!zplaces || !zcur->pl)
         return;
     SetGadgetAttrs((struct Gadget *)zplaces, zwin, NULL, LISTBROWSER_Labels, ~0UL, TAG_DONE);
     collect();
     build();
     SetGadgetAttrs((struct Gadget *)zplaces, zwin, NULL,
-                   LISTBROWSER_Labels, (ULONG)&pnodes,
+                   LISTBROWSER_Labels, (ULONG)&PS->pnodes,
                    LISTBROWSER_Selected, -1, TAG_DONE);
+}
+
+/* all windows */
+void places_refresh(void)
+{
+    ZWinCtx *cur = zcur, *c;
+    FOR_WINDOWS(c) {
+        zcur = c;
+        refresh_one();
+    }
+    zcur = cur;
 }
 
 BOOL places_path(LONG index, char *buf, ULONG len)
 {
     struct Node *n;
     LONG i = 0;
-    for (n = pnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++)
+    for (n = PS->pnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++)
         if (i == index) {
             struct Place *pl = NULL;
             GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&pl, TAG_DONE);
@@ -235,11 +251,16 @@ BOOL places_path(LONG index, char *buf, ULONG len)
     return FALSE;
 }
 
+/* the current window's list */
 void places_free(void)
 {
     struct Node *n;
-    while ((n = RemHead(&pnodes)))
+    if (!zcur->pl)
+        return;
+    while ((n = RemHead(&PS->pnodes)))
         FreeListBrowserNode(n);
+    FreeVec(zcur->pl);
+    zcur->pl = NULL;
 }
 
 /* cheap fingerprint of the mounted volumes, to notice disk changes */

@@ -90,7 +90,11 @@ static void tick(void)
     static ULONG volhash;
     int i;
 
+    ZWinCtx *cur = zcur, *c;
+
     zticks++;
+    FOR_WINDOWS(c) {
+    zcur = c;
     if (zjob)
         gui_job_progress();
     preview_tick();
@@ -111,6 +115,8 @@ static void tick(void)
             grid_idle(p);
         }
     }
+    }
+    zcur = cur;
     if ((zticks % 10) == 4)
         desktop_tick();
     if ((zticks % 15) == 7) {
@@ -118,9 +124,13 @@ static void tick(void)
         if (volhash && h != volhash) {
             places_refresh();
             desktop_update();
-            for (i = 0; i < ZPANES; i++)
-                if (zpane[i].virt)
-                    pane_refresh(&zpane[i], TRUE);
+            FOR_WINDOWS(c) {
+                zcur = c;
+                for (i = 0; i < ZPANES; i++)
+                    if (zpane[i].virt)
+                        pane_refresh(&zpane[i], TRUE);
+            }
+            zcur = cur;
         }
         volhash = h;
     }
@@ -246,7 +256,7 @@ int main(void)
 {
     char path[ZPATH_MAX];
     BOOL split, desk, run = TRUE;
-    int i, rc = 0;
+    int rc = 0;
 
     if (((struct Library *)IntuitionBase)->lib_Version < 47) {
         Printf((STRPTR)"Zorro needs AmigaOS 3.2 or newer.\n");
@@ -268,18 +278,12 @@ int main(void)
     prefs_load();
     theme_set(zprefs.theme);
 
-    for (i = 0; i < ZPANES; i++) {
-        pane_init(&zpane[i], i);
-        zpane[i].sortby = zprefs.sort[i] >= SORT_NAME && zprefs.sort[i] <= SORT_DATE ? zprefs.sort[i] : SORT_NAME;
-        zpane[i].sortrev = zprefs.rev[i];
-        zpane[i].showinfo = zprefs.showinfo;
-    }
     znotifyport = CreateMsgPort();
 
     /* first of all, so no AppIcon made from now on is missed */
     if (desk)
         wbp_install();
-    if (!timer_open() || !gui_open(!desk)) {
+    if (!timer_open() || !gui_open(FALSE)) {
         rc = 20;
         goto out;
     }
@@ -299,21 +303,11 @@ int main(void)
     fileops_init();
     DBG("arexx ok");
 
-    if (!path[0]) {
-        /* reopen where the user left off (local folders only) */
-        xstrlcpy(path, zprefs.path[0][0] ? zprefs.path[0] : "SYS:", sizeof(path));
-        if (zprefs.path[1][0] && zprefs.split)
-            pane_go(&zpane[1], zprefs.path[1], TRUE);
+    if (!desk && !gui_new_window(path[0] ? path : NULL, split)) {
+        rc = 20;
+        goto out;
     }
-    if (!pane_go(&zpane[0], path, TRUE))
-        pane_go(&zpane[0], "SYS:", TRUE);
-    gui_apply_prefs();
-    if (split)
-        gui_set_split(SPLIT_VERT);
     DBG("loop");
-    gui_update_location();
-    gui_update_status();
-    DBG("status ok");
 
     while (run && !zquit_request) {
         ULONG wsig = gui_sigmask();
@@ -332,8 +326,11 @@ int main(void)
             fileops_done();
         if (sig & nsig)
             handle_notify();
-        if (sig & rsig)
+        if ((sig & rsig)) {
             arexx_handle();
+            if (!gui_reap())
+                run = FALSE;
+        }
         if (sig & psig)
             handle_forward(FALSE);
         if ((sig & asig) && wbp_handle())
@@ -348,20 +345,11 @@ int main(void)
                 DeleteMsgPort(fwdport);
                 fwdport = NULL;
             }
-            if (!zwin)
+            if (!zwins)
                 break;
         }
-        if ((sig & wsig) && zwinobj) {
-            ULONG result;
-            UWORD code;
-            while ((result = RA_HandleInput(zwinobj, &code)) != WMHI_LASTMSG) {
-                DBG("input %x %x", result, code);
-                if (!gui_handle(result, code)) {
-                    run = FALSE;
-                    break;
-                }
-            }
-        }
+        if ((sig & wsig) && !gui_input(sig))
+            run = FALSE;
         if (sig & tsig) {
             if (GetMsg(tport)) {
                 tpending = FALSE;
@@ -380,9 +368,8 @@ out:
         fwdport = NULL;
     }
     fileops_cleanup();
-    gui_save_state();
-    for (i = 0; i < ZPANES; i++)
-        pane_free(&zpane[i]);
+    if (!zwins)
+        gui_save_state();       /* the windows saved theirs when closing */
     arexx_free();
     desktop_close();
     wbp_remove();

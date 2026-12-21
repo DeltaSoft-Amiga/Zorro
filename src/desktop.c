@@ -1214,6 +1214,12 @@ static BOOL drop(WORD x, WORD y)
     UnlockLayerInfo(&zscr->LayerInfo);
     if (!w || w == zdesk)
         return FALSE;
+    {
+        ZWinCtx *c;
+        FOR_WINDOWS(c)
+            if (c->win == w)
+                zcur = c;
+    }
     if (w == zwin) {
         /* into the folder the file manager shows */
         Pane *p = &zpane[zactive];

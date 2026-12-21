@@ -42,7 +42,7 @@ static const char *cmd_names[CMD_COUNT] = {
     "VIEWLIST", "VIEWICONS",
     "THEME0", "THEME1", "THEME2", "THEME3", "THEME4",
     "THEME5", "THEME6", "THEME7", "THEME8",
-    "LEAVEOUT"
+    "LEAVEOUT", "NEWWINDOW"
 };
 
 ULONG cmd_from_name(const char *name)
@@ -66,7 +66,12 @@ static Pane *arg_pane(ULONG *arg)
 
 RXF(rx_go)
 {
-    Pane *p = arg_pane((ULONG *)ac->ac_ArgList[1]);
+    Pane *p;
+    if (!zwin) {                    /* desktop only: a window for it */
+        ac->ac_RC = gui_new_window((STRPTR)ac->ac_ArgList[0], FALSE) ? 0 : 10;
+        return;
+    }
+    p = arg_pane((ULONG *)ac->ac_ArgList[1]);
     zlasterr[0] = 0;
     zrexx_quiet = TRUE;
     ac->ac_RC = pane_go(p, (STRPTR)ac->ac_ArgList[0], TRUE) ? 0 : 10;
