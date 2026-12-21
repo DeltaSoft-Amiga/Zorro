@@ -1559,6 +1559,14 @@ BOOL gui_handle(ULONG result, UWORD code)
                 gui_set_active(id - GID_LB0);
                 break;
             }
+            if (code == ZSWEEP_CODE) {
+                Pane *sp = &zpane[id - GID_LB0];
+                gui_set_active(id - GID_LB0);
+                sp->anchor = sp->gst.sweep_a;
+                sp->cursor = sp->gst.sweep_b;
+                gui_update_status();
+                break;
+            }
             if (code == ZDRAG_CODE) {
                 Pane *dp = &zpane[id - GID_LB0];
                 gui_set_active(id - GID_LB0);
