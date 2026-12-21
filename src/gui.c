@@ -1654,6 +1654,10 @@ static void context_menu(Pane *p)
         SEP();
         ADD("Information...", "Alt+Return", CMD_INFO, local ? 0 : CTX_OFF);
     } else {
+        ADD("Back", "Alt+Left", CMD_BACK, p->hpos > 0 ? 0 : CTX_OFF);
+        ADD("Forward", "Alt+Right", CMD_FWD, p->hpos < p->hcount - 1 ? 0 : CTX_OFF);
+        ADD("Parent Folder", "Backspace", CMD_PARENT, 0);
+        SEP();
         ADD("New Folder...", "Ctrl+Shift+N", CMD_MKDIR, p->virt || p->arc ? CTX_OFF : 0);
         ADD("Paste", "Ctrl+V", CMD_PASTE, clip_count() && !p->virt && !p->arc ? 0 : CTX_OFF);
         SEP();

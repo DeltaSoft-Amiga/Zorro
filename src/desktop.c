@@ -47,6 +47,8 @@
 #include <string.h>
 #include <stdio.h>
 
+#include <intuition/intuitionbase.h>
+#include <dos/dostags.h>
 #include "zorro.h"
 #include "ctxmenu.h"
 #include "desktop.h"
@@ -105,7 +107,7 @@ static LONG selected_paths(const char **v, LONG max, BOOL novol);
 enum {
     DM_NONE, DM_OPEN, DM_INFO, DM_SNAPSHOT, DM_SNAPALL, DM_CLEANUP,
     DM_PUTAWAY, DM_SELALL, DM_BROWSER, DM_EXECUTE, DM_REDRAW, DM_UPDATE,
-    DM_ABOUT, DM_QUIT, DM_FORMAT, DM_EMPTYTRASH,
+    DM_ABOUT, DM_QUIT, DM_FORMAT, DM_EMPTYTRASH, DM_SHELL,
     DM_APPBASE = 1000           /* + index in toolserial[]: a Tools menu item */
 };
 
@@ -1055,7 +1057,7 @@ static BOOL menu_pick(ULONG id)
  * (RMBTRAP follows the pointer; changing it under Forbid is allowed) */
 static void rmb_track(WORD x, WORD y)
 {
-    BOOL want = !lmb && hit(x, y) >= 0, have = (zdesk->Flags & WFLG_RMBTRAP) != 0;
+    BOOL want = !lmb && y >= 0, have = (zdesk->Flags & WFLG_RMBTRAP) != 0;
     if (want == have)
         return;
     Forbid();
@@ -1064,6 +1066,37 @@ static void rmb_track(WORD x, WORD y)
     else
         zdesk->Flags &= ~WFLG_RMBTRAP;
     Permit();
+}
+
+/* the right button on empty desktop space */
+static BOOL desk_menu(void)
+{
+    CtxItem it[CTX_MAX];
+    int n = 0;
+    ULONG cmd;
+    select_none(-1);
+#define ADD(l, c, f) do { it[n].label = (l); it[n].key = NULL; it[n].cmd = (c); it[n].flags = (f); n++; } while (0)
+    ADD("File Manager", DM_BROWSER, 0);
+    ADD("Open Shell", DM_SHELL, 0);
+    ADD("Execute Command...", DM_EXECUTE, 0);
+    ADD("", 0, CTX_SEP);
+    ADD("Select All Icons", DM_SELALL, 0);
+    ADD("Clean Up", DM_CLEANUP, 0);
+    ADD("Snapshot All", DM_SNAPALL, 0);
+    ADD("Update", DM_UPDATE, 0);
+    ADD("", 0, CTX_SEP);
+    ADD("About Zorro...", DM_ABOUT, 0);
+#undef ADD
+    cmd = ctxmenu_run(zdesk, zscr->MouseX, zscr->MouseY, it, n);
+    if (cmd == DM_SHELL) {
+        BPTR nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+        if (SystemTags((STRPTR)"NewShell WINDOW \"CON:40/40/640/200/Zorro Shell/AUTO/CLOSE\"",
+                       SYS_Input, (ULONG)nil, SYS_Output, 0, SYS_Asynch, TRUE,
+                       NP_StackSize, 16384, TAG_DONE) == -1 && nil)
+            Close(nil);
+        return TRUE;
+    }
+    return cmd ? menu_pick(cmd) : TRUE;
 }
 
 static BOOL icon_menu(WORD x, WORD y)
@@ -1075,7 +1108,7 @@ static BOOL icon_menu(WORD x, WORD y)
     ULONG cmd;
     BOOL file;
     if (k < 0)
-        return TRUE;
+        return desk_menu();
     d = &ic[k];
     if (!d->sel) {
         select_none(k);
@@ -1119,12 +1152,12 @@ static BOOL icon_menu(WORD x, WORD y)
 BOOL desktop_icon_at(WORD sx, WORD sy)
 {
     struct Layer *ly;
-    if (!zdesk)
+    if (!zdesk || sy < zdesk->TopEdge)
         return FALSE;
     LockLayerInfo(&zscr->LayerInfo);
     ly = WhichLayer(&zscr->LayerInfo, sx, sy);
     UnlockLayerInfo(&zscr->LayerInfo);
-    return ly == zdesk->WLayer && hit(sx - zdesk->LeftEdge, sy - zdesk->TopEdge) >= 0;
+    return ly == zdesk->WLayer;
 }
 
 void desktop_icon_menu(WORD sx, WORD sy)
@@ -1412,8 +1445,8 @@ BOOL desktop_open(void)
         WA_SimpleRefresh, TRUE,
         WA_NewLookMenus, TRUE,
         WA_ReportMouse, TRUE,
-        WA_RMBTrap, FALSE,
-        WA_Activate, FALSE,
+        WA_RMBTrap, TRUE,           /* right button: our menus (see rmb_track) */
+        WA_Activate, TRUE,
         WA_ScreenTitle, (ULONG)"Zorro " ZORRO_VERSION " Desktop",
         WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_MENUPICK |
                   IDCMP_REFRESHWINDOW | IDCMP_DISKINSERTED | IDCMP_DISKREMOVED,
@@ -1490,6 +1523,10 @@ void desktop_tick(void)
         SetWindowTitles(zdesk, (UBYTE *)~0, (UBYTE *)"Zorro " ZORRO_VERSION " Desktop");
         showing = FALSE;
     }
+    /* nothing active (after start, or a window closed): the desktop, so
+     * the right button over it works at once, as elsewhere */
+    if (!IntuitionBase->ActiveWindow && IntuitionBase->FirstScreen == zscr)
+        ActivateWindow(zdesk);
     LockLayerInfo(&zscr->LayerInfo);
     for (l = zdesk->WLayer->front; l; l = l->front)
         if (l->Flags & LAYERBACKDROP) {
