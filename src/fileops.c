@@ -1003,9 +1003,16 @@ void fileops_done(void)
         return;
     zjob = NULL;
     /* refresh both panes (notification usually did it already) */
-    for (i = 0; i < ZPANES; i++)
-        if (zpane[i].path[0])
-            pane_refresh(&zpane[i], TRUE);
+    {
+        ZWinCtx *cur = zcur, *c;
+        FOR_WINDOWS(c) {
+            zcur = c;
+            for (i = 0; i < ZPANES; i++)
+                if (zpane[i].path[0])
+                    pane_refresh(&zpane[i], TRUE);
+        }
+        zcur = cur;
+    }
     if (j->op == OP_MOVE && j->fromclip && !j->abort)
         clip_clear();
     job_free(j);

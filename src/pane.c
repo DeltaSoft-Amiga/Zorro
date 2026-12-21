@@ -46,14 +46,14 @@ static void free_nodes(Pane *p)
 void pane_detach(Pane *p)
 {
     if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
                        LISTBROWSER_Labels, ~0UL, TAG_DONE);
 }
 
 void pane_attach(Pane *p)
 {
     if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
                        LISTBROWSER_Labels, (ULONG)&p->lbnodes, TAG_DONE);
 }
 
@@ -63,6 +63,9 @@ void pane_free(Pane *p)
     pane_notify_stop(p);
     pane_detach(p);
     free_nodes(p);
+    if (p->gst.nodes)
+        FreeVec(p->gst.nodes);
+    memset(&p->gst, 0, sizeof(p->gst));
     listing_free(&p->lst);
     if (p->arc) {
         arc_close(p->arc);
@@ -201,7 +204,7 @@ static void show_row(Pane *p, LONG idx)
     }
     if (top > total - vis) top = total - vis;
     if (top < 0) top = 0;
-    SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+    SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
                    LISTBROWSER_Labels, (ULONG)&p->lbnodes,
                    LISTBROWSER_Top, top,
                    TAG_DONE);
@@ -572,7 +575,7 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
     read_volume(p);
     grid_reload(p, TRUE);
     if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
                        LISTBROWSER_Labels, (ULONG)&p->lbnodes,
                        LISTBROWSER_Top, 0,
                        LISTBROWSER_Selected, -1,
@@ -623,7 +626,7 @@ static BOOL go_virtual(Pane *p, int kind, BOOL addhist)
     read_volume(p);
     grid_reload(p, TRUE);
     if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
                        LISTBROWSER_Labels, (ULONG)&p->lbnodes,
                        LISTBROWSER_Top, 0,
                        LISTBROWSER_Selected, -1,
@@ -735,7 +738,7 @@ static BOOL pane_go_local(Pane *p, const char *path, BOOL addhist)
     read_volume(p);
     grid_reload(p, TRUE);
     if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
                        LISTBROWSER_Labels, (ULONG)&p->lbnodes,
                        LISTBROWSER_Top, 0,
                        LISTBROWSER_Selected, -1,
@@ -846,7 +849,7 @@ void pane_refresh(Pane *p, BOOL keepsel)
     }
     grid_reload(p, FALSE);
     if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
                        LISTBROWSER_Labels, (ULONG)&p->lbnodes,
                        LISTBROWSER_Top, top,
                        TAG_DONE);
@@ -967,7 +970,7 @@ void pane_set_sort(Pane *p, int by)
     }
     grid_reload(p, FALSE);
     if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
                        LISTBROWSER_Labels, (ULONG)&p->lbnodes,
                        LISTBROWSER_SortColumn, p->sortby + 1,
                        TAG_DONE);
@@ -1126,7 +1129,7 @@ void pane_idle(Pane *p)
                 SetListBrowserNodeAttrs(e->lbnode, LBNA_Column, 3,
                                         LBNCA_Text, (ULONG)kind_name(e->kind), TAG_DONE);
         }
-        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL,
+        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
                        LISTBROWSER_Labels, (ULONG)&p->lbnodes,
                        LISTBROWSER_Top, top, TAG_DONE);
     }

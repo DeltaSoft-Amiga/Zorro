@@ -74,8 +74,25 @@ typedef struct ZListing {
 enum { VIEW_LIST, VIEW_ICONS };
 enum { SORT_NAME, SORT_SIZE, SORT_TYPE, SORT_DATE };
 
+/* icon view state of a pane (grid.c) */
+typedef struct ZGridState {
+    struct Node **nodes;
+    LONG   count, cap;
+    LONG   top;                        /* first visible row */
+    /* the last click, written by the input.device task */
+    volatile LONG  click_idx;
+    volatile UWORD click_qual;
+    volatile BOOL  click_dbl;
+    ULONG  lsecs, lmics;
+    LONG   lidx;
+} ZGridState;
+
+struct ZWinCtx;
+
 typedef struct Pane {
     int      id;
+    struct ZWinCtx *ctx;        /* the window the pane is in */
+    ZGridState gst;
     char     path[ZPATH_MAX];   /* AmigaDOS path, e.g. "SYS:Prefs" */
     ZListing lst;
     struct List lbnodes;        /* nodes shown by the listbrowser */
@@ -127,11 +144,36 @@ enum { SPLIT_NONE, SPLIT_VERT, SPLIT_HORIZ };
 
 extern struct Screen *zscr;
 extern struct DrawInfo *zdri;
-extern struct Window *zwin;
-extern Object *zwinobj;
-extern Pane    zpane[ZPANES];
-extern int     zactive;         /* index of the active pane */
-extern int     zsplit;          /* SPLIT_xxx */
+
+/* one file manager window. The functions work on the current one, zcur:
+ * zwin, zpane and the rest below are its fields. */
+typedef struct ZWinCtx {
+    struct ZWinCtx *next;
+    struct Window *win;         /* NULL while closed */
+    Object  *winobj;
+    Pane     pane[ZPANES];
+    int      active;            /* index of the active pane */
+    int      split;             /* SPLIT_xxx */
+    Object  *places;            /* places.c */
+    Object  *preview;           /* preview.c */
+    BOOL     preview_on;
+    void    *gui;               /* gui.c's state */
+    void    *pl;                /* places.c's state */
+    void    *pv;                /* preview.c's state */
+    BOOL     closing;           /* close after its input */
+} ZWinCtx;
+
+extern ZWinCtx *zcur;           /* never NULL */
+extern ZWinCtx *zwins;          /* all open windows */
+#define zwin        (zcur->win)
+#define zwinobj     (zcur->winobj)
+#define zpane       (zcur->pane)
+#define zactive     (zcur->active)
+#define zsplit      (zcur->split)
+#define zplaces     (zcur->places)
+#define zpreview    (zcur->preview)
+#define zpreview_on (zcur->preview_on)
+#define FOR_WINDOWS(c) for (c = zwins; c; c = c->next)
 
 /* prefs.c */
 typedef struct ZPrefs {
@@ -250,11 +292,8 @@ void   places_refresh(void);
 BOOL   places_path(LONG index, char *buf, ULONG len);
 void   places_free(void);
 ULONG  places_volhash(void);
-extern Object *zplaces;
 
 /* preview.c */
-extern Object *zpreview;
-extern BOOL    zpreview_on;
 Object *preview_create(void);
 void   preview_free(void);
 void   preview_tick(void);
@@ -264,6 +303,10 @@ void   preview_invalidate(void);
 /* gui.c */
 BOOL   gui_open(BOOL show);
 void   gui_show(const char *path);
+BOOL   gui_new_window(const char *path, BOOL split);
+void   gui_close_window(ZWinCtx *c);
+BOOL   gui_input(ULONG sig);                     /* FALSE = quit */
+BOOL   gui_reap(void);
 void   gui_close(void);
 void   gui_update_location(void);
 void   gui_update_status(void);

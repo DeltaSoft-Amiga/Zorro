@@ -52,26 +52,35 @@ enum {
 
 struct Screen   *zscr;
 struct DrawInfo *zdri;
-struct Window   *zwin;
-Object          *zwinobj;
-Pane             zpane[ZPANES];
-int              zactive;
-int              zsplit;
 
-static Object *root, *mainrow, *rightgrp, *holder, *panesgrp, *pathstr, *statusbtn;
-static Object *tbimg[10];
-static Object *tbbtn[10];
-static struct Menu *menus;
+/* the windows; zcur is the one being worked on. With none open it points
+ * to an empty one, so nothing needs to check for NULL. */
+static ZWinCtx  nowin;
+ZWinCtx        *zcur = &nowin;
+ZWinCtx        *zwins;
+
 static APTR    vi;
-static char    wintitle[ZPATH_MAX + 16];
-static char    statustxt[256];
-static ULONG   flash_until;
-static char    hdrtxt[ZPANES][ZPATH_MAX + 8];
-static int     busy;
 
-/* typeahead */
-static char    tabuf[32];
-static ULONG   talast;
+/* what each window has of its own */
+struct GuiWin {
+    Object *root, *mainrow, *rightgrp, *holder, *panesgrp, *pathstr, *statusbtn;
+    Object *tbimg[10];
+    Object *tbbtn[10];
+    struct Menu *menus;
+    char    wintitle[ZPATH_MAX + 16];
+    char    statustxt[256];
+    ULONG   flash_until;
+    char    hdrtxt[ZPANES][ZPATH_MAX + 8];
+    int     busy;
+    /* typeahead */
+    char    tabuf[32];
+    ULONG   talast;
+    struct ColumnInfo cols[ZPANES][6];
+    LONG    lbname[ZPANES];     /* name column width (see fit_columns) */
+    LONG    lbgw[ZPANES];       /* pane width it was computed for */
+};
+static struct GuiWin nogui;
+#define G ((struct GuiWin *)(zcur->gui ? zcur->gui : &nogui))
 
 /* per-pane column layout (the listbrowser updates widths when dragged) */
 static struct ColumnInfo colsrc[] = {
@@ -82,9 +91,6 @@ static struct ColumnInfo colsrc[] = {
     { 130, (STRPTR)"Modified", CIF_FIXED | CIF_DRAGGABLE | CIF_SORTABLE },
     { -1,  (STRPTR)~0, -1 }
 };
-static struct ColumnInfo cols[ZPANES][6];
-static LONG lbname[ZPANES];     /* name column width (see fit_columns) */
-static LONG lbgw[ZPANES];       /* pane width it was computed for */
 
 /* fixed column widths from the screen font, so nothing gets clipped */
 static void measure_columns(void)
@@ -109,10 +115,11 @@ static void measure_columns(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* menus                                                               */
+/* menus                                                                 */
 
 static struct NewMenu newmenu[] = {
     { NM_TITLE, (STRPTR)"Project",           0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"New Window",        0, 0, 0, (APTR)CMD_NEWWINDOW },
     {  NM_ITEM, (STRPTR)"Open",              0, 0, 0, (APTR)CMD_OPEN },
     {  NM_ITEM, (STRPTR)"Open with Workbench  Shift+Enter", 0, 0, 0, (APTR)CMD_OPENWB },
     {  NM_ITEM, (STRPTR)"Leave Out on Desktop", 0, 0, 0, (APTR)CMD_LEAVEOUT },
@@ -232,10 +239,15 @@ static struct MenuItem *find_item(ULONG cmd)
 {
     struct Menu *m;
     struct MenuItem *it;
-    for (m = menus; m; m = m->NextMenu)
-        for (it = m->FirstItem; it; it = it->NextItem)
+    for (m = G->menus; m; m = m->NextMenu)
+        for (it = m->FirstItem; it; it = it->NextItem) {
+            struct MenuItem *sub;
             if ((ULONG)GTMENUITEM_USERDATA(it) == cmd)
                 return it;
+            for (sub = it->SubItem; sub; sub = sub->NextItem)
+                if ((ULONG)GTMENUITEM_USERDATA(sub) == cmd)
+                    return sub;
+        }
     return NULL;
 }
 
@@ -246,7 +258,7 @@ static void menu_check(ULONG cmd, BOOL on)
         return;
     if (zwin) ClearMenuStrip(zwin);
     if (on) it->Flags |= CHECKED; else it->Flags &= ~CHECKED;
-    if (zwin) ResetMenuStrip(zwin, menus);
+    if (zwin) ResetMenuStrip(zwin, G->menus);
 }
 
 /* ------------------------------------------------------------------ */
@@ -254,11 +266,11 @@ static void menu_check(ULONG cmd, BOOL on)
 
 static Object *tool(int idx, ULONG id, int icon, const char *hint)
 {
-    tbimg[idx] = icon_image(icon);
-    return tbbtn[idx] = ButtonObject,
+    G->tbimg[idx] = icon_image(icon);
+    return G->tbbtn[idx] = ButtonObject,
         GA_ID, id,
         GA_RelVerify, TRUE,
-        BUTTON_RenderImage, (ULONG)tbimg[idx],
+        BUTTON_RenderImage, (ULONG)G->tbimg[idx],
         BUTTON_BevelStyle, BVS_THIN,
         BUTTON_Transparent, TRUE,
     End;
@@ -269,19 +281,19 @@ static Object *make_lb(int i)
 {
     Pane *p = &zpane[i];
     LONG virt, gw;
-    memcpy(cols[i], colsrc, sizeof(colsrc));
-    cols[i][1].ci_Flags = CIF_FIXED | CIF_DRAGGABLE | CIF_SORTABLE;
-    cols[i][1].ci_Width = lbname[i];
-    virt = 22 + lbname[i] + cols[i][2].ci_Width + cols[i][3].ci_Width + cols[i][4].ci_Width;
+    memcpy(G->cols[i], colsrc, sizeof(colsrc));
+    G->cols[i][1].ci_Flags = CIF_FIXED | CIF_DRAGGABLE | CIF_SORTABLE;
+    G->cols[i][1].ci_Width = G->lbname[i];
+    virt = 22 + G->lbname[i] + G->cols[i][2].ci_Width + G->cols[i][3].ci_Width + G->cols[i][4].ci_Width;
     /* only scroll sideways when the columns do not fit */
-    gw = lbgw[i];
+    gw = G->lbgw[i];
     if (gw && virt <= gw - 34)
         virt = 0;
     p->lb = ListBrowserObject,
         LISTBROWSER_VirtualWidth, virt,
         GA_ID, GID_LB0 + i,
         GA_RelVerify, TRUE,
-        LISTBROWSER_ColumnInfo, (ULONG)cols[i],
+        LISTBROWSER_ColumnInfo, (ULONG)G->cols[i],
         LISTBROWSER_ColumnTitles, TRUE,
         LISTBROWSER_TitleClickable, TRUE,
         LISTBROWSER_SortColumn, p->sortby + 1,
@@ -329,9 +341,9 @@ static void set_header(int i)
     Pane *p = &zpane[i];
     if (!p->header)
         return;
-    snprintf(hdrtxt[i], sizeof(hdrtxt[i]), "%s %s", i == zactive ? "\273" : " ", p->path);
+    snprintf(G->hdrtxt[i], sizeof(G->hdrtxt[i]), "%s %s", i == zactive ? "\273" : " ", p->path);
     SetGadgetAttrs((struct Gadget *)p->header, zwin, NULL,
-                   GA_Text, (ULONG)hdrtxt[i],
+                   GA_Text, (ULONG)G->hdrtxt[i],
                    BUTTON_SoftStyle, i == zactive ? FSF_BOLD : FS_NORMAL,
                    TAG_DONE);
 }
@@ -343,13 +355,13 @@ static Object *make_panegroup(int i)
         p->header = NULL;
         return make_view(i);
     }
-    snprintf(hdrtxt[i], sizeof(hdrtxt[i]), "%s %s", i == zactive ? "\273" : " ", p->path);
+    snprintf(G->hdrtxt[i], sizeof(G->hdrtxt[i]), "%s %s", i == zactive ? "\273" : " ", p->path);
     return VLayoutObject,
         LAYOUT_SpaceInner, FALSE,
         LAYOUT_AddChild, p->header = ButtonObject,
             GA_ID, GID_HDR0 + i,
             GA_RelVerify, TRUE,
-            GA_Text, (ULONG)hdrtxt[i],
+            GA_Text, (ULONG)G->hdrtxt[i],
             BUTTON_Justification, BCJ_LEFT,
             BUTTON_BevelStyle, BVS_THIN,
             BUTTON_SoftStyle, i == zactive ? FSF_BOLD : FS_NORMAL,
@@ -369,12 +381,12 @@ static Object *make_panes(void)
         zpane[i].header = NULL;
     }
     if (zsplit == SPLIT_NONE)
-        return panesgrp = VLayoutObject,
+        return G->panesgrp = VLayoutObject,
             GA_ID, GID_PANES,
             LAYOUT_SpaceOuter, FALSE,
             LAYOUT_AddChild, make_panegroup(zactive),
         End;
-    return panesgrp = LayoutObject,
+    return G->panesgrp = LayoutObject,
         GA_ID, GID_PANES,
         LAYOUT_Orientation, zsplit == SPLIT_VERT ? LAYOUT_ORIENT_HORIZ : LAYOUT_ORIENT_VERT,
         LAYOUT_SpaceOuter, FALSE,
@@ -387,7 +399,7 @@ static Object *make_panes(void)
 /* Column layout: when a pane is too narrow for all columns, the name
  * column gets a fixed width (at least half the pane) and the list scrolls
  * sideways. The 3.2 listbrowser only honours widths given at creation, so
- * a change rebuilds the pane gadgets. lbname[i] is 0 for "fit to width". */
+ * a change rebuilds the pane gadgets. G->lbname[i] is 0 for "fit to width". */
 
 static LONG name_width(LONG gw)
 {
@@ -407,8 +419,8 @@ static void estimate_columns(LONG inner)
     if (zsplit == SPLIT_VERT)
         w /= 2;
     for (i = 0; i < ZPANES; i++) {
-        lbname[i] = name_width(w);
-        lbgw[i] = w;
+        G->lbname[i] = name_width(w);
+        G->lbgw[i] = w;
     }
 }
 
@@ -425,9 +437,9 @@ static void fit_columns(void)
         if (!g || g->Width <= 0)
             continue;
         n = name_width(g->Width);
-        if (n - lbname[i] > 6 || lbname[i] - n > 6) {
-            lbname[i] = n;
-            lbgw[i] = g->Width;
+        if (n - G->lbname[i] > 6 || G->lbname[i] - n > 6) {
+            G->lbname[i] = n;
+            G->lbgw[i] = g->Width;
             change = TRUE;
         }
     }
@@ -439,13 +451,13 @@ static void fit_columns(void)
 
 void gui_busy(BOOL on)
 {
-    busy += on ? 1 : -1;
+    G->busy += on ? 1 : -1;
     if (!zwin)
         return;
-    if (busy > 0)
+    if (G->busy > 0)
         SetWindowPointer(zwin, WA_BusyPointer, TRUE, WA_PointerDelay, TRUE, TAG_DONE);
     else {
-        busy = 0;
+        G->busy = 0;
         SetWindowPointer(zwin, TAG_DONE);
     }
 }
@@ -477,19 +489,19 @@ void gui_update_location(void)
         /* "Prefs - Zorro", or "WorkBenchP32 - Zorro" at a volume root */
         const char *f = path_file(p->path);
         if (p->virt)
-            snprintf(wintitle, sizeof(wintitle), "%s - Zorro",
+            snprintf(G->wintitle, sizeof(G->wintitle), "%s - Zorro",
                      p->virt == VIRT_DEVICES ? "Devices" : "Desktop");
         else if (f[0])
-            snprintf(wintitle, sizeof(wintitle), "%s - Zorro", f);
+            snprintf(G->wintitle, sizeof(G->wintitle), "%s - Zorro", f);
         else {
             int l = strlen(p->path);
-            snprintf(wintitle, sizeof(wintitle), "%.*s - Zorro", l > 0 ? l - 1 : 0, p->path);
+            snprintf(G->wintitle, sizeof(G->wintitle), "%.*s - Zorro", l > 0 ? l - 1 : 0, p->path);
         }
     }
-    SetAttrs(zwinobj, WA_Title, (ULONG)wintitle, TAG_DONE);
-    SetGadgetAttrs((struct Gadget *)pathstr, zwin, NULL, STRINGA_TextVal, (ULONG)p->path, TAG_DONE);
-    SetGadgetAttrs((struct Gadget *)tbbtn[0], zwin, NULL, GA_Disabled, p->hpos <= 0, TAG_DONE);
-    SetGadgetAttrs((struct Gadget *)tbbtn[1], zwin, NULL, GA_Disabled, p->hpos + 1 >= p->hcount, TAG_DONE);
+    SetAttrs(zwinobj, WA_Title, (ULONG)G->wintitle, TAG_DONE);
+    SetGadgetAttrs((struct Gadget *)G->pathstr, zwin, NULL, STRINGA_TextVal, (ULONG)p->path, TAG_DONE);
+    SetGadgetAttrs((struct Gadget *)G->tbbtn[0], zwin, NULL, GA_Disabled, p->hpos <= 0, TAG_DONE);
+    SetGadgetAttrs((struct Gadget *)G->tbbtn[1], zwin, NULL, GA_Disabled, p->hpos + 1 >= p->hcount, TAG_DONE);
     for (i = 0; i < ZPANES; i++)
         set_header(i);
 }
@@ -498,32 +510,32 @@ void gui_flash(const char *msg)
 {
     if (!zwin)
         return;
-    xstrlcpy(statustxt, msg, sizeof(statustxt));
-    flash_until = zticks + 25;
-    SetGadgetAttrs((struct Gadget *)statusbtn, zwin, NULL, GA_Text, (ULONG)statustxt, TAG_DONE);
+    xstrlcpy(G->statustxt, msg, sizeof(G->statustxt));
+    G->flash_until = zticks + 25;
+    SetGadgetAttrs((struct Gadget *)G->statusbtn, zwin, NULL, GA_Text, (ULONG)G->statustxt, TAG_DONE);
 }
 
 void gui_job_progress(void)
 {
     static char last[256];
-    if (!zwin || !fileops_progress(statustxt, sizeof(statustxt)))
+    if (!zwin || !fileops_progress(G->statustxt, sizeof(G->statustxt)))
         return;
-    if (!strcmp(last, statustxt))
+    if (!strcmp(last, G->statustxt))
         return;
-    strcpy(last, statustxt);
-    SetGadgetAttrs((struct Gadget *)statusbtn, zwin, NULL, GA_Text, (ULONG)statustxt, TAG_DONE);
+    strcpy(last, G->statustxt);
+    SetGadgetAttrs((struct Gadget *)G->statusbtn, zwin, NULL, GA_Text, (ULONG)G->statustxt, TAG_DONE);
 }
 
 void gui_update_status(void)
 {
-    if (!zwin || zticks < flash_until)
+    if (!zwin || zticks < G->flash_until)
         return;
     if (zjob) {
         gui_job_progress();
         return;
     }
-    pane_status(&zpane[zactive], statustxt, sizeof(statustxt));
-    SetGadgetAttrs((struct Gadget *)statusbtn, zwin, NULL, GA_Text, (ULONG)statustxt, TAG_DONE);
+    pane_status(&zpane[zactive], G->statustxt, sizeof(G->statustxt));
+    SetGadgetAttrs((struct Gadget *)G->statusbtn, zwin, NULL, GA_Text, (ULONG)G->statustxt, TAG_DONE);
 }
 
 void gui_set_active(int i)
@@ -543,9 +555,9 @@ static void rebuild_panes(void)
         pane_detach(&zpane[i]);
     /* SetAttrs, not SetGadgetAttrs: nothing may render before WM_RETHINK
      * has laid the new gadgets out */
-    SetAttrs(holder, LAYOUT_RemoveChild, (ULONG)panesgrp, TAG_DONE);
+    SetAttrs(G->holder, LAYOUT_RemoveChild, (ULONG)G->panesgrp, TAG_DONE);
     np = make_panes();
-    SetAttrs(holder, LAYOUT_AddChild, (ULONG)np, TAG_DONE);
+    SetAttrs(G->holder, LAYOUT_AddChild, (ULONG)np, TAG_DONE);
     /* the new listbrowsers were created with their lists attached */
     DoMethod(zwinobj, WM_RETHINK);
     for (i = 0; i < ZPANES; i++)
@@ -556,9 +568,9 @@ static void rebuild_panes(void)
         struct Gadget *g = (struct Gadget *)zpane[i].lb;
         if (g && g->Width > 0) {
             LONG n = name_width(g->Width);
-            if (n - lbname[i] > 6 || lbname[i] - n > 6) {
-                lbname[i] = n;
-                lbgw[i] = g->Width;
+            if (n - G->lbname[i] > 6 || G->lbname[i] - n > 6) {
+                G->lbname[i] = n;
+                G->lbgw[i] = g->Width;
                 rebuild_panes();
                 return;
             }
@@ -594,23 +606,75 @@ void gui_set_split(int mode)
 
 /* ------------------------------------------------------------------ */
 
+/* the screen and what all windows share */
 BOOL gui_open(BOOL show)
 {
-    ULONG w, h;
-
     if (!(zscr = LockPubScreen(NULL)))
         return FALSE;
     zdri = GetScreenDrawInfo(zscr);
     DBG("screen locked");
     icons_init(zscr);
     DBG("icons ok");
-
     measure_columns();
     fix_mutex();
     fix_themes();
-    if ((vi = GetVisualInfo(zscr, TAG_DONE)) &&
-        (menus = CreateMenus(newmenu, GTMN_FrontPen, 0, TAG_DONE)))
-        LayoutMenus(menus, vi, GTMN_NewLookMenus, TRUE, TAG_DONE);
+    if (!(vi = GetVisualInfo(zscr, TAG_DONE)))
+        return FALSE;
+    {
+        int i;
+        for (i = 0; i < ZPANES; i++) {
+            pane_init(&nowin.pane[i], i);
+            nowin.pane[i].ctx = &nowin;
+        }
+    }
+    return show ? gui_new_window(NULL, FALSE) : TRUE;
+}
+
+static int nwindows(void)
+{
+    ZWinCtx *c;
+    int n = 0;
+    FOR_WINDOWS(c)
+        n++;
+    return n;
+}
+
+/* a new file manager window, which becomes the current one. path NULL:
+ * where the user left off */
+BOOL gui_new_window(const char *path, BOOL split)
+{
+    ZWinCtx *c, **tail;
+    ULONG w, h;
+    WORD x, y, off;
+    int i;
+
+    if (nwindows() >= 8) {
+        gui_message("Zorro", "Close a window first: Zorro opens up to 8.");
+        return FALSE;
+    }
+    if (!(c = AllocVec(sizeof(ZWinCtx), MEMF_ANY | MEMF_CLEAR)))
+        return FALSE;
+    if (!(c->gui = AllocVec(sizeof(struct GuiWin), MEMF_ANY | MEMF_CLEAR))) {
+        FreeVec(c);
+        return FALSE;
+    }
+    off = nwindows() * 24;              /* cascade */
+    for (i = 0; i < ZPANES; i++) {
+        Pane *p = &c->pane[i];
+        pane_init(p, i);
+        p->ctx = c;
+        p->sortby = zprefs.sort[i] >= SORT_NAME && zprefs.sort[i] <= SORT_DATE ? zprefs.sort[i] : SORT_NAME;
+        p->sortrev = zprefs.rev[i];
+        p->showinfo = zprefs.showinfo;
+    }
+    for (tail = &zwins; *tail; tail = &(*tail)->next)
+        ;
+    *tail = c;
+    zcur = c;
+
+    fix_themes();                       /* the theme checked now */
+    if ((G->menus = CreateMenus(newmenu, GTMN_FrontPen, 0, TAG_DONE)))
+        LayoutMenus(G->menus, vi, GTMN_NewLookMenus, TRUE, TAG_DONE);
 
     w = zscr->Width * 3 / 4;
     h = zscr->Height * 3 / 4;
@@ -627,14 +691,20 @@ BOOL gui_open(BOOL show)
             zprefs.y = zscr->Height - zprefs.h;
         w = zprefs.w - 20;
     }
+    x = zprefs.x;
+    y = zprefs.y;
+    if (off) {
+        x = x + off + zprefs.w <= zscr->Width ? x + off : x - off > 0 ? x - off : 0;
+        y = y + off + zprefs.h <= zscr->Height ? y + off : y - off > zscr->BarHeight ? y - off : zscr->BarHeight + 1;
+    }
     estimate_columns(w);
 
     zwinobj = WindowObject,
         WA_Title, (ULONG)"Zorro",
         WA_ScreenTitle, (ULONG)"Zorro " ZORRO_VERSION " - File Manager",
         WA_PubScreen, (ULONG)zscr,
-        zprefs.w ? WA_Left : TAG_IGNORE, zprefs.x,
-        zprefs.w ? WA_Top : TAG_IGNORE, zprefs.y,
+        zprefs.w ? WA_Left : TAG_IGNORE, x,
+        zprefs.w ? WA_Top : TAG_IGNORE, y,
         zprefs.w ? WA_Width : WA_InnerWidth, zprefs.w ? zprefs.w : w,
         zprefs.w ? WA_Height : WA_InnerHeight, zprefs.w ? zprefs.h : h,
         WA_DragBar, TRUE,
@@ -644,13 +714,14 @@ BOOL gui_open(BOOL show)
         WA_Activate, TRUE,
         WA_NewLookMenus, TRUE,
         WA_SizeBBottom, TRUE,
-        WA_IDCMP, IDCMP_RAWKEY | IDCMP_MENUPICK | IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE,
+        WA_IDCMP, IDCMP_RAWKEY | IDCMP_MENUPICK | IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE |
+                  IDCMP_ACTIVEWINDOW,
         zprefs.w ? TAG_IGNORE : WINDOW_Position, WPOS_CENTERSCREEN,
         WINDOW_IconifyGadget, TRUE,
         WINDOW_IconTitle, (ULONG)"Zorro",
-        WINDOW_MenuStrip, (ULONG)menus,
+        WINDOW_MenuStrip, (ULONG)G->menus,
         WINDOW_GadgetHelp, TRUE,
-        WINDOW_ParentGroup, root = VLayoutObject,
+        WINDOW_ParentGroup, G->root = VLayoutObject,
             GA_ID, GID_ROOT,
             LAYOUT_SpaceOuter, TRUE,
             LAYOUT_DeferLayout, TRUE,
@@ -663,7 +734,7 @@ BOOL gui_open(BOOL show)
                 LAYOUT_AddChild, tool(2, GID_UP, ZI_TB_UP, "Parent folder (Alt+Up)"), CHILD_WeightedWidth, 0,
                 LAYOUT_AddChild, tool(3, GID_HOME, ZI_TB_HOME, "System (Alt+Home)"), CHILD_WeightedWidth, 0,
                 LAYOUT_AddChild, tool(4, GID_REFRESH, ZI_TB_REFRESH, "Reload (F5)"), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, pathstr = StringObject,
+                LAYOUT_AddChild, G->pathstr = StringObject,
                     GA_ID, GID_PATH,
                     GA_RelVerify, TRUE,
                     STRINGA_MaxChars, ZPATH_MAX - 1,
@@ -679,15 +750,15 @@ BOOL gui_open(BOOL show)
             CHILD_WeightedHeight, 0,
 
             /* places | panes */
-            LAYOUT_AddChild, mainrow = HLayoutObject,
+            LAYOUT_AddChild, G->mainrow = HLayoutObject,
                 GA_ID, GID_MAIN,
                 LAYOUT_SpaceOuter, FALSE,
                 LAYOUT_AddChild, places_create(),
                 CHILD_WeightedWidth, 20,
                 CHILD_WeightBar, TRUE,
-                LAYOUT_AddChild, rightgrp = HLayoutObject,
+                LAYOUT_AddChild, G->rightgrp = HLayoutObject,
                     LAYOUT_SpaceOuter, FALSE,
-                    LAYOUT_AddChild, holder = VLayoutObject,
+                    LAYOUT_AddChild, G->holder = VLayoutObject,
                         LAYOUT_SpaceOuter, FALSE,
                         LAYOUT_AddChild, make_panes(),
                     End,
@@ -696,7 +767,7 @@ BOOL gui_open(BOOL show)
             End,
 
             /* status bar */
-            LAYOUT_AddChild, statusbtn = ButtonObject,
+            LAYOUT_AddChild, G->statusbtn = ButtonObject,
                 GA_ID, GID_STATUS,
                 GA_ReadOnly, TRUE,
                 GA_Text, (ULONG)"",
@@ -708,75 +779,175 @@ BOOL gui_open(BOOL show)
     End;
 
     DBG("winobj %x", zwinobj);
-    if (!zwinobj)
+    if (!zwinobj || !(zwin = RA_OpenWindow(zwinobj))) {
+        gui_close_window(c);
         return FALSE;
-    SetAttrs(tbbtn[7], GA_Disabled, TRUE, TAG_DONE);
-    if (!show)
-        return TRUE;                    /* desktop mode: opened on demand */
-    if (!(zwin = RA_OpenWindow(zwinobj)))
-        return FALSE;
+    }
+    SetAttrs(G->tbbtn[7], GA_Disabled, TRUE, TAG_DONE);
     fit_columns();
-    return TRUE;
-}
 
-/* open (or bring to front) the file manager window; path: go there */
-void gui_show(const char *path)
-{
-    if (!zwinobj)
-        return;
-    if (!zwin) {
-        if (!(zwin = RA_OpenWindow(zwinobj)))
-            return;
-        fit_columns();
-    }
-    WindowToFront(zwin);
-    ActivateWindow(zwin);
     if (path && path[0]) {
-        pane_go(&zpane[zactive], path, TRUE);
-        gui_update_location();
-        gui_update_status();
+        if (!pane_go(&zpane[0], path, TRUE))
+            pane_go(&zpane[0], "SYS:", TRUE);
+    } else {
+        /* reopen where the user left off (local folders only) */
+        if (zprefs.path[1][0] && zprefs.split)
+            pane_go(&zpane[1], zprefs.path[1], TRUE);
+        if (!pane_go(&zpane[0], zprefs.path[0][0] ? zprefs.path[0] : "SYS:", TRUE))
+            pane_go(&zpane[0], "SYS:", TRUE);
     }
-}
-
-/* desktop mode: closing the window only hides it */
-static BOOL gui_hide(void)
-{
-    if (!zdesk)
-        return FALSE;
-    gui_save_state();
-    if (zwin) {
-        RA_CloseWindow(zwinobj);
-        zwin = NULL;
-    }
+    gui_apply_prefs();
+    if (split)
+        gui_set_split(SPLIT_VERT);
+    gui_update_location();
+    gui_update_status();
     return TRUE;
 }
 
-void gui_close(void)
+/* close a window and free what it had; another one becomes current */
+void gui_close_window(ZWinCtx *c)
 {
+    ZWinCtx **pp;
     int i;
+    zcur = c;
+    if (zwin)
+        gui_save_state();
     for (i = 0; i < ZPANES; i++)
         pane_detach(&zpane[i]);
-    if (zwinobj) {
+    if (zwinobj)
         DisposeObject(zwinobj);
-        zwinobj = NULL;
-        zwin = NULL;
-    }
+    zwinobj = NULL;
+    zwin = NULL;
+    zplaces = NULL;
+    zpreview = NULL;
+    for (i = 0; i < ZPANES; i++)
+        pane_free(&zpane[i]);
+    places_free();
+    preview_free();
     for (i = 0; i < 10; i++)
-        if (tbimg[i]) { DisposeObject(tbimg[i]); tbimg[i] = NULL; }
-    if (menus) FreeMenus(menus);
+        if (G->tbimg[i])
+            DisposeObject(G->tbimg[i]);
+    if (G->menus)
+        FreeMenus(G->menus);
+    for (pp = &zwins; *pp; pp = &(*pp)->next)
+        if (*pp == c) {
+            *pp = c->next;
+            break;
+        }
+    FreeVec(c->gui);
+    FreeVec(c);
+    zcur = zwins ? zwins : &nowin;
+}
+
+/* the window whose pane shows path, or NULL */
+static ZWinCtx *window_at(const char *path)
+{
+    ZWinCtx *c;
+    FOR_WINDOWS(c)
+        if (c->win && !Stricmp((STRPTR)c->pane[c->active].path, (STRPTR)path))
+            return c;
+    return NULL;
+}
+
+/* from the desktop or another Zorro: show path (a folder) in a window,
+ * as Workbench does: the one already showing it, or a new one */
+void gui_show(const char *path)
+{
+    ZWinCtx *c = NULL;
+    if (path && path[0])
+        c = window_at(path);
+    else
+        FOR_WINDOWS(c)
+            if (c->win)
+                break;
+    if (!c) {
+        gui_new_window(path, FALSE);
+        return;
+    }
+    zcur = c;
+    WindowToFront(zwin);
+    ActivateWindow(zwin);
+}
+
+/* the window's close gadget, Close and Quit: in desktop mode, or with
+ * other windows open, only this window closes */
+static BOOL gui_hide(void)
+{
+    zcur->closing = TRUE;
+    return zdesk != NULL || nwindows() > 1;
+}
+
+/* everything, at the end */
+void gui_close(void)
+{
+    while (zwins)
+        gui_close_window(zwins);
+    zcur = &nowin;
+    {
+        int i;
+        for (i = 0; i < ZPANES; i++)
+            pane_free(&nowin.pane[i]);
+    }
     if (vi) FreeVisualInfo(vi);
+    vi = NULL;
     icons_free();
     if (zdri) FreeScreenDrawInfo(zscr, zdri);
     if (zscr) UnlockPubScreen(NULL, zscr);
     zscr = NULL;
+    zdri = NULL;
 }
 
+/* all windows */
 ULONG gui_sigmask(void)
 {
-    ULONG sig = 0;
-    if (zwinobj)
-        GetAttr(WINDOW_SigMask, zwinobj, &sig);
-    return sig;
+    ULONG all = 0;
+    ZWinCtx *c;
+    FOR_WINDOWS(c) {
+        ULONG sig = 0;
+        if (c->winobj)
+            GetAttr(WINDOW_SigMask, c->winobj, &sig);
+        all |= sig;
+    }
+    return all;
+}
+
+/* input for any window; FALSE: quit Zorro */
+BOOL gui_input(ULONG sig)
+{
+    ZWinCtx *c, *next;
+    for (c = zwins; c; c = next) {
+        ULONG wsig = 0, result;
+        UWORD code;
+        next = c->next;
+        if (c->winobj)
+            GetAttr(WINDOW_SigMask, c->winobj, &wsig);
+        if (!(sig & wsig))
+            continue;
+        zcur = c;
+        while ((result = RA_HandleInput(zwinobj, &code)) != WMHI_LASTMSG) {
+            if (!gui_handle(result, code)) {
+                if (!c->closing)
+                    return FALSE;
+                break;
+            }
+            if (c->closing)
+                break;
+        }
+    }
+    return gui_reap();
+}
+
+/* close the windows marked for it (Quit on the desktop closes them all);
+ * FALSE: nothing is left open */
+BOOL gui_reap(void)
+{
+    ZWinCtx *c, *next;
+    for (c = zwins; c; c = next) {
+        next = c->next;
+        if (c->closing)
+            gui_close_window(c);
+    }
+    return zwins || zdesk;
 }
 
 /* ------------------------------------------------------------------ */
@@ -784,7 +955,7 @@ ULONG gui_sigmask(void)
 
 static void activate_path(void)
 {
-    ActivateLayoutGadget((struct Gadget *)root, zwin, NULL, (ULONG)pathstr);
+    ActivateLayoutGadget((struct Gadget *)G->root, zwin, NULL, (ULONG)G->pathstr);
 }
 
 static void toggle_info(void)
@@ -804,14 +975,14 @@ static void toggle_preview(void)
         Object *o = preview_create();
         if (!o)
             return;
-        SetAttrs(rightgrp, LAYOUT_ModifyChild, (ULONG)holder, CHILD_WeightBar, TRUE, TAG_DONE);
-        SetAttrs(rightgrp, LAYOUT_AddChild, (ULONG)o, CHILD_WeightedWidth, 40, TAG_DONE);
+        SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)G->holder, CHILD_WeightBar, TRUE, TAG_DONE);
+        SetAttrs(G->rightgrp, LAYOUT_AddChild, (ULONG)o, CHILD_WeightedWidth, 40, TAG_DONE);
         zpreview_on = TRUE;
         preview_invalidate();
     } else {
         zpreview_on = FALSE;
-        SetAttrs(rightgrp, LAYOUT_RemoveChild, (ULONG)zpreview, TAG_DONE);
-        SetAttrs(rightgrp, LAYOUT_ModifyChild, (ULONG)holder, CHILD_WeightBar, FALSE, TAG_DONE);
+        SetAttrs(G->rightgrp, LAYOUT_RemoveChild, (ULONG)zpreview, TAG_DONE);
+        SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)G->holder, CHILD_WeightBar, FALSE, TAG_DONE);
         zpreview = NULL;
         preview_free();
     }
@@ -857,7 +1028,21 @@ BOOL gui_command(ULONG cmd)
     switch (cmd) {
     case CMD_OPEN:       pane_open_selected(p); break;
     case CMD_LOCATION:   activate_path(); break;
-    case CMD_QUIT:       return gui_hide();
+    case CMD_QUIT:
+        if (!zdesk)
+            return FALSE;
+        {
+            ZWinCtx *c;
+            FOR_WINDOWS(c)
+                c->closing = TRUE;      /* the desktop stays */
+        }
+        return TRUE;
+    case CMD_NEWWINDOW: {
+        char here[ZPATH_MAX];
+        xstrlcpy(here, p->path, sizeof(here));
+        gui_new_window(here[0] && !p->rem ? here : NULL, FALSE);
+        break;
+    }
     case CMD_CLOSE:      return gui_hide();
     case CMD_SELALL:     pane_select_all(p, TRUE); gui_update_status(); break;
     case CMD_SELNONE:    pane_select_all(p, FALSE); gui_update_status(); break;
@@ -872,13 +1057,33 @@ BOOL gui_command(ULONG cmd)
         if (k > nthemes)
             break;
         theme_set(k ? themenames[k - 1] : "");
-        for (i = 0; i < ZPANES; i++)
-            if (zpane[i].grid)
-                grid_redraw(&zpane[i]);
-            else if (zpane[i].lb && zwin)
-                RefreshGList((struct Gadget *)zpane[i].lb, zwin, NULL, 1);
-        if (zplaces && zwin)
-            RefreshGList((struct Gadget *)zplaces, zwin, NULL, 1);
+        {
+            ZWinCtx *cur = zcur, *c;
+            FOR_WINDOWS(c) {
+                zcur = c;
+                for (i = 0; i < ZPANES; i++)
+                    if (zpane[i].grid)
+                        grid_redraw(&zpane[i]);
+                    else if (zpane[i].lb && zwin)
+                        RefreshGList((struct Gadget *)zpane[i].lb, zwin, NULL, 1);
+                if (zplaces && zwin)
+                    RefreshGList((struct Gadget *)zplaces, zwin, NULL, 1);
+                /* the check mark in every window's menu */
+                if (zwin)
+                    ClearMenuStrip(zwin);
+                {
+                    struct MenuItem *it;
+                    int t;
+                    for (t = 0; t <= 8; t++)
+                        if ((it = find_item(CMD_THEME0 + t))) {
+                            if (t == k) it->Flags |= CHECKED; else it->Flags &= ~CHECKED;
+                        }
+                }
+                if (zwin)
+                    ResetMenuStrip(zwin, G->menus);
+            }
+            zcur = cur;
+        }
         desktop_retheme();
         prefs_save();
         break;
@@ -1044,7 +1249,7 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
     case K_BS:    return gui_command(CMD_PARENT);
     case K_TAB:   return gui_command(CMD_SWITCHPANE);
     case K_ESC:
-        tabuf[0] = 0;
+        G->tabuf[0] = 0;
         if (zjob) return gui_command(CMD_ABORT);
         return gui_command(CMD_SELNONE);
     case K_DEL:   return gui_command(CMD_DELETE);
@@ -1079,15 +1284,15 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
 
     /* typeahead: letters typed within a second build a prefix */
     if (ch > 32) {
-        ULONG len = strlen(tabuf);
-        if (zticks - talast > 10)
+        ULONG len = strlen(G->tabuf);
+        if (zticks - G->talast > 10)
             len = 0;
-        talast = zticks;
-        if (len < sizeof(tabuf) - 1) {
-            tabuf[len] = ch;
-            tabuf[len + 1] = 0;
+        G->talast = zticks;
+        if (len < sizeof(G->tabuf) - 1) {
+            G->tabuf[len] = ch;
+            G->tabuf[len + 1] = 0;
         }
-        pane_typeahead(p, tabuf);
+        pane_typeahead(p, G->tabuf);
         gui_update_status();
     }
     return TRUE;
@@ -1141,7 +1346,7 @@ BOOL gui_handle(ULONG result, UWORD code)
     case WMHI_MENUPICK: {
         UWORD num = code;
         while (num != MENUNULL) {
-            struct MenuItem *it = ItemAddress(menus, num);
+            struct MenuItem *it = ItemAddress(G->menus, num);
             if (!it)
                 break;
             if (!gui_command((ULONG)GTMENUITEM_USERDATA(it)))
@@ -1162,7 +1367,7 @@ BOOL gui_handle(ULONG result, UWORD code)
         case GID_HIDDEN:  gui_command(CMD_TOGGLEINFO); break;
         case GID_PATH: {
             STRPTR s = NULL;
-            GetAttr(STRINGA_TextVal, pathstr, (ULONG *)&s);
+            GetAttr(STRINGA_TextVal, G->pathstr, (ULONG *)&s);
             if (s && *s)
                 pane_go(&zpane[zactive], s, TRUE);
             break;
@@ -1367,6 +1572,10 @@ void gui_apply_prefs(void)
 void gui_save_state(void)
 {
     int i;
+    if (!zcur->gui) {               /* no window: nothing of one to keep */
+        prefs_save();
+        return;
+    }
     if (zwin) {
         zprefs.x = zwin->LeftEdge;
         zprefs.y = zwin->TopEdge;
