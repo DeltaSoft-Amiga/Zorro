@@ -43,6 +43,7 @@
 #define GRIDA_Pane   (TAG_USER + 0x5A0001)
 #define CELL_W       92
 #define ICON_H       52
+#define DRAG_START   5           /* pixels before a press becomes a drag */
 
 typedef ZGridState GridState;
 
@@ -289,11 +290,41 @@ static ULONG grid_dispatch(register Class *cl __asm("a0"), register Object *o __
         s->lidx = s->click_dbl ? -1 : idx;
         s->click_idx = idx;
         s->click_qual = ie->ie_Qualifier;
+        s->click_drag = FALSE;
         *in->gpi_Termination = (UWORD)(idx & 0xFFFF);
+        if (idx >= 0 && !s->click_dbl && ie->ie_Code == SELECTDOWN) {
+            /* on an icon: a click, or the start of a drag */
+            s->px = in->gpi_Mouse.X;
+            s->py = in->gpi_Mouse.Y;
+            return GMR_MEACTIVE;
+        }
         return GMR_NOREUSE | GMR_VERIFY;
     }
-    case GM_HANDLEINPUT:
-        return GMR_NOREUSE;
+    case GM_HANDLEINPUT: {
+        struct gpInput *in = (struct gpInput *)msg;
+        struct InputEvent *ie = in->gpi_IEvent;
+        GridState *s;
+        WORD dx, dy;
+        gi = INST_DATA(cl, o);
+        s = &gi->pane->gst;
+        if (!ie || ie->ie_Class == IECLASS_TIMER)
+            return GMR_MEACTIVE;
+        if (ie->ie_Class == IECLASS_RAWMOUSE && ie->ie_Code == SELECTUP) {
+            *in->gpi_Termination = (UWORD)(s->click_idx & 0xFFFF);
+            return GMR_NOREUSE | GMR_VERIFY;
+        }
+        if (ie->ie_Class == IECLASS_RAWMOUSE && ie->ie_Code == MENUDOWN)
+            return GMR_NOREUSE;
+        dx = in->gpi_Mouse.X - s->px;
+        dy = in->gpi_Mouse.Y - s->py;
+        if (dx > DRAG_START || -dx > DRAG_START || dy > DRAG_START || -dy > DRAG_START) {
+            s->click_drag = TRUE;
+            s->lidx = -1;
+            *in->gpi_Termination = ZDRAG_CODE;
+            return GMR_NOREUSE | GMR_VERIFY;
+        }
+        return GMR_MEACTIVE;
+    }
     case GM_GOINACTIVE:
         return 0;
     }
@@ -466,6 +497,34 @@ LONG grid_last_click(Pane *p, UWORD *qual, BOOL *dbl)
     *qual = s->click_qual;
     *dbl = s->click_dbl;
     return s->click_idx;
+}
+
+BOOL grid_dragging(Pane *p)
+{
+    return p->gst.click_drag;
+}
+
+/* the entry under window position x,y, or -1 */
+LONG grid_hit(Pane *p, WORD x, WORD y)
+{
+    GridState *s = &p->gst;
+    struct Gadget *g = (struct Gadget *)p->grid;
+    LONG cols, rows, c, r, idx;
+    WORD pad;
+    if (!g || x < g->LeftEdge || y < g->TopEdge ||
+        x >= g->LeftEdge + g->Width || y >= g->TopEdge + g->Height)
+        return -1;
+    x -= g->LeftEdge;
+    y -= g->TopEdge;
+    cols = cols_of(g);
+    rows = rows_of(g, gfont());
+    pad = (g->Width - cols * CELL_W) / 2;
+    c = (x - pad) / CELL_W;
+    r = y / cell_h(gfont());
+    if (x < pad || c >= cols || r >= rows)
+        return -1;
+    idx = (s->top + r) * cols + c;
+    return idx < s->count ? idx : -1;
 }
 
 /* draw one cell straight into the window, if it is visible: an icon

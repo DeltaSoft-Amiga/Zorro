@@ -14,7 +14,7 @@
 #include <intuition/classusr.h>
 
 #define ZORRO_NAME     "Zorro"
-#define ZORRO_VERSION  "0.6"
+#define ZORRO_VERSION  "0.7"
 #define ZORRO_DATE     "21.12.2026"
 
 #define ZPATH_MAX      512
@@ -40,6 +40,12 @@ enum {
 #define ZEF_LINK      0x04
 #define ZEF_HIDDEN    0x08      /* hidden by the current filter */
 #define ZEF_ICONTRIED 0x10      /* icon view tried to load its .info */
+#define ZEF_PRESEL    0x20      /* was selected when a drag began (list view) */
+
+/* GADGETUP code of a pane gadget whose items start being dragged */
+#define ZDRAG_CODE    0xFFFE
+/* ... and of a press in a pane that did nothing else (empty space) */
+#define ZACTIVE_CODE  0xFFFD
 
 typedef struct ZEntry {
     STRPTR name;
@@ -83,6 +89,8 @@ typedef struct ZGridState {
     volatile LONG  click_idx;
     volatile UWORD click_qual;
     volatile BOOL  click_dbl;
+    volatile BOOL  click_drag;         /* the press turned into a drag */
+    WORD   px, py;                     /* where the press was */
     ULONG  lsecs, lmics;
     LONG   lidx;
 } ZGridState;
@@ -256,10 +264,20 @@ void   grid_scroll_to(Pane *p, LONG top);
 LONG   grid_cols(Pane *p);
 LONG   grid_page(Pane *p);
 LONG   grid_last_click(Pane *p, UWORD *qual, BOOL *dbl);
+LONG   grid_hit(Pane *p, WORD x, WORD y);   /* window coords -> index or -1 */
+BOOL   grid_dragging(Pane *p);
 BOOL   grid_idle(Pane *p);
 BOOL   grid_pending(Pane *p);
 void   grid_redraw_entry(Pane *p, ZEntry *e);
 void   pane_grid_click(Pane *p);
+
+/* dnd.c */
+BOOL   dnd_init(void);
+void   dnd_cleanup(void);
+Object *dnd_listbrowser(Pane *p, ULONG tag1, ...);
+Object *dnd_pointer(void);
+void   dnd_list_restore(Pane *p);
+LONG   dnd_list_hit(Pane *p, WORD x, WORD y);
 struct Hook *icon_hook(void);
 Object *icon_image(int icon);   /* BOOPSI image for buttons */
 
@@ -315,6 +333,7 @@ void   gui_close(void);
 void   gui_update_location(void);
 void   gui_update_status(void);
 void   gui_set_active(int pane);
+BOOL   gui_drop_target(struct Window *w, WORD sx, WORD sy, char *dest, ULONG len, Pane **tp);
 void   gui_set_split(int mode);
 BOOL   gui_handle(ULONG result, UWORD code);    /* FALSE = quit */
 BOOL   gui_rawkey(UWORD code, UWORD qual);       /* FALSE = quit */

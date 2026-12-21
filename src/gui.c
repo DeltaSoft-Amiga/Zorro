@@ -38,6 +38,8 @@
 #include "icons16.h"
 #include "cmd.h"
 #include "fileops.h"
+#include "wbpatch.h"
+#include <proto/layers.h>
 #include <proto/label.h>
 #include <images/label.h>
 
@@ -78,6 +80,7 @@ struct GuiWin {
     struct ColumnInfo cols[ZPANES][6];
     LONG    lbname[ZPANES];     /* name column width (see fit_columns) */
     LONG    lbgw[ZPANES];       /* pane width it was computed for */
+    Pane   *dragsrc;            /* files being dragged out of this pane */
 };
 static struct GuiWin nogui;
 #define G ((struct GuiWin *)(zcur->gui ? zcur->gui : &nogui))
@@ -289,10 +292,11 @@ static Object *make_lb(int i)
     gw = G->lbgw[i];
     if (gw && virt <= gw - 34)
         virt = 0;
-    p->lb = ListBrowserObject,
+    p->lb = dnd_listbrowser(p,
         LISTBROWSER_VirtualWidth, virt,
         GA_ID, GID_LB0 + i,
         GA_RelVerify, TRUE,
+        GA_Immediate, TRUE,
         LISTBROWSER_ColumnInfo, (ULONG)G->cols[i],
         LISTBROWSER_ColumnTitles, TRUE,
         LISTBROWSER_TitleClickable, TRUE,
@@ -304,7 +308,7 @@ static Object *make_lb(int i)
         LISTBROWSER_AutoWheel, TRUE,
         LISTBROWSER_HorizontalProp, TRUE,
         LISTBROWSER_Spacing, 1,
-    End;
+        TAG_DONE);
     return p->lb;
 }
 
@@ -327,6 +331,7 @@ static Object *make_view(int i)
         LAYOUT_AddChild, p->gscroll = ScrollerObject,
             GA_ID, GID_GSCR0 + i,
             GA_RelVerify, TRUE,
+            GA_Immediate, TRUE,
             SCROLLER_Orientation, SORIENT_VERT,
             SCROLLER_Arrows, TRUE,
         End,
@@ -334,6 +339,15 @@ static Object *make_view(int i)
     End;
     grid_reload(p, FALSE);
     return o;
+}
+
+/* the active pane's header is filled with the selection colour */
+static ULONG hdr_pen(int i, BOOL text)
+{
+    BOOL on = i == zactive;
+    if (!zdri)
+        return text ? 1 : 0;
+    return zdri->dri_Pens[text ? (on ? FILLTEXTPEN : TEXTPEN) : (on ? FILLPEN : BACKGROUNDPEN)];
 }
 
 static void set_header(int i)
@@ -345,6 +359,8 @@ static void set_header(int i)
     SetGadgetAttrs((struct Gadget *)p->header, zwin, NULL,
                    GA_Text, (ULONG)G->hdrtxt[i],
                    BUTTON_SoftStyle, i == zactive ? FSF_BOLD : FS_NORMAL,
+                   BUTTON_BackgroundPen, hdr_pen(i, FALSE),
+                   BUTTON_TextPen, hdr_pen(i, TRUE),
                    TAG_DONE);
 }
 
@@ -365,6 +381,8 @@ static Object *make_panegroup(int i)
             BUTTON_Justification, BCJ_LEFT,
             BUTTON_BevelStyle, BVS_THIN,
             BUTTON_SoftStyle, i == zactive ? FSF_BOLD : FS_NORMAL,
+            BUTTON_BackgroundPen, hdr_pen(i, FALSE),
+            BUTTON_TextPen, hdr_pen(i, TRUE),
         End,
         CHILD_WeightedHeight, 0,
         LAYOUT_AddChild, make_view(i),
@@ -715,7 +733,7 @@ BOOL gui_new_window(const char *path, BOOL split)
         WA_NewLookMenus, TRUE,
         WA_SizeBBottom, TRUE,
         WA_IDCMP, IDCMP_RAWKEY | IDCMP_MENUPICK | IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE |
-                  IDCMP_ACTIVEWINDOW,
+                  IDCMP_ACTIVEWINDOW | IDCMP_GADGETDOWN | IDCMP_MOUSEBUTTONS,
         zprefs.w ? TAG_IGNORE : WINDOW_Position, WPOS_CENTERSCREEN,
         WINDOW_IconifyGadget, TRUE,
         WINDOW_IconTitle, (ULONG)"Zorro",
@@ -790,11 +808,15 @@ BOOL gui_new_window(const char *path, BOOL split)
         if (!pane_go(&zpane[0], path, TRUE))
             pane_go(&zpane[0], "SYS:", TRUE);
     } else {
-        /* reopen where the user left off (local folders only) */
-        if (zprefs.path[1][0] && zprefs.split)
-            pane_go(&zpane[1], zprefs.path[1], TRUE);
+        /* reopen where the user left off (local folders only); a folder
+         * that is gone is no reason for a requester */
+        BOOL q = zrexx_quiet;
+        zrexx_quiet = TRUE;
+        if (zprefs.path[1][0] && zprefs.split && !pane_go(&zpane[1], zprefs.path[1], TRUE))
+            pane_go(&zpane[1], "SYS:", TRUE);
         if (!pane_go(&zpane[0], zprefs.path[0][0] ? zprefs.path[0] : "SYS:", TRUE))
             pane_go(&zpane[0], "SYS:", TRUE);
+        zrexx_quiet = q;
     }
     gui_apply_prefs();
     if (split)
@@ -1301,6 +1323,150 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
 /* ------------------------------------------------------------------ */
 /* IDCMP results                                                       */
 
+/* ------------------------------------------------------------------ */
+/* drag and drop                                                       */
+
+static void drag_end(void)
+{
+    G->dragsrc = NULL;
+    if (!zwin)
+        return;
+    if (G->busy > 0)
+        SetWindowPointer(zwin, WA_BusyPointer, TRUE, WA_PointerDelay, TRUE, TAG_DONE);
+    else
+        SetWindowPointer(zwin, TAG_DONE);
+}
+
+static void drag_start(Pane *p)
+{
+    if (!pane_selected_count(p))
+        return;
+    if (p->virt == VIRT_DEVICES) {
+        gui_flash("Open a drive to drag its files");
+        return;
+    }
+    G->dragsrc = p;
+    if (dnd_pointer())
+        SetWindowPointer(zwin, WA_Pointer, (ULONG)dnd_pointer(), TAG_DONE);
+    gui_flash("Let go on a pane, a folder or the desktop (Shift: move)");
+}
+
+static BOOL in_gadget(Object *o, WORD x, WORD y)
+{
+    struct Gadget *g = (struct Gadget *)o;
+    return g && x >= g->LeftEdge && y >= g->TopEdge &&
+           x < g->LeftEdge + g->Width && y < g->TopEdge + g->Height;
+}
+
+/* where files let go at screen position sx,sy in window w would go.
+ * FALSE: w is not a file manager window. TRUE with *tp NULL: it is, but
+ * not over a pane. dest: the pane's folder or the folder under the
+ * pointer. */
+BOOL gui_drop_target(struct Window *w, WORD sx, WORD sy, char *dest, ULONG len, Pane **tp)
+{
+    ZWinCtx *c;
+    int i;
+    *tp = NULL;
+    dest[0] = 0;
+    FOR_WINDOWS(c) {
+        WORD x, y;
+        if (!w || c->win != w)
+            continue;
+        x = sx - w->LeftEdge;
+        y = sy - w->TopEdge;
+        for (i = 0; i < ZPANES; i++) {
+            Pane *p = &c->pane[i];
+            LONG idx = -1;
+            if (c->split == SPLIT_NONE && i != c->active)
+                continue;
+            if (!in_gadget(p->lb, x, y) && !in_gadget(p->grid, x, y) &&
+                !in_gadget(p->gscroll, x, y) && !in_gadget(p->header, x, y))
+                continue;
+            *tp = p;
+            if (p->grid)
+                idx = grid_hit(p, x, y);
+            else if (p->lb)
+                idx = dnd_list_hit(p, x, y);
+            if (idx >= 0) {
+                struct Node *n = p->lbnodes.lh_Head;
+                ZEntry *e = NULL;
+                while (idx-- > 0 && n->ln_Succ)
+                    n = n->ln_Succ;
+                if (n->ln_Succ)
+                    GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
+                if (e && (e->dtype > 0 || e->kind == KIND_DIR || e->kind == KIND_LINKDIR ||
+                          e->kind == KIND_VOLUME)) {
+                    pane_entry_path(p, e, dest, len);
+                    return TRUE;
+                }
+            }
+            if (!p->virt)
+                xstrlcpy(dest, p->path, len);
+            return TRUE;
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* the dragged files let go at the pointer */
+static void drag_drop(void)
+{
+    Pane *src = G->dragsrc, *tp = NULL;
+    struct Screen *scr = zwin->WScreen;
+    WORD sx = scr->MouseX, sy = scr->MouseY;
+    struct Layer *ly;
+    struct Window *w = NULL;
+    char dest[ZPATH_MAX];
+    ULONG qual = 0;
+    BOOL move;
+
+    GetAttr(WINDOW_Qualifier, zwinobj, &qual);
+    move = (qual & Q_SHIFT) != 0;
+    drag_end();
+
+    LockLayerInfo(&scr->LayerInfo);
+    if ((ly = WhichLayer(&scr->LayerInfo, sx, sy)))
+        w = (struct Window *)ly->Window;
+    UnlockLayerInfo(&scr->LayerInfo);
+    if (!w)
+        return;
+
+    if (gui_drop_target(w, sx, sy, dest, sizeof(dest), &tp)) {
+        if (!tp)
+            return;
+        if (!dest[0]) {
+            gui_flash("Open a drive or folder to put files there");
+            return;
+        }
+        if (tp == src && !Stricmp(dest, src->path))
+            return;                     /* back where they were */
+        if (tp->arc) {
+            gui_flash("This archive is read-only: copy files out of it instead");
+            return;
+        }
+        if (src->arc || src->virt)
+            move = FALSE;
+        fileops_drop(src, dest, move);
+        return;
+    }
+    {
+        ULONG n = 0, s;
+        char **v = fileops_selected(src, &n);
+        if (!v || !n) {
+            fileops_free_paths(v, n);
+            return;
+        }
+        if (zdesk && w == zdesk)
+            desktop_drop((const char **)v, n, sx, sy, move && !src->arc && !src->virt);
+        else if ((s = wbp_appwindow(w)))
+            wbp_send(s, 0, n, (const char **)v, sx - w->LeftEdge, sy - w->TopEdge);
+        else
+            gui_flash("Workbench windows don't take files from Zorro");
+        fileops_free_paths(v, n);
+    }
+}
+
 static void listbrowser_event(int i)
 {
     Pane *p = &zpane[i];
@@ -1345,6 +1511,10 @@ BOOL gui_handle(ULONG result, UWORD code)
 
     case WMHI_MENUPICK: {
         UWORD num = code;
+        if (G->dragsrc) {
+            drag_end();             /* the menu button cancels a drag */
+            break;
+        }
         while (num != MENUNULL) {
             struct MenuItem *it = ItemAddress(G->menus, num);
             if (!it)
@@ -1385,6 +1555,18 @@ BOOL gui_handle(ULONG result, UWORD code)
             break;
         case GID_LB0:
         case GID_LB1:
+            if (code == ZACTIVE_CODE) {
+                gui_set_active(id - GID_LB0);
+                break;
+            }
+            if (code == ZDRAG_CODE) {
+                Pane *dp = &zpane[id - GID_LB0];
+                gui_set_active(id - GID_LB0);
+                dnd_list_restore(dp);
+                gui_update_status();
+                drag_start(dp);
+                break;
+            }
             listbrowser_event(id - GID_LB0);
             break;
         case GID_GRID0:
@@ -1393,6 +1575,8 @@ BOOL gui_handle(ULONG result, UWORD code)
                 gui_set_active(id - GID_GRID0);
             pane_grid_click(&zpane[id - GID_GRID0]);
             gui_update_status();
+            if (grid_dragging(&zpane[id - GID_GRID0]))
+                drag_start(&zpane[id - GID_GRID0]);
             break;
         case GID_GSCR0:
         case GID_GSCR1: {
@@ -1406,6 +1590,32 @@ BOOL gui_handle(ULONG result, UWORD code)
         }
         case GID_VLIST:  gui_command(CMD_VIEW_LIST); break;
         case GID_VGRID:  gui_command(CMD_VIEW_ICONS); break;
+        }
+        break;
+
+    case WMHI_GADGETDOWN:
+        /* a press anywhere in a pane makes it the active one */
+        switch (id) {
+        case GID_LB0: case GID_LB1:
+            gui_set_active(id - GID_LB0);
+            break;
+        case GID_GRID0: case GID_GRID1:
+            gui_set_active(id - GID_GRID0);
+            break;
+        case GID_GSCR0: case GID_GSCR1:
+            gui_set_active(id - GID_GSCR0);
+            break;
+        }
+        break;
+
+    case WMHI_MOUSEBUTTONS:
+        if (G->dragsrc) {
+            if (code == SELECTUP)
+                drag_drop();
+            else if (code == MENUDOWN || code == MENUUP) {
+                drag_end();
+                gui_update_status();
+            }
         }
         break;
 

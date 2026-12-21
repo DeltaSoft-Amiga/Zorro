@@ -1,7 +1,8 @@
 /*
- * aclick X Y [RIGHT] [DOUBLE] [DOWN|UP|MOVE] - test helper: move the pointer
+ * aclick X Y [RIGHT] [DOUBLE] [DOWN|UP|MOVE] [SHIFT] - test helper: move the pointer
  * to X,Y on the front screen and click, by sending events to input.device.
  * DOWN only presses the button, UP only lets it go, MOVE only moves (drags).
+ * SHIFT: the events carry the left Shift qualifier.
  */
 #include <exec/memory.h>
 #include <devices/input.h>
@@ -22,26 +23,30 @@ static void send(struct InputEvent *ie)
     DoIO((struct IORequest *)io);
 }
 
+static UWORD xqual;
+
 static void button(UWORD code)
 {
     struct InputEvent ie;
     memset(&ie, 0, sizeof(ie));
     ie.ie_Class = IECLASS_RAWMOUSE;
     ie.ie_Code = code;
-    ie.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE;
+    ie.ie_Qualifier = IEQUALIFIER_RELATIVEMOUSE | xqual;
     send(&ie);
 }
 
 int main(void)
 {
-    LONG args[7] = {0};
-    struct RDArgs *rd = ReadArgs((STRPTR)"X/A/N,Y/A/N,RIGHT/S,DOUBLE/S,DOWN/S,UP/S,MOVE/S", args, NULL);
+    LONG args[8] = {0};
+    struct RDArgs *rd = ReadArgs((STRPTR)"X/A/N,Y/A/N,RIGHT/S,DOUBLE/S,DOWN/S,UP/S,MOVE/S,SHIFT/S", args, NULL);
     struct MsgPort *port;
     struct InputEvent ie;
     struct IEPointerPixel pp;
     int n, k;
 
     if (!rd) { PrintFault(IoErr(), (STRPTR)"aclick"); return 10; }
+    if (args[7])
+        xqual = IEQUALIFIER_LSHIFT;
     port = CreateMsgPort();
     io = (struct IOStdReq *)CreateIORequest(port, sizeof(*io));
     if (!io || OpenDevice((STRPTR)"input.device", 0, (struct IORequest *)io, 0)) return 20;
@@ -55,7 +60,7 @@ int main(void)
     ie.ie_SubClass = IESUBCLASS_PIXEL;
     ie.ie_EventAddress = &pp;
     if (args[6])        /* MOVE keeps the button held (menus stay open) */
-        ie.ie_Qualifier = args[2] ? IEQUALIFIER_RBUTTON : IEQUALIFIER_LEFTBUTTON;
+        ie.ie_Qualifier = (args[2] ? IEQUALIFIER_RBUTTON : IEQUALIFIER_LEFTBUTTON) | xqual;
     send(&ie);
     Delay(5);
     n = args[3] ? 2 : 1;

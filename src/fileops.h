@@ -40,6 +40,9 @@ void  clip_set(Pane *p, BOOL cut);
 ULONG clip_count(void);
 void  fileops_paste(Pane *p);
 void  fileops_copy_to_other(Pane *p, BOOL move);
+void  fileops_drop(Pane *p, const char *dest, BOOL move);   /* dragged into a folder */
+char **fileops_selected(Pane *p, ULONG *n);                 /* free with fileops_free_paths */
+void  fileops_free_paths(char **v, ULONG n);
 void  fileops_delete(Pane *p);
 void  fileops_rename(Pane *p);
 void  fileops_mkdir(Pane *p);

@@ -1220,12 +1220,15 @@ static BOOL drop(WORD x, WORD y)
             if (c->win == w)
                 zcur = c;
     }
-    if (w == zwin) {
-        /* into the folder the file manager shows */
-        Pane *p = &zpane[zactive];
-        if (p->path[0] && !p->virt && !p->arc && (n = selected_paths(v, 64, TRUE)))
-            fileops_transfer(v, n, p->path, FALSE);
-        return TRUE;
+    {
+        /* into the folder of the pane (or the folder) under the pointer */
+        char dest[ZPATH_MAX];
+        Pane *p;
+        if (gui_drop_target(w, sx, sy, dest, sizeof(dest), &p)) {
+            if (p && dest[0] && !p->arc && (n = selected_paths(v, 64, TRUE)))
+                fileops_transfer(v, n, dest, FALSE);
+            return TRUE;
+        }
     }
     {
         ULONG s = wbp_appwindow(w);
@@ -1233,6 +1236,26 @@ static BOOL drop(WORD x, WORD y)
             wbp_send(s, 0, n, v, sx - w->LeftEdge, sy - w->TopEdge);
     }
     return TRUE;                        /* never under another window */
+}
+
+/* files dragged out of a file manager window, let go at screen sx,sy */
+void desktop_drop(const char **v, ULONG n, WORD sx, WORD sy, BOOL move)
+{
+    LONG t;
+    if (!zdesk || !n)
+        return;
+    t = hit_unselected(sx - zdesk->LeftEdge, sy - zdesk->TopEdge);
+    if (t < 0) {
+        gui_flash("Use Leave Out to put files on the desktop");
+        return;
+    }
+    {
+        DIcon *d = &ic[t];
+        if (d->app)
+            wbp_send(d->app, AMCLASSICON_Open, n, v, sx - zdesk->LeftEdge, sy - zdesk->TopEdge);
+        else if (d->vol || d->kind == KIND_DIR || d->kind == KIND_LINKDIR)
+            fileops_transfer(v, n, d->path, move);
+    }
 }
 
 static void mouse_up(void)
