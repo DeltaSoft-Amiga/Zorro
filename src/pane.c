@@ -1116,22 +1116,29 @@ void pane_idle(Pane *p)
         } else if (sniff_kind(e, p->path) && e->kind != KIND_FILE && e->lbnode)
             changed++;
     }
-    if (changed && p->grid)
+    if (!changed)
+        return;
+    if (p->grid)
         grid_redraw(p);
-    if (changed && p->lb) {
+    {
+        /* the Type column, also while the icon view shows: a switch to
+         * the list view uses these nodes */
         ULONG top = 0;
         ULONG i;
-        GetAttr(LISTBROWSER_Top, p->lb, &top);
-        pane_detach(p);
+        if (p->lb) {
+            GetAttr(LISTBROWSER_Top, p->lb, &top);
+            pane_detach(p);
+        }
         for (i = 0; i < p->lst.count; i++) {
             ZEntry *e = p->lst.ent[i];
             if (e->lbnode && (e->flags & ZEF_SNIFFED))
                 SetListBrowserNodeAttrs(e->lbnode, LBNA_Column, 3,
                                         LBNCA_Text, (ULONG)kind_name(e->kind), TAG_DONE);
         }
-        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
-                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
-                       LISTBROWSER_Top, top, TAG_DONE);
+        if (p->lb)
+            SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
+                           LISTBROWSER_Labels, (ULONG)&p->lbnodes,
+                           LISTBROWSER_Top, top, TAG_DONE);
     }
 }
 
