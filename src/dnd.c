@@ -33,6 +33,7 @@
 
 #define ZLBA_Pane    (TAG_USER + 0x5A0101)
 #define DRAG_SIDE    10          /* sideways pixels before a press drags */
+#define DRAG_ANY     5           /* pixels any way: drag the selection, or sweep */
 
 #define Q_MODS (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT | IEQUALIFIER_CONTROL | \
                 IEQUALIFIER_LALT | IEQUALIFIER_RALT)
@@ -44,8 +45,25 @@ static struct BitMap *ptrbm;
 struct ZlbInst {
     Pane *pane;
     WORD  x0, y0;
-    BOOL  armed;                /* pressed on a selected row */
+    BOOL  armed;                /* pressed on a row */
+    BOOL  wassel;               /* ... that was selected before the press */
+    BOOL  sweep;                /* selecting rows by dragging up or down */
+    LONG  arow, crow;           /* first and current row of the sweep */
 };
+
+static ZEntry *row_entry(Pane *p, LONG row, struct Node **np)
+{
+    struct Node *n;
+    LONG i = 0;
+    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++)
+        if (i == row) {
+            ZEntry *e = NULL;
+            GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
+            if (np) *np = n;
+            return e;
+        }
+    return NULL;
+}
 
 /* rows of the pane: those selected before the press keep a mark, so a
  * drag of several rows can give back what the press took away */
@@ -69,6 +87,61 @@ static WORD title_h(struct gpInput *in)
     return (rp && rp->Font ? rp->Font->tf_YSize : 8) + 6;
 }
 
+static void redraw(Object *o, struct GadgetInfo *gi)
+{
+    struct RastPort *rp = ObtainGIRPort(gi);
+    if (rp) {
+        DoMethod(o, GM_RENDER, (ULONG)gi, (ULONG)rp, GREDRAW_REDRAW);
+        ReleaseGIRPort(rp);
+    }
+}
+
+/* the listbrowser of 3.2 has no drag-select: the rows between the
+ * pressed one and the one under the pointer get selected, and the list
+ * scrolls while the pointer is above or below it */
+static void sweep_to(Class *cl, Object *o, struct gpInput *in, struct ZlbInst *zi, BOOL tick)
+{
+    struct Gadget *g = (struct Gadget *)o;
+    struct Window *w = in->gpi_GInfo ? in->gpi_GInfo->gi_Window : NULL;
+    Pane *p = zi->pane;
+    LONG fh = w && w->RPort->Font ? w->RPort->Font->tf_YSize : 8;
+    LONG th = fh + 6, rowh = (fh > 16 ? fh : 16) + 1;
+    LONG top = 0, total = 0, vis, row, ntop, a, b, i;
+    WORD y = in->gpi_Mouse.Y;
+    struct Node *n;
+
+    DoSuperMethod(cl, o, OM_GET, LISTBROWSER_Top, (ULONG)&top);
+    DoSuperMethod(cl, o, OM_GET, LISTBROWSER_TotalNodes, (ULONG)&total);
+    if (total <= 0)
+        return;
+    vis = (g->Height - th - 4) / rowh;
+    if (vis < 1) vis = 1;
+    ntop = top;
+    if (y < th) {
+        if (tick && ntop > 0) ntop--;
+        row = ntop;
+    } else if (y >= g->Height - 2) {
+        if (tick && ntop + vis < total) ntop++;
+        row = ntop + vis - 1;
+    } else
+        row = top + (y - th) / rowh;
+    if (row >= total) row = total - 1;
+    if (row < 0) row = 0;
+    if (row == zi->crow && ntop == top)
+        return;
+    zi->crow = row;
+    a = zi->arow < row ? zi->arow : row;
+    b = zi->arow < row ? row : zi->arow;
+    for (n = p->lbnodes.lh_Head, i = 0; n->ln_Succ; n = n->ln_Succ, i++)
+        SetListBrowserNodeAttrs(n, LBNA_Selected, i >= a && i <= b, TAG_DONE);
+    if (ntop != top) {
+        struct TagItem t[2] = { { LISTBROWSER_Top, (ULONG)ntop }, { TAG_DONE, 0 } };
+        DoSuperMethod(cl, o, OM_SET, (ULONG)t, 0);
+    }
+    if (in->gpi_GInfo)
+        redraw(o, in->gpi_GInfo);
+}
+
 static ULONG zlb_dispatch(register Class *cl __asm("a0"), register Object *o __asm("a2"),
                           register Msg msg __asm("a1"))
 {
@@ -81,7 +154,7 @@ static ULONG zlb_dispatch(register Class *cl __asm("a0"), register Object *o __a
         if (n) {
             zi = INST_DATA(cl, n);
             zi->pane = (Pane *)GetTagData(ZLBA_Pane, 0, ((struct opSet *)msg)->ops_AttrList);
-            zi->armed = FALSE;
+            zi->armed = zi->sweep = FALSE;
         }
         return (ULONG)n;
     }
@@ -91,7 +164,7 @@ static ULONG zlb_dispatch(register Class *cl __asm("a0"), register Object *o __a
         BOOL cand;
         ULONG r;
         zi = INST_DATA(cl, o);
-        zi->armed = FALSE;
+        zi->armed = zi->sweep = FALSE;
         /* a plain press in the rows (not the titles or the scrollers) */
         cand = zi->pane && ie && ie->ie_Class == IECLASS_RAWMOUSE && ie->ie_Code == SELECTDOWN &&
                !(ie->ie_Qualifier & Q_MODS) &&
@@ -110,7 +183,10 @@ static ULONG zlb_dispatch(register Class *cl __asm("a0"), register Object *o __a
             LONG sel = -1;
             DoSuperMethod(cl, o, OM_GET, LISTBROWSER_Selected, (ULONG)&sel);
             if (sel >= 0) {
+                ZEntry *e = row_entry(zi->pane, sel, NULL);
                 zi->armed = TRUE;
+                zi->wassel = e && (e->flags & ZEF_PRESEL);
+                zi->arow = zi->crow = sel;
                 zi->x0 = in->gpi_Mouse.X;
                 zi->y0 = in->gpi_Mouse.Y;
                 zi->pane->gst.click_idx = sel;
@@ -123,22 +199,40 @@ static ULONG zlb_dispatch(register Class *cl __asm("a0"), register Object *o __a
         struct InputEvent *ie = in->gpi_IEvent;
         ULONG r;
         zi = INST_DATA(cl, o);
+        if (zi->sweep) {
+            if (ie && ie->ie_Class == IECLASS_RAWMOUSE &&
+                (ie->ie_Code == SELECTUP || ie->ie_Code == MENUDOWN)) {
+                zi->sweep = FALSE;
+                zi->pane->gst.sweep_a = zi->arow;
+                zi->pane->gst.sweep_b = zi->crow;
+                *in->gpi_Termination = ZSWEEP_CODE;
+                return GMR_NOREUSE | GMR_VERIFY;
+            }
+            if (ie)
+                sweep_to(cl, o, in, zi, ie->ie_Class == IECLASS_TIMER);
+            return GMR_MEACTIVE;
+        }
         /* any event but a button press or release can be a move (a
          * tablet or a commodity sends NEWPOINTERPOS, not RAWMOUSE) */
         if (zi->armed && ie && ie->ie_Class != IECLASS_TIMER &&
             !(ie->ie_Class == IECLASS_RAWMOUSE && ie->ie_Code != IECODE_NOBUTTON)) {
             WORD x = in->gpi_Mouse.X, y = in->gpi_Mouse.Y;
             WORD dx = x - zi->x0, dy = y - zi->y0;
-            BOOL horiz = zi->pane->ctx && zi->pane->ctx->split == SPLIT_HORIZ;
             if (dx < 0) dx = -dx;
             if (dy < 0) dy = -dy;
-            /* sideways, or out of the list (up/down only when the other
-             * pane is there: otherwise that scrolls a drag-select) */
-            if ((dx > DRAG_SIDE && dx > dy) || x < 0 || x >= g->Width ||
-                (horiz && (y < 0 || y >= g->Height))) {
+            /* a press on the selection drags it any way; on another row,
+             * sideways drags that row and up or down selects rows */
+            if ((zi->wassel && (dx > DRAG_ANY || dy > DRAG_ANY)) ||
+                (dx > DRAG_SIDE && dx > dy) || x < 0 || x >= g->Width) {
                 zi->armed = FALSE;
                 *in->gpi_Termination = ZDRAG_CODE;
                 return GMR_NOREUSE | GMR_VERIFY;
+            }
+            if (dy > DRAG_ANY) {
+                zi->armed = FALSE;
+                zi->sweep = TRUE;
+                sweep_to(cl, o, in, zi, FALSE);
+                return GMR_MEACTIVE;
             }
         }
         r = DoSuperMethodA(cl, o, msg);
@@ -153,7 +247,7 @@ static ULONG zlb_dispatch(register Class *cl __asm("a0"), register Object *o __a
     }
     case GM_GOINACTIVE:
         zi = INST_DATA(cl, o);
-        zi->armed = FALSE;
+        zi->armed = zi->sweep = FALSE;
         break;
     case OM_SET:
     case OM_UPDATE: {

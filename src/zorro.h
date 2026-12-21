@@ -46,6 +46,8 @@ enum {
 #define ZDRAG_CODE    0xFFFE
 /* ... and of a press in a pane that did nothing else (empty space) */
 #define ZACTIVE_CODE  0xFFFD
+/* ... and of rows selected by dragging up or down (sweep_a..sweep_b) */
+#define ZSWEEP_CODE   0xFFFC
 
 typedef struct ZEntry {
     STRPTR name;
@@ -90,6 +92,7 @@ typedef struct ZGridState {
     volatile UWORD click_qual;
     volatile BOOL  click_dbl;
     volatile BOOL  click_drag;         /* the press turned into a drag */
+    volatile LONG  sweep_a, sweep_b;   /* list view: rows selected by dragging */
     WORD   px, py;                     /* where the press was */
     ULONG  lsecs, lmics;
     LONG   lidx;
