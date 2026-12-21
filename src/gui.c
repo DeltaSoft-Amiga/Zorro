@@ -84,6 +84,7 @@ struct GuiWin {
     LONG    lbgw[ZPANES];       /* pane width it was computed for */
     Pane   *dragsrc;            /* files being dragged out of this pane */
     struct MsgPort *appport;    /* iconified: the AppIcon's messages */
+    WORD    zoombox[4];         /* the zoom gadget's other box: the whole screen */
     struct DiskObject *appicon;
 };
 static struct GuiWin nogui;
@@ -721,6 +722,23 @@ BOOL gui_new_window(const char *path, BOOL split)
     }
     estimate_columns(w);
 
+    /* the zoom gadget maximizes: its other box is the screen below the
+     * title bar (or, if the window already fills it, 3/4 of it) */
+    {
+        WORD top = zscr->BarHeight + 1, fw = zscr->Width, fh = zscr->Height - top;
+        WORD nw = zprefs.w ? zprefs.w : w, nh = zprefs.w ? zprefs.h : h;
+        if (nw >= fw - 8 && nh >= fh - 8) {
+            G->zoombox[2] = fw * 3 / 4;
+            G->zoombox[3] = fh * 3 / 4;
+            G->zoombox[0] = (fw - G->zoombox[2]) / 2;
+            G->zoombox[1] = top + (fh - G->zoombox[3]) / 2;
+        } else {
+            G->zoombox[0] = 0;
+            G->zoombox[1] = top;
+            G->zoombox[2] = fw;
+            G->zoombox[3] = fh;
+        }
+    }
     G->appport = CreateMsgPort();
     if (!(G->appicon = GetDiskObject((STRPTR)"PROGDIR:Zorro")))
         G->appicon = GetDefDiskObject(WBDRAWER);
@@ -739,6 +757,7 @@ BOOL gui_new_window(const char *path, BOOL split)
         WA_Activate, TRUE,
         WA_NewLookMenus, TRUE,
         WA_SizeBBottom, TRUE,
+        WA_Zoom, (ULONG)G->zoombox,
         WA_IDCMP, IDCMP_RAWKEY | IDCMP_MENUPICK | IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE |
                   IDCMP_ACTIVEWINDOW | IDCMP_GADGETDOWN | IDCMP_MOUSEBUTTONS,
         zprefs.w ? TAG_IGNORE : WINDOW_Position, WPOS_CENTERSCREEN,
@@ -1820,7 +1839,8 @@ void gui_save_state(void)
         prefs_save();
         return;
     }
-    if (zwin) {
+    /* maximized: keep the normal box that was saved */
+    if (zwin && !(zwin->Flags & WFLG_ZOOMED)) {
         zprefs.x = zwin->LeftEdge;
         zprefs.y = zwin->TopEdge;
         zprefs.w = zwin->Width;
