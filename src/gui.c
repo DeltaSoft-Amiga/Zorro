@@ -95,6 +95,8 @@ static struct GuiWin nogui;
 static Pane *pane_under_mouse(void);
 static void wheel_scroll(Pane *p, LONG d);
 static void show_info(Pane *p);
+static void info_path(const char *path);
+static void add_bookmark(const char *path);
 static void show_help(void);
 
 
@@ -198,6 +200,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Forward",           0, 0, 0, (APTR)CMD_FWD },
     {  NM_ITEM, (STRPTR)"Parent Folder",     0, 0, 0, (APTR)CMD_PARENT },
     {  NM_ITEM, (STRPTR)"System",            0, 0, 0, (APTR)CMD_HOME },
+    {  NM_ITEM, (STRPTR)"Add Bookmark",     (STRPTR)"D", 0, 0, (APTR)CMD_BOOKMARK },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Other Pane",        0, 0, 0, (APTR)CMD_SWITCHPANE },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
@@ -1215,6 +1218,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_INFO:       show_info(p); break;
     case CMD_HELP:       show_help(); break;
     case CMD_REQS:       deps_report(); break;
+    case CMD_BOOKMARK:   add_bookmark(p->virt ? "" : p->path); break;
     case CMD_RENAME:     fileops_rename(p); break;
     case CMD_MKDIR:      fileops_mkdir(p); break;
     case CMD_COPY_OTHER: fileops_copy_to_other(p, FALSE); break;
@@ -1431,6 +1435,8 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
 
 static void drag_end(void)
 {
+    if (G->dragsrc)
+        places_highlight(-1);
     G->dragsrc = NULL;
     if (!zwin)
         return;
@@ -1451,7 +1457,7 @@ static void drag_start(Pane *p)
     G->dragsrc = p;
     if (dnd_pointer())
         SetWindowPointer(zwin, WA_Pointer, (ULONG)dnd_pointer(), TAG_DONE);
-    gui_flash("Let go on a pane, a folder or the desktop (Shift: move)");
+    gui_flash("Let go on a pane, a folder, Places or the desktop (Shift: move)");
 }
 
 static BOOL in_gadget(Object *o, WORD x, WORD y)
@@ -1553,7 +1559,8 @@ static Pane *pane_at(WORD x, WORD y)
 }
 
 /* Over a pane the right button opens Zorro's menu, elsewhere (toolbar,
- * places, title bar) the menu bar as usual: RMBTRAP follows the pointer.
+ * title bar) the menu bar as usual; over Places its own menu. RMBTRAP
+ * follows the pointer.
  * Changing that flag directly is allowed (under Forbid). */
 static void rmb_track(void)
 {
@@ -1561,6 +1568,7 @@ static void rmb_track(void)
     if (!zwin)
         return;
     want = pane_at(zwin->MouseX, zwin->MouseY) != NULL ||
+           places_hit(zcur, zwin->MouseX, zwin->MouseY) != -1 ||
            desktop_icon_at(zscr->MouseX, zscr->MouseY);
     have = (zwin->Flags & WFLG_RMBTRAP) != 0;
     if (want == have)
@@ -1573,17 +1581,19 @@ static void rmb_track(void)
     Permit();
 }
 
-enum { CX_NEWWIN = 0x7000, CX_OTHERPANE, CX_SHELL };
+enum { CX_NEWWIN = 0x7000, CX_OTHERPANE, CX_SHELL,
+       CX_PL_OPEN, CX_PL_PASTE, CX_PL_INFO, CX_PL_FORMAT,
+       CX_PL_ADDBM, CX_PL_RMBM, CX_PL_UP, CX_PL_DOWN, CX_PL_RELOAD };
 
 #define ADD(l, k, c, f) do { if (n < CTX_MAX) { it[n].label = (l); it[n].key = (k); \
                              it[n].cmd = (c); it[n].flags = (f); n++; } } while (0)
 #define SEP() do { if (n && !(it[n - 1].flags & CTX_SEP)) ADD("", NULL, 0, CTX_SEP); } while (0)
 
 /* a Shell in the pane's folder (it inherits our current directory) */
-static void open_shell(Pane *p)
+static void open_shell(const char *path)
 {
     BPTR lk, old, nil;
-    if (!(lk = Lock((STRPTR)p->path, SHARED_LOCK)))
+    if (!(lk = Lock((STRPTR)path, SHARED_LOCK)))
         return;
     old = CurrentDir(lk);
     nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
@@ -1697,8 +1707,101 @@ static void context_menu(Pane *p)
         break;
     }
     case CX_SHELL:
-        open_shell(p);
+        open_shell(p->path);
         break;
+    default:
+        gui_command(cmd);
+        break;
+    }
+}
+/* bookmark the active pane's folder */
+static void add_bookmark(const char *path)
+{
+    char msg[ZPATH_MAX + 40];
+    int r;
+    if (!path[0] || zpane[zactive].arc) {
+        gui_flash("Open a drive or folder to bookmark it");
+        return;
+    }
+    r = places_bookmark_add(path);
+    snprintf(msg, sizeof(msg), r > 0 ? "Bookmarked %s" : r == 0 ? "%s is bookmarked already" :
+             "Could not save the bookmark", path);
+    gui_flash(msg);
+}
+
+/* right button on the Places list: the row under the pointer, or the
+ * list itself (empty space, section headers) */
+static void places_menu(void)
+{
+    CtxItem it[CTX_MAX];
+    int n = 0, kind;
+    LONG idx, bpos = -1, bcount = 0;
+    char path[ZPATH_MAX], label[40];
+    Pane *p = &zpane[zactive];
+    BOOL split = zsplit != SPLIT_NONE, remote, virt, local;
+    ULONG cmd;
+
+    idx = places_hit(zcur, zwin->MouseX, zwin->MouseY);
+    kind = places_kind(zcur, idx, path, sizeof(path), label, sizeof(label));
+    remote = url_is_remote(path);
+    virt = !strncmp(path, "desktop:", 8) || !strncmp(path, "devices:", 8);
+    local = path[0] && !remote && !virt;
+    if (path[0])
+        places_highlight(idx);
+
+    if (path[0]) {
+        ADD("Open", NULL, CX_PL_OPEN, 0);
+        ADD("Open in New Window", NULL, CX_NEWWIN, 0);
+        if (split)
+            ADD("Open in Other Pane", NULL, CX_OTHERPANE, 0);
+        SEP();
+        ADD("Paste Here", NULL, CX_PL_PASTE, clip_count() && !virt ? 0 : CTX_OFF);
+        if (local) {
+            ADD("Open Shell Here", NULL, CX_SHELL, 0);
+            ADD("Information...", NULL, CX_PL_INFO, 0);
+        }
+        if (kind == PLK_VOLUME)
+            ADD("Format Disk...", NULL, CX_PL_FORMAT, 0);
+        SEP();
+        if (kind == PLK_BOOKMARK) {
+            bpos = places_bookmark_pos(path, &bcount);
+            ADD("Move Up", NULL, CX_PL_UP, bpos > 0 ? 0 : CTX_OFF);
+            ADD("Move Down", NULL, CX_PL_DOWN, bpos >= 0 && bpos < bcount - 1 ? 0 : CTX_OFF);
+            ADD("Remove Bookmark", NULL, CX_PL_RMBM, 0);
+        } else if (!virt)
+            ADD("Add to Bookmarks", NULL, CX_PL_ADDBM, 0);
+    } else {
+        ADD("Bookmark Current Folder", "Amiga+D", CMD_BOOKMARK,
+            p->virt || p->arc ? CTX_OFF : 0);
+        ADD("Reload Places", NULL, CX_PL_RELOAD, 0);
+    }
+
+    cmd = ctxmenu_run(zwin, zscr->MouseX, zscr->MouseY, it, n);
+    places_highlight(-1);
+    switch (cmd) {
+    case 0:
+        break;
+    case CX_PL_OPEN:
+        pane_go(p, path, TRUE);
+        break;
+    case CX_NEWWIN:
+        gui_new_window(path, FALSE);
+        break;
+    case CX_OTHERPANE: {
+        Pane *o = &zpane[zactive ^ 1];
+        pane_go(o, path, TRUE);
+        gui_set_active(o->id);
+        break;
+    }
+    case CX_PL_PASTE:  fileops_paste_to(path); break;
+    case CX_SHELL:     open_shell(path); break;
+    case CX_PL_INFO:   info_path(path); break;
+    case CX_PL_FORMAT: desktop_format(path); break;
+    case CX_PL_ADDBM:  add_bookmark(path); break;
+    case CX_PL_RMBM:   places_bookmark_remove(path); break;
+    case CX_PL_UP:     places_bookmark_move(path, -1); break;
+    case CX_PL_DOWN:   places_bookmark_move(path, 1); break;
+    case CX_PL_RELOAD: places_refresh(); break;
     default:
         gui_command(cmd);
         break;
@@ -1706,6 +1809,24 @@ static void context_menu(Pane *p)
 }
 #undef ADD
 #undef SEP
+
+/* Workbench's Information window for a local path */
+static void info_path(const char *path)
+{
+    char dir[ZPATH_MAX];
+    BPTR l;
+    xstrlcpy(dir, path, sizeof(dir));
+    if (!path_parent(dir) || !path_file(path)[0]) {
+        /* a volume: its root */
+        if ((l = Lock((STRPTR)path, SHARED_LOCK))) {
+            WBInfo(l, (STRPTR)"", zscr);
+            UnLock(l);
+        }
+    } else if ((l = Lock((STRPTR)dir, SHARED_LOCK))) {
+        WBInfo(l, (STRPTR)path_file(path), zscr);
+        UnLock(l);
+    }
+}
 
 /* Information (Alt+Enter): Workbench's own window for the entry */
 static void show_info(Pane *p)
@@ -1720,21 +1841,7 @@ static void show_info(Pane *p)
         fileops_free_paths(v, n);
         return;
     }
-    {
-        char dir[ZPATH_MAX];
-        BPTR l;
-        xstrlcpy(dir, v[0], sizeof(dir));
-        if (!path_parent(dir) || !path_file(v[0])[0]) {
-            /* a volume: its root */
-            if ((l = Lock((STRPTR)v[0], SHARED_LOCK))) {
-                WBInfo(l, (STRPTR)"", zscr);
-                UnLock(l);
-            }
-        } else if ((l = Lock((STRPTR)dir, SHARED_LOCK))) {
-            WBInfo(l, (STRPTR)path_file(v[0]), zscr);
-            UnLock(l);
-        }
-    }
+    info_path(v[0]);
     fileops_free_paths(v, n);
 }
 
@@ -1795,9 +1902,60 @@ BOOL gui_drop_target(struct Window *w, WORD sx, WORD sy, char *dest, ULONG len, 
                 xstrlcpy(dest, p->path, len);
             return TRUE;
         }
+        /* a row of the Places list: *tp stays NULL, dest its folder */
+        if ((i = places_hit(c, x, y)) >= 0) {
+            places_kind(c, i, dest, len, NULL, 0);
+            if (!strncmp(dest, "desktop:", 8) || !strncmp(dest, "devices:", 8))
+                dest[0] = 0;
+        }
         return TRUE;
     }
     return FALSE;
+}
+
+/* folders let go on the Places list below its rows or on the
+ * Bookmarks header become bookmarks; TRUE if that was the spot */
+static BOOL drop_bookmarks(Pane *src, struct Window *w, WORD sx, WORD sy)
+{
+    ZWinCtx *c;
+    ULONG added = 0;
+    LONG idx;
+    FOR_WINDOWS(c)
+        if (c->win == w)
+            break;
+    if (!c)
+        return FALSE;
+    idx = places_hit(c, sx - w->LeftEdge, sy - w->TopEdge);
+    if (idx != -2 && places_kind(c, idx, NULL, 0, NULL, 0) != PLK_BMHEADER)
+        return FALSE;
+    if (src->arc || src->virt == VIRT_DEVICES) {
+        gui_flash("Only folders on a drive or server can be bookmarked");
+        return TRUE;
+    }
+    {
+        struct Node *nd;
+        LONG k = 0;
+        char path[ZPATH_MAX];
+        for (nd = src->lbnodes.lh_Head; nd->ln_Succ; nd = nd->ln_Succ, k++) {
+            ZEntry *e = NULL;
+            if (!pane_row_selected(src, k))
+                continue;
+            GetListBrowserNodeAttrs(nd, LBNA_UserData, (ULONG)&e, TAG_DONE);
+            if (!e || !(e->dtype > 0 || e->kind == KIND_DIR || e->kind == KIND_LINKDIR ||
+                        e->kind == KIND_VOLUME))
+                continue;
+            pane_entry_path(src, e, path, sizeof(path));
+            if (places_bookmark_add(path) > 0)
+                added++;
+        }
+    }
+    if (added) {
+        char msg[48];
+        snprintf(msg, sizeof(msg), "%ld bookmark%s added", (long)added, added == 1 ? "" : "s");
+        gui_flash(msg);
+    } else
+        gui_flash("Let go folders here to bookmark them");
+    return TRUE;
 }
 
 /* the dragged files let go at the pointer */
@@ -1823,9 +1981,18 @@ static void drag_drop(void)
     if (!w)
         return;
 
+    if (drop_bookmarks(src, w, sx, sy))
+        return;
     if (gui_drop_target(w, sx, sy, dest, sizeof(dest), &tp)) {
-        if (!tp)
+        if (!tp) {
+            /* on a Places row */
+            if (dest[0] && Stricmp(dest, src->path)) {
+                if (src->arc || src->virt)
+                    move = FALSE;
+                fileops_drop(src, dest, move);
+            }
             return;
+        }
         if (!dest[0]) {
             gui_flash("Open a drive or folder to put files there");
             return;
@@ -2018,6 +2185,15 @@ BOOL gui_handle(ULONG result, UWORD code)
 
     case WMHI_MOUSEMOVE:
         rmb_track();
+        if (G->dragsrc && zwin) {
+            /* show the Places row the files would go to */
+            LONG r = places_hit(zcur, zwin->MouseX, zwin->MouseY);
+            char path[16];
+            if (r >= 0 && (places_kind(zcur, r, path, sizeof(path), NULL, 0) == PLK_HEADER ||
+                           !path[0] || !strncmp(path, "desktop:", 8)))
+                r = -1;
+            places_highlight(r);
+        }
         break;
 
     case WMHI_MOUSEBUTTONS:
@@ -2029,6 +2205,8 @@ BOOL gui_handle(ULONG result, UWORD code)
             Pane *cp = pane_at(zwin->MouseX, zwin->MouseY);
             if (cp)
                 context_menu(cp);
+            else if (places_hit(zcur, zwin->MouseX, zwin->MouseY) != -1)
+                places_menu();
             else if (desktop_icon_at(zscr->MouseX, zscr->MouseY))
                 desktop_icon_menu(zscr->MouseX, zscr->MouseY);
             rmb_track();

@@ -142,3 +142,11 @@
 - Δεν έγινε: μενού στα Places, «Open With» με επιλογή προγράμματος.
 - Μετά τη δοκιμή του χρήστη στο WorkBenchP32 (χωρίς MagicMenu): το δεξί κλικ «δεν δούλευε στην επιφάνεια». Η άδεια επιφάνεια έδειχνε ακόμα τη μπάρα μενού, και μετά την εκκίνηση ή όταν έκλεινε ένα παράθυρο δεν υπήρχε ενεργό παράθυρο να πάρει το κουμπί. Τώρα: μενού και σε κενό χώρο της επιφάνειας (File Manager, Open Shell, Execute Command, Select All Icons, Clean Up, Snapshot All, Update, About). Η επιφάνεια ανοίγει με `WA_RMBTrap` και ενεργή, και το `desktop_tick` την ενεργοποιεί όταν δεν είναι ενεργό κανένα παράθυρο. Η μπάρα μενού βγαίνει από τη γραμμή τίτλου της οθόνης.
 - Ο χρήστης ρώτησε πώς πάει πίσω: Back / Forward / Parent Folder μπήκαν στην αρχή του μενού κενού χώρου (ανενεργά όταν δεν υπάρχει ιστορικό). Δοκιμάστηκε.
+
+## Μενού και drop στα Places (22.12.2026)
+
+- Δεξί κλικ σε γραμμή των Places: Open, Open in New Window / Other Pane, Paste Here, Open Shell Here, Information, Format Disk (μόνο δίσκοι, όχι RAM), Add to Bookmarks. Σε bookmark: Move Up, Move Down, Remove Bookmark. Σε κενό χώρο ή επικεφαλίδα: Bookmark Current Folder, Reload Places. Η γραμμή φωτίζεται όσο είναι ανοιχτό το μενού.
+- Νέα εντολή `CMD_BOOKMARK` (Go > Add Bookmark, Amiga+D, ARexx `CMD BOOKMARK`). Πριν δεν υπήρχε τρόπος να μπει bookmark από το πρόγραμμα, μόνο με επεξεργασία του `ENVARC:Zorro/Bookmarks`.
+- Drop: αρχεία σε γραμμή των Places → αντιγραφή εκεί (Shift: μετακίνηση), και σε bookmark διακομιστή. Φάκελοι στον κενό χώρο κάτω από τα Places ή στην επικεφαλίδα Bookmarks → γίνονται bookmarks. Όσο σέρνεις, φωτίζεται η γραμμή-στόχος. Το ίδιο ισχύει για εικονίδια από την επιφάνεια (`gui_drop_target` με `*tp == NULL` και `dest` = γραμμή των Places).
+- `places.c`: `places_hit` (οι επικεφαλίδες είναι πιο κοντές, fh+2, από τις γραμμές με εικονίδιο, max(fh,16)+2, οπότε μετράει γραμμή-γραμμή), `places_kind`, `places_bookmark_add/remove/move/pos`, `places_highlight`. `desktop_format(path)` εξάγεται από το desktop.c, `fileops_paste_to(dest)` από το fileops.c.
+- Δοκιμάστηκαν στο Zorro-Test: μενού σε δίσκο, Add to Bookmarks, drag φακέλου κάτω από τα Places → bookmark, drag αρχείου σε bookmark → αντιγραφή (με φωτισμό της γραμμής), Move Up, Remove Bookmark, Bookmark Current Folder.

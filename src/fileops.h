@@ -38,6 +38,7 @@ BOOL  fileops_progress(char *buf, ULONG len);
 
 void  clip_set(Pane *p, BOOL cut);
 ULONG clip_count(void);
+void  fileops_paste_to(const char *dest);
 void  fileops_paste(Pane *p);
 void  fileops_copy_to_other(Pane *p, BOOL move);
 void  fileops_trash(Pane *p);                              /* Delete: to the Trashcan */
