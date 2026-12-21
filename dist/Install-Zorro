@@ -1,4 +1,4 @@
-; $VER: Install-Zorro 0.5 (21.12.2026)
+; $VER: Install-Zorro 0.6 (21.12.2026)
 ; Installer script for Zorro, a file manager for AmigaOS 3.2+
 
 (set @app-name "Zorro")
@@ -6,7 +6,7 @@
 (if (< (/ (getversion "intuition.library" (resident)) 65536) 47)
     (abort "Zorro needs AmigaOS 3.2 or newer."))
 
-(welcome "Welcome to the installation of Zorro 0.5, a modern file manager and desktop for AmigaOS 3.2.")
+(welcome "Welcome to the installation of Zorro 0.6, a modern file manager and desktop for AmigaOS 3.2.")
 
 (set #dest
     (askdir

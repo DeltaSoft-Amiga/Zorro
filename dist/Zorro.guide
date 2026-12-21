@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 0.5 (21.12.2026)
+@$VER: Zorro.guide 0.6 (21.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 0.5@{ub}
+                    @{b}Zorro 0.6@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -15,7 +15,7 @@
    @{" Icon themes        " link Themes}
    @{" Keyboard           " link Keys}
    @{" Archives and disks " link Archives}
-   @{" FTP and SFTP       " link Network}
+   @{" FTP, SFTP and SMB  " link Network}
    @{" ARexx              " link ARexx}
    @{" Settings           " link Settings}
    @{" History            " link History}
@@ -24,7 +24,7 @@
 @node Intro "Introduction"
 @{b}Introduction@{ub}
 
-Zorro is a light file manager in the spirit of modern desktops: one window, a list or icon view, an optional second pane side by side or top/bottom, a sidebar with places, drives and bookmarks, previews of pictures and text, archives that open like folders, and FTP/SFTP servers that work like drives.
+Zorro is a light file manager in the spirit of modern desktops: one window, a list or icon view, an optional second pane side by side or top/bottom, a sidebar with places, drives and bookmarks, previews of pictures and text, archives that open like folders, and FTP, SFTP and SMB (Windows, Samba, NAS) servers that work like drives.
 
 All files are shown, also those without a .info icon; in the icon view they get the system's default icon for their type.
 
@@ -43,6 +43,7 @@ Optional:
   - C:LhA, C:Zip          : create archives
   - a TCP/IP stack with bsdsocket.library (Roadshow, AmiTCP, Miami...) : FTP
   - AmiSSL 5              : SFTP
+  (SMB needs only the TCP/IP stack)
 @endnode
 
 @node Install "Installation"
@@ -147,17 +148,20 @@ Edit/Extract Here unpacks the selected archives into a folder named after each o
 ADF and HDF images are mounted read-only as DA9: (DA8:...) with DAControl and shown in Devices; they are ejected when Zorro quits.
 @endnode
 
-@node Network "FTP and SFTP"
-@{b}FTP and SFTP@{ub}
+@node Network "FTP, SFTP and SMB"
+@{b}FTP, SFTP and SMB@{ub}
 
 Type an address in the location field or use Go/Connect to Server (Ctrl+K):
 
   ftp://user@host/path       ftp://host  (anonymous)
   sftp://user@host:22/path
+  smb://user@host/share/path smb://host/  (lists the shares)
 
 Zorro asks for the password when needed and keeps it in memory until it quits; passwords are never written to disk. Servers can be bookmarked without the password.
 
 SFTP checks the identity of the server: the first time, Zorro shows the key's SHA256 fingerprint and remembers it in ENVARC:Zorro/known_hosts when you trust it. If the key of a known server changes, Zorro refuses to connect.
+
+SMB speaks SMB 2 and 3 with NTLM logins, as Windows, Samba and NAS boxes do; the old SMB 1 is not supported. Write a Windows domain as smb://DOMAIN;user@host/. The user guest (or anonymous) with no password logs in as a guest, where the server allows it. Names with characters outside Latin-1 (Greek, for example) are kept as they are on the server: they look odd on the Amiga but can be opened and copied.
 
 Keys: put id_ed25519, id_ecdsa or id_rsa (OpenSSH format) into ENVARC:Zorro/ssh/; the password you give is then used as the key's passphrase.
 
@@ -208,6 +212,9 @@ Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
 @node History "History"
 @{b}History@{ub}
 
+0.6 (21.12.2026)
+  - SMB 2/3: Windows shares, Samba and NAS (smb://)
+  - FTP/SFTP/SMB: names in Greek and other non-Latin-1 scripts work
 0.5 (21.12.2026)
   - several file manager windows; the desktop opens one per drawer
   - theme icons in the list view and places too

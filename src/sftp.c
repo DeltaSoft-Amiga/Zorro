@@ -45,45 +45,6 @@ typedef struct ZSftp {
 static BOOL ssh_ready;
 
 /* ------------------------------------------------------------------ */
-/* character sets                                                      */
-
-static void to_utf8(const char *in, char *out, ULONG len)
-{
-    const UBYTE *s = (const UBYTE *)in;
-    ULONG n = 0;
-    for (; *s && n + 2 < len; s++) {
-        if (*s < 0x80)
-            out[n++] = *s;
-        else {
-            out[n++] = 0xC0 | (*s >> 6);
-            out[n++] = 0x80 | (*s & 0x3F);
-        }
-    }
-    out[n] = 0;
-}
-
-static void from_utf8(const char *in, char *out, ULONG len)
-{
-    const UBYTE *s = (const UBYTE *)in;
-    ULONG n = 0;
-    while (*s && n + 1 < len) {
-        if (*s < 0x80)
-            out[n++] = *s++;
-        else if ((*s & 0xE0) == 0xC0 && (s[1] & 0xC0) == 0x80) {
-            ULONG c = ((s[0] & 0x1F) << 6) | (s[1] & 0x3F);
-            out[n++] = c < 0x100 ? c : '?';
-            s += 2;
-        } else {
-            /* 3/4-byte sequences have no Latin-1 form */
-            out[n++] = '?';
-            s++;
-            while ((*s & 0xC0) == 0x80) s++;
-        }
-    }
-    out[n] = 0;
-}
-
-/* ------------------------------------------------------------------ */
 /* errors                                                              */
 
 static void set_ssh_err(ZSftp *z, const char *what)
@@ -331,7 +292,7 @@ LONG sftp_stat(ZSftp *z, const char *path, BOOL *dir, ULONG *size)
 {
     LIBSSH2_SFTP_ATTRIBUTES a;
     char p8[ZPATH_MAX * 2];
-    to_utf8(path, p8, sizeof(p8));
+    net_to_utf8(path, p8, sizeof(p8));
     if (libssh2_sftp_stat(z->sftp, p8, &a)) {
         set_sftp_err(z, "Cannot read");
         return ERROR_OBJECT_NOT_FOUND;
@@ -350,7 +311,7 @@ LONG sftp_list(ZSftp *z, const char *path, ZListing *l, char *err, ULONG errlen)
 
     if (!rem_listing_begin(l))
         return l->error;
-    to_utf8(path, p8, sizeof(p8));
+    net_to_utf8(path, p8, sizeof(p8));
     if (!(h = libssh2_sftp_opendir(z->sftp, p8))) {
         set_sftp_err(z, "Cannot open folder");
         xstrlcpy(err, z->err, errlen);
@@ -372,7 +333,7 @@ LONG sftp_list(ZSftp *z, const char *path, ZListing *l, char *err, ULONG errlen)
                 size = (ULONG)ta.filesize;
             }
         }
-        from_utf8(name8, name, sizeof(name));
+        net_from_utf8(name8, name, sizeof(name));
         rem_listing_add(l, name, dir, size, t);
     }
     if (n < 0 && n != LIBSSH2_ERROR_EAGAIN)
@@ -388,7 +349,7 @@ LONG sftp_get(ZSftp *z, const char *path, BPTR out, volatile BOOL *abort, volati
     ssize_t n = 0;
     LONG err = 0;
 
-    to_utf8(path, p8, sizeof(p8));
+    net_to_utf8(path, p8, sizeof(p8));
     if (!(buf = AllocVec(CHUNK, MEMF_ANY)))
         return ERROR_NO_FREE_STORE;
     if (!(h = libssh2_sftp_open(z->sftp, p8, LIBSSH2_FXF_READ, 0))) {
@@ -418,7 +379,7 @@ LONG sftp_put(ZSftp *z, const char *path, BPTR in, volatile BOOL *abort, volatil
     char p8[ZPATH_MAX * 2], *buf;
     LONG n = 0, err = 0;
 
-    to_utf8(path, p8, sizeof(p8));
+    net_to_utf8(path, p8, sizeof(p8));
     if (!(buf = AllocVec(CHUNK, MEMF_ANY)))
         return ERROR_NO_FREE_STORE;
     if (!(h = libssh2_sftp_open(z->sftp, p8,
@@ -456,7 +417,7 @@ LONG sftp_op(ZSftp *z, int op, const char *a, const char *b)
 {
     char a8[ZPATH_MAX * 2], b8[ZPATH_MAX * 2];
     int rc;
-    to_utf8(a, a8, sizeof(a8));
+    net_to_utf8(a, a8, sizeof(a8));
     switch (op) {
     case SOP_MKDIR:
         rc = libssh2_sftp_mkdir(z->sftp, a8, LIBSSH2_SFTP_S_IRWXU | LIBSSH2_SFTP_S_IRGRP |
@@ -469,7 +430,7 @@ LONG sftp_op(ZSftp *z, int op, const char *a, const char *b)
         rc = libssh2_sftp_rmdir(z->sftp, a8);
         break;
     case SOP_RENAME:
-        to_utf8(b, b8, sizeof(b8));
+        net_to_utf8(b, b8, sizeof(b8));
         rc = libssh2_sftp_rename_ex(z->sftp, a8, strlen(a8), b8, strlen(b8),
                                     LIBSSH2_SFTP_RENAME_OVERWRITE | LIBSSH2_SFTP_RENAME_ATOMIC |
                                     LIBSSH2_SFTP_RENAME_NATIVE);

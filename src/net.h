@@ -45,7 +45,7 @@ LONG  ftp_put(ZFtp *f, const char *rpath, BPTR in, volatile BOOL *abort, volatil
 BOOL  ftp_isdir(ZFtp *f, const char *rpath);
 
 /* ---- protocol-neutral remote access (FTP or SFTP) ---- */
-enum { RP_FTP, RP_SFTP };
+enum { RP_FTP, RP_SFTP, RP_SMB };
 
 typedef struct ZRemote {
     int   proto;
@@ -54,6 +54,7 @@ typedef struct ZRemote {
     BOOL  lost;                    /* the connection broke */
     struct ZFtp  *ftp;
     struct ZSftp *sftp;
+    struct ZSmb  *smb;
 } ZRemote;
 
 /* err starts with "Login failed" when the password was refused */
@@ -87,6 +88,21 @@ LONG  sftp_op(struct ZSftp *s, int op, const char *a, const char *b);  /* 0 = ok
 enum { SOP_MKDIR, SOP_DELETE, SOP_RMDIR, SOP_RENAME };
 void  sftp_errtext(struct ZSftp *s, char *buf, ULONG len);
 BOOL  sftp_lost(struct ZSftp *s);
+
+/* UTF-8 <-> Latin-1 for remote names (net.c) */
+void  net_to_utf8(const char *in, char *out, ULONG len);
+void  net_from_utf8(const char *in, char *out, ULONG len);
+
+/* SMB2/3 (smb.c) */
+struct ZSmb *smb_open(ZUrl *u, char *err, ULONG errlen);
+void  smb_close(struct ZSmb *s);
+LONG  smb_list(struct ZSmb *s, const char *path, ZListing *l, char *err, ULONG errlen);
+LONG  smb_stat(struct ZSmb *s, const char *path, BOOL *dir, ULONG *size);
+LONG  smb_get(struct ZSmb *s, const char *path, BPTR out, volatile BOOL *abort, volatile ULONG *bytes);
+LONG  smb_put(struct ZSmb *s, const char *path, BPTR in, volatile BOOL *abort, volatile ULONG *bytes);
+LONG  smb_op(struct ZSmb *s, int op, const char *a, const char *b);  /* 0 = ok */
+void  smb_errtext(struct ZSmb *s, char *buf, ULONG len);
+BOOL  smb_lost(struct ZSmb *s);
 
 LONG  net_connect(const char *host, UWORD port, char *err, ULONG errlen);
 void  net_closesocket(LONG s);
