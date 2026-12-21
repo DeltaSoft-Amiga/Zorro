@@ -115,6 +115,7 @@ static struct NewMenu newmenu[] = {
     { NM_TITLE, (STRPTR)"Project",           0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Open",              0, 0, 0, (APTR)CMD_OPEN },
     {  NM_ITEM, (STRPTR)"Open with Workbench  Shift+Enter", 0, 0, 0, (APTR)CMD_OPENWB },
+    {  NM_ITEM, (STRPTR)"Leave Out on Desktop", 0, 0, 0, (APTR)CMD_LEAVEOUT },
     {  NM_ITEM, (STRPTR)"Open Location...", (STRPTR)"L", 0, 0, (APTR)CMD_LOCATION },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"About Zorro...",    0, 0, 0, (APTR)CMD_ABOUT },
@@ -914,6 +915,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_EXTRACT:    fileops_extract(p); break;
     case CMD_COMPRESS:   fileops_compress(p); break;
     case CMD_OPENWB:     pane_open_wb(p); break;
+    case CMD_LEAVEOUT:   fileops_leave_out(p); break;
     case CMD_CONNECT: {
         static char url[ZPATH_MAX] = "ftp://";
         if (gui_ask("Zorro - Connect to Server", "Address (ftp://user@host/path):", url, sizeof(url)) && url[6])

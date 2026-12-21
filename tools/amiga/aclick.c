@@ -54,6 +54,8 @@ int main(void)
     ie.ie_Class = IECLASS_NEWPOINTERPOS;
     ie.ie_SubClass = IESUBCLASS_PIXEL;
     ie.ie_EventAddress = &pp;
+    if (args[6])        /* MOVE keeps the button held (menus stay open) */
+        ie.ie_Qualifier = args[2] ? IEQUALIFIER_RBUTTON : IEQUALIFIER_LEFTBUTTON;
     send(&ie);
     Delay(5);
     n = args[3] ? 2 : 1;
