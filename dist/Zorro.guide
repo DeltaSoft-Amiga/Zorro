@@ -154,6 +154,7 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
 
   right button              a menu for what is under the pointer (see below)
   wheel                     scrolls the pane under the pointer
+  back button of the mouse  back (also the arrow at the top left, Alt+Left)
   middle button             opens the folder under the pointer in the other
                             pane (split) or in a new window
   back / forward buttons    back / forward in the pane under the pointer
@@ -162,11 +163,11 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
 
 The right button over a file or folder opens a menu for it: Open, Open in New Window or Other Pane, Open with Workbench, Cut, Copy, Rename, Move to Trash, Delete, Extract Here, Compress, Leave Out and Information. A file outside the selection becomes the selection first; over a selected one the menu works on the whole selection.
 
-Over empty space in a pane: New Folder, Paste, Select All, Reload, the view (list or icons, icon files, split), sorting, and Open Shell Here.
+Over empty space in a pane: Back, Forward, Parent Folder, New Folder, Paste, Select All, Reload, the view (list or icons, icon files, split), sorting, and Open Shell Here.
 
-Over a desktop icon: Open, Information, Snapshot, Put Away, Format Disk and Empty Trash, as they apply.
+Over a desktop icon: Open, Information, Snapshot, Put Away, Format Disk and Empty Trash, as they apply. Over empty desktop space: File Manager, Open Shell, Execute Command, Select All Icons, Clean Up, Snapshot All, Update and About.
 
-Hold the button, move to an item and let go; or click and let go, then pick with either button or with the cursor keys and Return. Esc or a click elsewhere closes the menu. Everywhere else (toolbar, Places, the empty desktop) the right button shows the menu bar as usual.
+Hold the button, move to an item and let go; or click and let go, then pick with either button or with the cursor keys and Return. Esc or a click elsewhere closes the menu. Over the toolbar, Places and the screen's title bar the right button shows the menu bar as usual.
 
 The wheel and the extra buttons need a mouse driver that sends them, as most USB and PS/2 mouse adapters, Subway, Poseidon and UAE do.
 @endnode
