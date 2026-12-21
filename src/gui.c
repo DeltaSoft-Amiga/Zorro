@@ -40,6 +40,8 @@
 #include "fileops.h"
 #include "wbpatch.h"
 #include <proto/layers.h>
+#include <proto/icon.h>
+#include <workbench/workbench.h>
 #include <proto/label.h>
 #include <images/label.h>
 
@@ -81,6 +83,8 @@ struct GuiWin {
     LONG    lbname[ZPANES];     /* name column width (see fit_columns) */
     LONG    lbgw[ZPANES];       /* pane width it was computed for */
     Pane   *dragsrc;            /* files being dragged out of this pane */
+    struct MsgPort *appport;    /* iconified: the AppIcon's messages */
+    struct DiskObject *appicon;
 };
 static struct GuiWin nogui;
 #define G ((struct GuiWin *)(zcur->gui ? zcur->gui : &nogui))
@@ -717,6 +721,9 @@ BOOL gui_new_window(const char *path, BOOL split)
     }
     estimate_columns(w);
 
+    G->appport = CreateMsgPort();
+    if (!(G->appicon = GetDiskObject((STRPTR)"PROGDIR:Zorro")))
+        G->appicon = GetDefDiskObject(WBDRAWER);
     zwinobj = WindowObject,
         WA_Title, (ULONG)"Zorro",
         WA_ScreenTitle, (ULONG)"Zorro " ZORRO_VERSION " - File Manager",
@@ -737,6 +744,10 @@ BOOL gui_new_window(const char *path, BOOL split)
         zprefs.w ? TAG_IGNORE : WINDOW_Position, WPOS_CENTERSCREEN,
         WINDOW_IconifyGadget, TRUE,
         WINDOW_IconTitle, (ULONG)"Zorro",
+        /* without a port window.class cannot iconify (the gadget did nothing) */
+        G->appport ? WINDOW_AppPort : TAG_IGNORE, (ULONG)G->appport,
+        G->appicon ? WINDOW_Icon : TAG_IGNORE, (ULONG)G->appicon,
+        WINDOW_IconNoDispose, TRUE,
         WINDOW_MenuStrip, (ULONG)G->menus,
         WINDOW_GadgetHelp, TRUE,
         WINDOW_ParentGroup, G->root = VLayoutObject,
@@ -839,6 +850,16 @@ void gui_close_window(ZWinCtx *c)
     if (zwinobj)
         DisposeObject(zwinobj);
     zwinobj = NULL;
+    if (G->appport) {
+        struct Message *m;
+        while ((m = GetMsg(G->appport)))
+            ReplyMsg(m);
+        DeleteMsgPort(G->appport);
+        G->appport = NULL;
+    }
+    if (G->appicon)
+        FreeDiskObject(G->appicon);
+    G->appicon = NULL;
     zwin = NULL;
     zplaces = NULL;
     zpreview = NULL;
@@ -926,8 +947,11 @@ ULONG gui_sigmask(void)
     ZWinCtx *c;
     FOR_WINDOWS(c) {
         ULONG sig = 0;
+        struct GuiWin *gw = c->gui;
         if (c->winobj)
             GetAttr(WINDOW_SigMask, c->winobj, &sig);
+        if (gw && gw->appport)
+            sig |= 1UL << gw->appport->mp_SigBit;
         all |= sig;
     }
     return all;
@@ -943,6 +967,8 @@ BOOL gui_input(ULONG sig)
         next = c->next;
         if (c->winobj)
             GetAttr(WINDOW_SigMask, c->winobj, &wsig);
+        if (c->gui && ((struct GuiWin *)c->gui)->appport)
+            wsig |= 1UL << ((struct GuiWin *)c->gui)->appport->mp_SigBit;
         if (!(sig & wsig))
             continue;
         zcur = c;

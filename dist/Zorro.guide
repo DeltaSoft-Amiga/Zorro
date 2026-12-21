@@ -223,6 +223,7 @@ Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
   - the active pane is clearly marked, and a click on its empty space
     makes it active
   - a new window opens quietly when its last folder is gone
+  - the iconify gadget works (it did nothing before)
 0.6 (21.12.2026)
   - SMB 2/3: Windows shares, Samba and NAS (smb://)
   - FTP/SFTP/SMB: names in Greek and other non-Latin-1 scripts work
