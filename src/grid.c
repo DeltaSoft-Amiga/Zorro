@@ -43,7 +43,6 @@
 #define GRIDA_Pane   (TAG_USER + 0x5A0001)
 #define CELL_W       92
 #define ICON_H       52
-#define MAX_PER_TICK 4
 
 typedef ZGridState GridState;
 
@@ -469,12 +468,90 @@ LONG grid_last_click(Pane *p, UWORD *qual, BOOL *dbl)
     return s->click_idx;
 }
 
-/* load the icons of the visible cells, a few per call; TRUE if any came */
+/* draw one cell straight into the window, if it is visible: an icon
+ * that came in or a type that was found need not redraw them all */
+static void draw_index(Pane *p, LONG idx)
+{
+    GridState *s = &p->gst;
+    struct Gadget *g = (struct Gadget *)p->grid;
+    struct Window *w = p->ctx->win;
+    struct TextFont *tf = gfont();
+    struct RastPort *rp;
+    struct DrawInfo *dri;
+    struct TextFont *old;
+    LONG cols, rows, first, c, r;
+    WORD ch, pad;
+
+    if (!g || !w || g->Width <= 0)
+        return;
+    cols = cols_of(g);
+    rows = rows_of(g, tf);
+    first = s->top * cols;
+    if (idx < first || idx >= first + cols * rows || idx >= s->count)
+        return;
+    if (!(dri = GetScreenDrawInfo(w->WScreen)))
+        return;
+    rp = w->RPort;
+    old = rp->Font;
+    SetFont(rp, tf);
+    ch = cell_h(tf);
+    pad = (g->Width - cols * CELL_W) / 2;
+    c = (idx - first) % cols;
+    r = (idx - first) / cols;
+    draw_cell(rp, dri, s, idx, g->LeftEdge + pad + c * CELL_W, g->TopEdge + r * ch, ch,
+              idx == p->cursor && p->id == p->ctx->active);
+    SetFont(rp, old);
+    FreeScreenDrawInfo(w->WScreen, dri);
+}
+
+void grid_redraw_entry(Pane *p, ZEntry *e)
+{
+    GridState *s = &p->gst;
+    struct Gadget *g = (struct Gadget *)p->grid;
+    LONG i, first, last;
+
+    if (!g || !p->ctx->win)
+        return;
+    first = s->top * cols_of(g);
+    last = first + cols_of(g) * rows_of(g, gfont());
+    for (i = first; i < last && i < s->count; i++) {
+        ZEntry *x = NULL;
+        GetListBrowserNodeAttrs(s->nodes[i], LBNA_UserData, (ULONG)&x, TAG_DONE);
+        if (x == e) {
+            draw_index(p, i);
+            return;
+        }
+    }
+}
+
+/* TRUE while visible cells still wait for their icons */
+BOOL grid_pending(Pane *p)
+{
+    GridState *s = &p->gst;
+    struct Gadget *g = (struct Gadget *)p->grid;
+    LONG i, first, last;
+
+    if (!g || p->arc || p->rem || !p->ctx->win)
+        return FALSE;
+    first = s->top * cols_of(g);
+    last = first + cols_of(g) * rows_of(g, gfont());
+    for (i = first; i < last && i < s->count; i++) {
+        ZEntry *e = NULL;
+        GetListBrowserNodeAttrs(s->nodes[i], LBNA_UserData, (ULONG)&e, TAG_DONE);
+        if (e && (e->flags & ZEF_HASINFO) && !(e->flags & ZEF_ICONTRIED))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* load the icons of the visible cells for up to IDLE_MS, and draw each
+ * cell as its icon comes; TRUE if any came */
 BOOL grid_idle(Pane *p)
 {
     GridState *s = &p->gst;
     struct Gadget *g = (struct Gadget *)p->grid;
-    LONG i, first, last, budget = MAX_PER_TICK;
+    LONG i, first, last;
+    ULONG t0 = zmillis();
     BOOL got = FALSE;
     char path[ZPATH_MAX];
 
@@ -482,22 +559,21 @@ BOOL grid_idle(Pane *p)
         return FALSE;
     first = s->top * cols_of(g);
     last = first + cols_of(g) * rows_of(g, gfont());
-    for (i = first; i < last && i < s->count && budget; i++) {
+    for (i = first; i < last && i < s->count && zmillis() - t0 < IDLE_MS; i++) {
         ZEntry *e = NULL;
         GetListBrowserNodeAttrs(s->nodes[i], LBNA_UserData, (ULONG)&e, TAG_DONE);
         if (!e || !(e->flags & ZEF_HASINFO) || (e->flags & ZEF_ICONTRIED))
             continue;
         e->flags |= ZEF_ICONTRIED;
-        budget--;
         entry_icon_path(p, e, path, sizeof(path));
         e->icon = GetIconTags((STRPTR)path,
                               ICONGETA_FailIfUnavailable, TRUE,
                               ICONGETA_Screen, (ULONG)p->ctx->win->WScreen,
                               TAG_DONE);
-        if (e->icon)
+        if (e->icon) {
             got = TRUE;
+            draw_index(p, i);
+        }
     }
-    if (got)
-        grid_redraw(p);
     return got;
 }
