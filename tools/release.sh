@@ -23,6 +23,16 @@ P=$W/pkg/Zorro-$V
 rm -rf $W/pkg && mkdir -p $P/Themes
 cp Zorro dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zorro \
    dist/Install-Zorro.info dist/Zorro-Startup.info $P/
+# the libraries built into Zorro, and their licences
+mkdir -p $P/Licences
+{ echo "Zorro contains libssh2 1.11.1 (https://libssh2.org) for SFTP. Its licence:"; echo
+  cat ${LIBSSH2_SRC:-$HOME/Amiga/third_party/libssh2-1.11.1}/COPYING; } > $P/Licences/libssh2.txt
+{ echo "Zorro contains libsmb2 7.0.0 (https://github.com/sahlberg/libsmb2) for SMB,"
+  echo "under the GNU Lesser General Public License 2.1 below. Zorro changes one"
+  echo "thing in it, so that guest logins are not signed; the change is"
+  echo "third_party/libsmb2/guest-nosign.patch in Zorro's source:"; echo
+  cat third_party/libsmb2/guest-nosign.patch; echo
+  cat ${LIBSMB2_SRC:-$HOME/Amiga/third_party/libsmb2-7.0.0}/LICENCE-LGPL-2.1.txt; } > $P/Licences/libsmb2.txt
 cp tools/amiga/zmktheme $W/zmktheme
 cmds=""
 for t in $THEMES; do

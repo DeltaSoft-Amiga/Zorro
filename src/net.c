@@ -76,7 +76,87 @@ void zsock_close(void)
 
 BOOL url_is_remote(const char *s)
 {
-    return !Strnicmp((STRPTR)s, (STRPTR)"ftp://", 6) || !Strnicmp((STRPTR)s, (STRPTR)"sftp://", 7);
+    return !Strnicmp((STRPTR)s, (STRPTR)"ftp://", 6) || !Strnicmp((STRPTR)s, (STRPTR)"sftp://", 7) ||
+           !Strnicmp((STRPTR)s, (STRPTR)"smb://", 6);
+}
+
+/* ------------------------------------------------------------------ */
+/* character sets: servers speak UTF-8, the Amiga Latin-1. A name with
+ * characters Latin-1 has no room for (Greek, Cyrillic, ...) stays in raw
+ * UTF-8 bytes: it looks odd, but it can still be opened, copied and
+ * renamed, where a '?' in its place would match nothing on the server. */
+
+/* TRUE if s is valid UTF-8 with at least one character above 0xFF */
+static BOOL wide_utf8(const UBYTE *s)
+{
+    BOOL wide = FALSE;
+    while (*s) {
+        ULONG c, k;
+        if (*s < 0x80) { s++; continue; }
+        if ((*s & 0xE0) == 0xC0) { c = *s & 0x1F; k = 1; }
+        else if ((*s & 0xF0) == 0xE0) { c = *s & 0x0F; k = 2; }
+        else if ((*s & 0xF8) == 0xF0) { c = *s & 0x07; k = 3; }
+        else return FALSE;
+        for (s++; k; k--, s++) {
+            if ((*s & 0xC0) != 0x80)
+                return FALSE;
+            c = (c << 6) | (*s & 0x3F);
+        }
+        if (c > 0xFF)
+            wide = TRUE;
+    }
+    return wide;
+}
+
+void net_to_utf8(const char *in, char *out, ULONG len)
+{
+    const UBYTE *s = (const UBYTE *)in;
+    ULONG n = 0;
+    if (wide_utf8(s)) {
+        xstrlcpy(out, in, len);
+        return;
+    }
+    for (; *s && n + 2 < len; s++) {
+        if (*s < 0x80)
+            out[n++] = *s;
+        else {
+            out[n++] = 0xC0 | (*s >> 6);
+            out[n++] = 0x80 | (*s & 0x3F);
+        }
+    }
+    out[n] = 0;
+}
+
+void net_from_utf8(const char *in, char *out, ULONG len)
+{
+    const UBYTE *s = (const UBYTE *)in;
+    ULONG n = 0;
+    if (wide_utf8(s)) {
+        xstrlcpy(out, in, len);
+        return;
+    }
+    while (*s && n + 1 < len) {
+        if (*s < 0x80)
+            out[n++] = *s++;
+        else if ((*s & 0xE0) == 0xC0 && (s[1] & 0xC0) == 0x80) {
+            out[n++] = ((s[0] & 0x1F) << 6) | (s[1] & 0x3F);
+            s += 2;
+        } else {
+            out[n++] = '?';     /* not UTF-8 at all */
+            s++;
+            while ((*s & 0xC0) == 0x80) s++;
+        }
+    }
+    out[n] = 0;
+}
+
+static UWORD url_default_port(const char *scheme)
+{
+    if (!Stricmp((STRPTR)scheme, (STRPTR)"sftp"))
+        return 22;
+    if (!Stricmp((STRPTR)scheme, (STRPTR)"smb"))
+        return 445;
+    return 21;
 }
 
 BOOL url_parse(const char *s, ZUrl *u)
@@ -119,7 +199,7 @@ BOOL url_parse(const char *s, ZUrl *u)
             return FALSE;
         memcpy(u->host, p, hl);
     }
-    u->port = colon ? atoi(colon + 1) : (!Stricmp(u->scheme, (STRPTR)"sftp") ? 22 : 21);
+    u->port = colon ? atoi(colon + 1) : url_default_port(u->scheme);
     if (*slash)
         xstrlcpy(u->path, slash, sizeof(u->path));
     else
@@ -137,7 +217,7 @@ BOOL url_parse(const char *s, ZUrl *u)
 
 void url_format(const ZUrl *u, const char *path, char *out, ULONG len)
 {
-    BOOL defport = u->port == (!Stricmp((STRPTR)u->scheme, (STRPTR)"sftp") ? 22 : 21);
+    BOOL defport = u->port == url_default_port(u->scheme);
     char port[8] = "";
     if (!defport)
         snprintf(port, sizeof(port), ":%u", (unsigned)u->port);
@@ -789,11 +869,14 @@ ZRemote *rem_open(ZUrl *u, char *err, ULONG errlen)
     if (is_sftp(u)) {
         r->proto = RP_SFTP;
         r->sftp = sftp_open(u, err, errlen);
+    } else if (!Stricmp((STRPTR)u->scheme, (STRPTR)"smb")) {
+        r->proto = RP_SMB;
+        r->smb = smb_open(u, err, errlen);
     } else {
         r->proto = RP_FTP;
         r->ftp = ftp_connect(u, err, errlen);
     }
-    if (!r->ftp && !r->sftp) {
+    if (!r->ftp && !r->sftp && !r->smb) {
         FreeVec(r);
         return NULL;
     }
@@ -806,6 +889,7 @@ void rem_close(ZRemote *r)
         return;
     if (r->ftp) ftp_close(r->ftp);
     if (r->sftp) sftp_close(r->sftp);
+    if (r->smb) smb_close(r->smb);
     FreeVec(r);
 }
 
@@ -818,7 +902,7 @@ BOOL rem_same(ZRemote *r, const ZUrl *u)
 
 const char *rem_proto_name(ZRemote *r)
 {
-    return r->proto == RP_SFTP ? "SFTP" : "FTP";
+    return r->proto == RP_SFTP ? "SFTP" : r->proto == RP_SMB ? "SMB" : "FTP";
 }
 
 /* copy the protocol's state after a call */
@@ -831,6 +915,10 @@ static LONG done(ZRemote *r, LONG rc)
         if (rc)
             sftp_errtext(r->sftp, r->error, sizeof(r->error));
         r->lost = sftp_lost(r->sftp);
+    } else if (r->smb) {
+        if (rc)
+            smb_errtext(r->smb, r->error, sizeof(r->error));
+        r->lost = smb_lost(r->smb);
     }
     return rc;
 }
@@ -839,6 +927,8 @@ LONG rem_list(ZRemote *r, const char *path, ZListing *l)
 {
     if (r->ftp)
         return done(r, ftp_list(r->ftp, path, l));
+    if (r->smb)
+        return done(r, smb_list(r->smb, path, l, r->error, sizeof(r->error)));
     return done(r, sftp_list(r->sftp, path, l, r->error, sizeof(r->error)));
 }
 
@@ -851,6 +941,8 @@ BOOL rem_isdir(ZRemote *r, const char *path)
         done(r, 0);
         return d;
     }
+    if (r->smb)
+        return !done(r, smb_stat(r->smb, path, &d, &sz)) && d;
     return !done(r, sftp_stat(r->sftp, path, &d, &sz)) && d;
 }
 
@@ -863,7 +955,7 @@ BOOL rem_size(ZRemote *r, const char *path, ULONG *size)
         return ok;
     } else {
         BOOL d = FALSE;
-        if (sftp_stat(r->sftp, path, &d, size))
+        if (r->smb ? smb_stat(r->smb, path, &d, size) : sftp_stat(r->sftp, path, &d, size))
             return FALSE;
         return !d;
     }
@@ -873,6 +965,8 @@ LONG rem_get(ZRemote *r, const char *path, BPTR out, volatile BOOL *abort, volat
 {
     if (r->ftp)
         return done(r, ftp_get(r->ftp, path, out, abort, bytes));
+    if (r->smb)
+        return done(r, smb_get(r->smb, path, out, abort, bytes));
     return done(r, sftp_get(r->sftp, path, out, abort, bytes));
 }
 
@@ -880,6 +974,8 @@ LONG rem_put(ZRemote *r, const char *path, BPTR in, volatile BOOL *abort, volati
 {
     if (r->ftp)
         return done(r, ftp_put(r->ftp, path, in, abort, bytes));
+    if (r->smb)
+        return done(r, smb_put(r->smb, path, in, abort, bytes));
     return done(r, sftp_put(r->sftp, path, in, abort, bytes));
 }
 
@@ -887,6 +983,8 @@ BOOL rem_mkdir(ZRemote *r, const char *path)
 {
     if (r->ftp)
         return !done(r, ftp_cmd(r->ftp, "MKD %s", path) == 257 ? 0 : 1);
+    if (r->smb)
+        return !done(r, smb_op(r->smb, SOP_MKDIR, path, NULL));
     return !done(r, sftp_op(r->sftp, SOP_MKDIR, path, NULL));
 }
 
@@ -894,6 +992,8 @@ BOOL rem_delete(ZRemote *r, const char *path)
 {
     if (r->ftp)
         return !done(r, ftp_cmd(r->ftp, "DELE %s", path) / 100 == 2 ? 0 : 1);
+    if (r->smb)
+        return !done(r, smb_op(r->smb, SOP_DELETE, path, NULL));
     return !done(r, sftp_op(r->sftp, SOP_DELETE, path, NULL));
 }
 
@@ -901,6 +1001,8 @@ BOOL rem_rmdir(ZRemote *r, const char *path)
 {
     if (r->ftp)
         return !done(r, ftp_cmd(r->ftp, "RMD %s", path) / 100 == 2 ? 0 : 1);
+    if (r->smb)
+        return !done(r, smb_op(r->smb, SOP_RMDIR, path, NULL));
     return !done(r, sftp_op(r->sftp, SOP_RMDIR, path, NULL));
 }
 
@@ -911,6 +1013,8 @@ BOOL rem_rename(ZRemote *r, const char *from, const char *to)
         done(r, 0);
         return ok;
     }
+    if (r->smb)
+        return !done(r, smb_op(r->smb, SOP_RENAME, from, to));
     return !done(r, sftp_op(r->sftp, SOP_RENAME, from, to));
 }
 

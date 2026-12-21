@@ -1123,7 +1123,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_LEAVEOUT:   fileops_leave_out(p); break;
     case CMD_CONNECT: {
         static char url[ZPATH_MAX] = "ftp://";
-        if (gui_ask("Zorro - Connect to Server", "Address (ftp://user@host/path):", url, sizeof(url)) && url[6])
+        if (gui_ask("Zorro - Connect to Server", "Address (ftp://, sftp:// or smb://user@host/path):", url, sizeof(url)) && url[6])
             pane_go(p, url, TRUE);
         break;
     }
