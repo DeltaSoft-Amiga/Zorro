@@ -104,7 +104,7 @@ static LONG selected_paths(const char **v, LONG max, BOOL novol);
 enum {
     DM_NONE, DM_OPEN, DM_INFO, DM_SNAPSHOT, DM_SNAPALL, DM_CLEANUP,
     DM_PUTAWAY, DM_SELALL, DM_BROWSER, DM_EXECUTE, DM_REDRAW, DM_UPDATE,
-    DM_ABOUT, DM_QUIT,
+    DM_ABOUT, DM_QUIT, DM_FORMAT, DM_EMPTYTRASH,
     DM_APPBASE = 1000           /* + index in toolserial[]: a Tools menu item */
 };
 
@@ -131,6 +131,9 @@ static struct NewMenu dnewmenu[] = {
     {  NM_ITEM, (STRPTR)"Information...",       (STRPTR)"I", 0, 0, (APTR)DM_INFO },
     {  NM_ITEM, (STRPTR)"Snapshot",             (STRPTR)"S", 0, 0, (APTR)DM_SNAPSHOT },
     {  NM_ITEM, (STRPTR)"Put Away",             (STRPTR)"P", 0, 0, (APTR)DM_PUTAWAY },
+    {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Format Disk...",       0, 0, 0, (APTR)DM_FORMAT },
+    {  NM_ITEM, (STRPTR)"Empty Trash",          0, 0, 0, (APTR)DM_EMPTYTRASH },
     {  NM_END,  0, 0, 0, 0, 0 }
 };
 #define N_DNEWMENU (sizeof(dnewmenu) / sizeof(dnewmenu[0]) - 1)
@@ -833,6 +836,112 @@ static void put_away(DIcon *d)
     FreeVec(keep);
 }
 
+/* Workbench's Leave Out: add ":dir/name" lines to the volume's .backdrop */
+void desktop_leave_out(const char **paths, ULONG n)
+{
+    ULONG i;
+    char real[ZPATH_MAX], bd[48], line[ZPATH_MAX];
+    for (i = 0; i < n; i++) {
+        BPTR lk = Lock((STRPTR)paths[i], SHARED_LOCK), fh;
+        char *colon;
+        BOOL have = FALSE;
+        if (!lk)
+            continue;
+        /* the real volume name, not an assign like SYS: */
+        if (!NameFromLock(lk, real, sizeof(real))) {
+            UnLock(lk);
+            continue;
+        }
+        UnLock(lk);
+        if (!(colon = strchr(real, ':')) || !colon[1] || colon - real > 30)
+            continue;               /* a disk is on the desktop already */
+        snprintf(bd, sizeof(bd), "%.*s:.backdrop", (int)(colon - real), real);
+        if ((fh = Open((STRPTR)bd, MODE_OLDFILE))) {
+            while (!have && FGets(fh, line, sizeof(line))) {
+                LONG l = strlen(line);
+                while (l && (line[l - 1] == '\n' || line[l - 1] == '\r'))
+                    line[--l] = 0;
+                have = !Stricmp((STRPTR)line, (STRPTR)colon);
+            }
+            Close(fh);
+        }
+        if (have)
+            continue;
+        if (!(fh = Open((STRPTR)bd, MODE_READWRITE)))
+            continue;
+        Seek(fh, 0, OFFSET_END);
+        FPuts(fh, (STRPTR)colon);
+        FPutC(fh, '\n');
+        Close(fh);
+    }
+    if (zdesk)
+        reload(TRUE);
+}
+
+/* Format Disk: Workbench passes the disk to SYS:System/Format */
+static void format_disk(DIcon *d)
+{
+    BPTR lk;
+    if (!d->vol || d->app)
+        return;
+    if (!strcmp(theme_volume_key(d->path), "media-memory")) {
+        gui_message("Zorro", "The RAM Disk cannot be formatted.");
+        return;
+    }
+    if (!(lk = Lock((STRPTR)d->path, SHARED_LOCK)))
+        return;
+    if (!OpenWorkbenchObject((STRPTR)"SYS:System/Format",
+                             WBOPENA_ArgLock, (ULONG)lk,
+                             WBOPENA_ArgName, (ULONG)"",
+                             TAG_DONE))
+        gui_message("Zorro", "Could not start SYS:System/Format.");
+    UnLock(lk);
+}
+
+static BOOL is_trash(DIcon *d)
+{
+    return !d->app && d->dob && d->dob->do_Type == WBGARBAGE;
+}
+
+/* Empty Trash: delete what is in the trashcan drawer */
+static void empty_trash(DIcon *d)
+{
+    BPTR lk;
+    struct FileInfoBlock *fib;
+    char **v;
+    ULONG n = 0, i, cap = 256;
+    char q[96];
+    struct EasyStruct es = { sizeof(es), 0, (UBYTE *)"Zorro - Empty Trash", (UBYTE *)"%s",
+                             (UBYTE *)"Delete|Cancel" };
+
+    if (!(v = AllocVec(cap * sizeof(char *), MEMF_ANY | MEMF_CLEAR)))
+        return;
+    if ((lk = Lock((STRPTR)d->path, SHARED_LOCK))) {
+        if ((fib = AllocDosObject(DOS_FIB, NULL))) {
+            if (Examine(lk, fib))
+                while (n < cap && ExNext(lk, fib)) {
+                    LONG l = strlen(d->path) + strlen((char *)fib->fib_FileName) + 2;
+                    if ((v[n] = AllocVec(l, MEMF_ANY))) {
+                        path_join(v[n], l, d->path, (char *)fib->fib_FileName);
+                        n++;
+                    }
+                }
+            FreeDosObject(DOS_FIB, fib);
+        }
+        UnLock(lk);
+    }
+    if (!n)
+        gui_message("Zorro", "The trash is empty.");
+    else {
+        snprintf(q, sizeof(q), "Permanently delete the %lu items in \"%s\"?", (unsigned long)n, d->label);
+        if (EasyRequest(zdesk, &es, NULL, (ULONG)q) == 1)
+            fileops_delete_paths((const char **)v, n);
+    }
+    for (i = 0; i < n; i++)
+        FreeVec(v[i]);
+    FreeVec(v);
+}
+
 static void clean_up(void)
 {
     LONG i;
@@ -882,6 +991,30 @@ static BOOL menu_pick(ULONG id)
             snapshot(&ic[i]);
         break;
     case DM_CLEANUP:  clean_up(); break;
+    case DM_FORMAT: {
+        LONG k = -1;
+        for (i = 0; i < nic; i++)
+            if (ic[i].sel && ic[i].vol) {
+                k = i;
+                break;
+            }
+        if (k < 0)
+            gui_message("Zorro", "Select the disk to format first.");
+        else
+            format_disk(&ic[k]);
+        break;
+    }
+    case DM_EMPTYTRASH: {
+        BOOL done = FALSE;
+        for (i = 0; i < nic; i++)
+            if (ic[i].sel && is_trash(&ic[i])) {
+                empty_trash(&ic[i]);
+                done = TRUE;
+            }
+        if (!done)
+            gui_message("Zorro", "Select a trashcan first.");
+        break;
+    }
     case DM_PUTAWAY:
         for (i = 0; i < nic; i++)
             if (ic[i].sel)

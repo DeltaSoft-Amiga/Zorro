@@ -29,6 +29,7 @@
 
 #include "zorro.h"
 #include "fileops.h"
+#include "desktop.h"
 #include "archive.h"
 #include "net.h"
 #include "xad/xad_inline.h"
@@ -1086,6 +1087,38 @@ void fileops_transfer(const char **paths, ULONG n, const char *dest, BOOL move)
             strcpy(v[k++], paths[i]);
     if ((j = job_new(move ? OP_MOVE : OP_COPY, v, k, dest)))
         job_start(j);
+}
+
+/* delete without asking (the caller asked): Empty Trash */
+void fileops_delete_paths(const char **paths, ULONG n)
+{
+    char **v;
+    ULONG i, k = 0;
+    ZJob *j;
+    if (!n || !(v = AllocVec(n * sizeof(char *), MEMF_ANY | MEMF_CLEAR)))
+        return;
+    for (i = 0; i < n; i++)
+        if ((v[k] = AllocVec(strlen(paths[i]) + 1, MEMF_ANY)))
+            strcpy(v[k++], paths[i]);
+    if ((j = job_new(OP_DELETE, v, k, NULL)))
+        job_start(j);
+}
+
+/* Workbench's Leave Out: the selected items get an icon on the desktop */
+void fileops_leave_out(Pane *p)
+{
+    ULONG n;
+    char **v;
+    if (p->virt || p->arc || p->rem) {
+        gui_flash("Only files on a disk can be left out");
+        return;
+    }
+    if (!(v = collect_selected(p, &n)) || !n) {
+        free_paths(v, n);
+        return;
+    }
+    desktop_leave_out((const char **)v, n);
+    free_paths(v, n);
 }
 
 void fileops_delete(Pane *p)
