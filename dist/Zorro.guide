@@ -187,6 +187,7 @@ Port: ZORRO
   COUNT PANE/N        returns the number of entries
   SELECT NAME/A       moves the cursor to a name (quote it: 'SELECT x')
   ERROR               returns the last error of GO
+  BUSY PANE/N         returns 1 while file types and icons still load
   ACTIVATE            brings the window to front
 
 Commands work on the window used last.
@@ -215,6 +216,9 @@ Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
 0.6 (21.12.2026)
   - SMB 2/3: Windows shares, Samba and NAS (smb://)
   - FTP/SFTP/SMB: names in Greek and other non-Latin-1 scripts work
+  - faster: file types and icons load at full speed in the background,
+    and only the cells that change are drawn again
+  - ARexx BUSY
 0.5 (21.12.2026)
   - several file manager windows; the desktop opens one per drawer
   - theme icons in the list view and places too

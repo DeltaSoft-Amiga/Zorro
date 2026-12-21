@@ -191,7 +191,9 @@ void prefs_save(void);
 void gui_save_state(void);
 void gui_apply_prefs(void);
 extern struct MsgPort *znotifyport;
-extern ULONG   zticks;          /* 50 ms ticks since start */
+extern ULONG   zticks;          /* 100 ms ticks since start */
+ULONG  zmillis(void);           /* a millisecond clock (timer.device) */
+#define IDLE_MS 30              /* background work per tick */
 
 /* debug log (build with -DZDEBUG): appends to Work:zorro.debug */
 #ifdef ZDEBUG
@@ -255,6 +257,8 @@ LONG   grid_cols(Pane *p);
 LONG   grid_page(Pane *p);
 LONG   grid_last_click(Pane *p, UWORD *qual, BOOL *dbl);
 BOOL   grid_idle(Pane *p);
+BOOL   grid_pending(Pane *p);
+void   grid_redraw_entry(Pane *p, ZEntry *e);
 void   pane_grid_click(Pane *p);
 struct Hook *icon_hook(void);
 Object *icon_image(int icon);   /* BOOPSI image for buttons */

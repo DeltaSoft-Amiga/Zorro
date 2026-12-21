@@ -40,6 +40,7 @@ unsigned long __stack = 65536;
 struct MsgPort *znotifyport;
 ULONG zticks;
 
+extern struct Device *TimerBase;    /* util.c */
 static struct MsgPort *tport;
 static struct timerequest *treq;
 static BOOL tpending;
@@ -66,6 +67,7 @@ static BOOL timer_open(void)
         treq = NULL;
         return FALSE;
     }
+    TimerBase = treq->tr_node.io_Device;
     timer_send();
     return TRUE;
 }
@@ -85,6 +87,32 @@ static void timer_close(void)
 }
 
 /* one 100 ms tick: debounced refresh, polling, lazy work */
+/* background work of the shown panes (file types, icons): one slice
+ * of up to IDLE_MS each; TRUE while there is more to do. The main loop
+ * calls it again as long as no other signal waits, so the work goes at
+ * full speed but every click or key is still taken within a slice. */
+static BOOL idle_all(void)
+{
+    ZWinCtx *cur = zcur, *c;
+    BOOL more = FALSE;
+    int i;
+
+    FOR_WINDOWS(c) {
+        zcur = c;
+        for (i = 0; i < ZPANES; i++) {
+            Pane *p = &zpane[i];
+            if (!p->path[0] || (zsplit == SPLIT_NONE && i != zactive))
+                continue;
+            pane_idle(p);
+            grid_idle(p);
+            if ((!p->arc && !p->rem && p->sniffpos < p->lst.count) || grid_pending(p))
+                more = TRUE;
+        }
+    }
+    zcur = cur;
+    return more;
+}
+
 static void tick(void)
 {
     static ULONG volhash;
@@ -110,10 +138,6 @@ static void tick(void)
          * date every 2 s, or every 3 s when notification is active */
         if ((zticks % (p->notifying ? 30 : 20)) == (ULONG)i * 5 + 3)
             pane_poll(p);
-        if (zsplit != SPLIT_NONE || i == zactive) {
-            pane_idle(p);
-            grid_idle(p);
-        }
     }
     }
     zcur = cur;
@@ -255,7 +279,7 @@ static void start_path(char *buf, ULONG len, BOOL *split, BOOL *desk)
 int main(void)
 {
     char path[ZPATH_MAX];
-    BOOL split, desk, run = TRUE;
+    BOOL split, desk, run = TRUE, busy;
     int rc = 0;
 
     if (((struct Library *)IntuitionBase)->lib_Version < 47) {
@@ -308,6 +332,7 @@ int main(void)
         goto out;
     }
     DBG("loop");
+    busy = TRUE;
 
     while (run && !zquit_request) {
         ULONG wsig = gui_sigmask();
@@ -318,7 +343,17 @@ int main(void)
         ULONG dsig = desktop_sigmask();
         ULONG psig = fwdport ? 1UL << fwdport->mp_SigBit : 0;
         ULONG asig = wbp_sigmask();
-        ULONG sig = Wait(wsig | nsig | tsig | rsig | fsig | dsig | psig | asig | SIGBREAKF_CTRL_C);
+        ULONG mask = wsig | nsig | tsig | rsig | fsig | dsig | psig | asig | SIGBREAKF_CTRL_C;
+        ULONG sig;
+
+        if (busy) {
+            /* background work waits: take signals without sleeping */
+            if (!(sig = SetSignal(0, mask) & mask)) {
+                busy = idle_all();
+                continue;
+            }
+        } else
+            sig = Wait(mask);
 
         if (sig & SIGBREAKF_CTRL_C)
             break;
@@ -357,6 +392,8 @@ int main(void)
                 timer_send();
             }
         }
+        /* whatever came may have given work (a new folder, a scroll) */
+        busy = TRUE;
     }
 
 out:

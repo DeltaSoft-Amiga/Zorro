@@ -6,6 +6,7 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/utility.h>
+#include <proto/timer.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -169,6 +170,17 @@ BOOL path_parent(char *path)
         n--;
     path[n] = 0;
     return TRUE;
+}
+
+struct Device *TimerBase;       /* set by main.c from its timer request */
+
+ULONG zmillis(void)
+{
+    struct timeval tv;
+    if (!TimerBase)
+        return zticks * 100;
+    GetSysTime(&tv);
+    return tv.tv_secs * 1000 + tv.tv_micro / 1000;
 }
 
 #ifdef ZDEBUG

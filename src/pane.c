@@ -1094,32 +1094,37 @@ void pane_open_selected(Pane *p)
 /* ------------------------------------------------------------------ */
 /* idle work: refine kinds of unknown files, a few per call            */
 
+/* find the types of files by their contents, for up to IDLE_MS per
+ * tick; only what changed is drawn again */
 void pane_idle(Pane *p)
 {
-    ULONG budget = 12, changed = 0;
+    ZEntry *changed[64];
+    ULONG nchanged = 0, t0 = zmillis();
 
     if (p->arc || p->rem)
         return;
 
-    while (budget && p->sniffpos < p->lst.count) {
+    while (p->sniffpos < p->lst.count && nchanged < 64 && zmillis() - t0 < IDLE_MS) {
         ZEntry *e = p->lst.ent[p->sniffpos++];
         if (e->kind != KIND_FILE || (e->flags & ZEF_SNIFFED))
             continue;
-        budget--;
         if (e->target) {
             /* virtual view: sniff in the entry's own folder */
             char d[ZPATH_MAX];
             xstrlcpy(d, e->target, sizeof(d));
             if (!path_parent(d) || !sniff_kind(e, d) || e->kind == KIND_FILE || !e->lbnode)
                 continue;
-            changed++;
+            changed[nchanged++] = e;
         } else if (sniff_kind(e, p->path) && e->kind != KIND_FILE && e->lbnode)
-            changed++;
+            changed[nchanged++] = e;
     }
-    if (!changed)
+    if (!nchanged)
         return;
-    if (p->grid)
-        grid_redraw(p);
+    if (p->grid) {
+        ULONG i;
+        for (i = 0; i < nchanged; i++)
+            grid_redraw_entry(p, changed[i]);
+    }
     {
         /* the Type column, also while the icon view shows: a switch to
          * the list view uses these nodes */
@@ -1129,12 +1134,9 @@ void pane_idle(Pane *p)
             GetAttr(LISTBROWSER_Top, p->lb, &top);
             pane_detach(p);
         }
-        for (i = 0; i < p->lst.count; i++) {
-            ZEntry *e = p->lst.ent[i];
-            if (e->lbnode && (e->flags & ZEF_SNIFFED))
-                SetListBrowserNodeAttrs(e->lbnode, LBNA_Column, 3,
-                                        LBNCA_Text, (ULONG)kind_name(e->kind), TAG_DONE);
-        }
+        for (i = 0; i < nchanged; i++)
+            SetListBrowserNodeAttrs(changed[i]->lbnode, LBNA_Column, 3,
+                                    LBNCA_Text, (ULONG)kind_name(changed[i]->kind), TAG_DONE);
         if (p->lb)
             SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
                            LISTBROWSER_Labels, (ULONG)&p->lbnodes,

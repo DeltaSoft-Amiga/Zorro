@@ -93,6 +93,16 @@ RXF(rx_error)
     ac->ac_Result = rxresult;
 }
 
+/* 1 while a pane still works in the background (file types, icons of
+ * the visible cells), else 0: lets scripts and benchmarks wait for it */
+RXF(rx_busy)
+{
+    Pane *p = arg_pane((ULONG *)ac->ac_ArgList[0]);
+    BOOL busy = !p->arc && !p->rem && p->sniffpos < p->lst.count;
+    xstrlcpy(rxresult, busy || grid_pending(p) ? "1" : "0", sizeof(rxresult));
+    ac->ac_Result = rxresult;
+}
+
 RXF(rx_path)
 {
     xstrlcpy(rxresult, arg_pane((ULONG *)ac->ac_ArgList[0])->path, sizeof(rxresult));
@@ -154,6 +164,7 @@ static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"ACTIVATE", 9, (APTR)rx_activate, NULL,              0, NULL, 0, 0, NULL },
     { (STRPTR)"QUIT",   8, (APTR)rx_quit,   NULL,                    0, NULL, 0, 0, NULL },
     { (STRPTR)"ERROR",  10, (APTR)rx_error, NULL,                    0, NULL, 0, 0, NULL },
+    { (STRPTR)"BUSY",   11, (APTR)rx_busy,  (STRPTR)"PANE/N",        0, NULL, 0, 0, NULL },
     { NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL }
 };
 
