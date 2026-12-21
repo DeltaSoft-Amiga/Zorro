@@ -156,6 +156,13 @@ ZEntry *pane_cursor(Pane *p)
     return node_entry(node_at(p, p->cursor));
 }
 
+/* is row idx selected? */
+BOOL pane_row_selected(Pane *p, LONG idx)
+{
+    struct Node *n = node_at(p, idx);
+    return n && node_selected(n);
+}
+
 ULONG pane_selected_count(Pane *p)
 {
     struct Node *n;

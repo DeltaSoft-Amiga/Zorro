@@ -318,6 +318,7 @@ void   pane_idle(Pane *p);
 void   pane_set_sort(Pane *p, int by);
 void   pane_typeahead(Pane *p, const char *prefix);
 ULONG  pane_selected_count(Pane *p);
+BOOL   pane_row_selected(Pane *p, LONG idx);
 
 void   pane_poll(Pane *p);
 
