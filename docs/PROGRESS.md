@@ -112,3 +112,19 @@
 - Bug: τα `gui_flash` μηνύματα δεν έσβηναν ποτέ. Τώρα τα σβήνει το `gui_flash_tick()` από τον timer.
 - Προσοχή: το `sprintf` του libnix θεωρεί το `%d` 16-bit. Για αριθμούς: `%ld` με cast σε `long`.
 - aclick: `WHEELUP`, `WHEELDOWN`, `MIDDLE`, `BACK`, `FORWARD`.
+
+## Δοκιμή σε βασικό AmigaOS 3.2 (21.12.2026)
+
+- Το Zorro-Test έχει πολλά πρόσθετα: MagicMenu, popupmenu.library, MUI, Picasso96/RTG, Roadshow/MiamiDx, AmiSSL, XAD/XFD, LhA, Zip, newicon, FBlit, WBDock, ClickNot κ.ά. Τα AsyncWB, AutoArrangeIcons, MenuTools, RAWBInfo, DefIcons και AssignWedge είναι μέρος του βασικού 3.2.
+- Νέο μηχάνημα **Zorro-Clean** (`~/FS-UAE/Zorro-Clean`): καθαρό 3.2 από τα ADF του CD, στημένο με τα βήματα του επίσημου Installer (`tools/plain32/make.sh ISO DEST`). A1200, 68020, 2 MB chip + 8 MB fast, AGA 640×256, χωρίς δίκτυο. Μοιράζεται το Work: με το Zorro-Test. Εκκίνηση: `amictl.py start ~/FS-UAE/Zorro-Clean/zorro-clean.fs-uae`. Εκεί το aclick θέλει συντεταγμένες οθόνης 640×256.
+- Παγίδες κατά το στήσιμο:
+  - Τα protection bits των ADF (`.xdfmeta`) πρέπει να γίνουν `.uaem`, αλλιώς το Startup-sequence σταματά στο `MakeLink RAM:ENV` με «invalid object lock».
+  - Τα MMULibs δεν δουλεύουν σε εξομοιωμένο 040 χωρίς MMU. Χωρίς CPU library όμως το 3.2 δεν δέχεται 040, γι' αυτό επιλέχθηκε 68020.
+  - Ο Installer παίρνει DAControl και trackfile.device από τη δισκέτα DiskDoctor, άρα υπάρχουν στο βασικό 3.2.
+- Το βασικό 3.2 δεν έχει TCP/IP stack, AmiSSL, XAD, LhA ή Zip.
+- Το Zorro 0.8 τρέχει εκεί: λίστα, εικονίδια, Requirements.
+- Το μήνυμα του installer για όσα λείπουν δεν χωρούσε σε 640×256. Έγινε σύντομο.
+- Παρατηρήσεις για 640×256 (για αργότερα):
+  - γραμμές λίστας 17px με font 8px, οπότε φαίνονται λίγες γραμμές·
+  - κόβονται η στήλη Modified και τα ονόματα στα Places.
+- Δεξί κλικ σήμερα: δεν υπάρχει context menu. Στο βασικό WB εμφανίζεται η μπάρα μενού. Με το MagicMenu εμφανίζεται όλο το μενού στο σημείο του δείκτη.

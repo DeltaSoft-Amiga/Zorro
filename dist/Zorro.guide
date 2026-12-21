@@ -37,13 +37,17 @@ Copying, moving and deleting run in the background: the window stays usable, and
   - AmigaOS 3.2 or newer, 68020 or better (PiStorm, accelerators, UAE)
   - ReAction classes of AmigaOS 3.2
 
-Optional:
-  - xadmaster.library 12+ : open LhA, Zip, LZX, RAR, tar, gzip... archives
-  - C:DAControl (3.2)     : open ADF/HDF disk images
-  - C:LhA, C:Zip          : create archives
-  - a TCP/IP stack with bsdsocket.library (Roadshow, AmiTCP, Miami...) : FTP
-  - AmiSSL 5              : SFTP
-  (SMB needs only the TCP/IP stack)
+Optional (a plain AmigaOS 3.2 has only DAControl of these):
+  - a TCP/IP stack with bsdsocket.library : FTP, SFTP and SMB
+      Roadshow (www.roadshow-amiga.com), AmiTCP or Miami
+  - AmiSSL 5 : SFTP
+      Aminet util/libs/AmiSSL-v5-OS3, or github.com/jens-maus/amissl
+  - xadmaster.library 12+ : open LhA, Zip, LZX, RAR, tar... archives
+      Aminet util/arc/xadmaster
+  - C:DAControl and DEVS:trackfile.device : mount ADF/HDF disk images
+      AmigaOS 3.2 installs them (DiskDoctor disk)
+  - C:LhA : make .lha archives      Aminet util/arc/lha
+  - C:Zip : make .zip archives      Aminet util/arc (Info-ZIP zip)
 
 The installer says which of these are missing. Project > Requirements in Zorro lists what is there, and when a feature needs something that is missing, Zorro names it, says what it is for and where to get it.
 @endnode

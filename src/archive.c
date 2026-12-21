@@ -364,6 +364,9 @@ BOOL arc_mount_image(const char *path, char *volpath, ULONG len)
     if (!(l = Lock((STRPTR)"C:DAControl", SHARED_LOCK)))
         return FALSE;
     UnLock(l);
+    if (!(l = Lock((STRPTR)"DEVS:trackfile.device", SHARED_LOCK)))
+        return FALSE;
+    UnLock(l);
     /* DA9 downwards: the low units are what people mount by hand */
     for (u = DA_UNITS - 1; u >= 0; u--) {
         snprintf(dev, sizeof(dev), "DA%d", u);
