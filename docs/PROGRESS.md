@@ -93,3 +93,22 @@
 
 Συμπλήρωμα 2 (ο χρήστης ρώτησε για τα κουμπιά του παραθύρου): δοκιμάστηκαν zoom, αλλαγή μεγέθους, μετακίνηση, depth, close, iconify. Το iconify δεν δούλευε ποτέ: το window.class θέλει WINDOW_AppPort για να βάλει AppIcon. Τώρα κάθε παράθυρο έχει δικό του AppPort (το σήμα του μπαίνει στο gui_sigmask) και εικονίδιο PROGDIR:Zorro.info. Δοκιμάστηκε iconify → AppIcon «Zorro» στην επιφάνεια → διπλό κλικ → το παράθυρο ξανανοίγει στους ίδιους φακέλους και τα κλικ/σύρσιμο δουλεύουν.
 - Zoom = μεγιστοποίηση (ζήτησε ο χρήστης): WA_Zoom με όλη την οθόνη κάτω από τη γραμμή τίτλου (ή 3/4 κεντραρισμένο, αν το παράθυρο ήδη τη γεμίζει). Όταν είναι μεγιστοποιημένο, το gui_save_state δεν αποθηκεύει το μέγεθος (WFLG_ZOOMED), για να μένει το κανονικό. Δοκιμάστηκε: μεγιστοποίηση και επαναφορά στην ίδια θέση.
+
+## 0.8 (21.12.2026) — ποντίκι, συντομεύσεις, απαιτούμενα προγράμματα
+
+- Ροδάκι: κυλάει το panel κάτω από τον δείκτη. Στο icon view μέσω `GM_HANDLESCROLL` (V47), με ενημέρωση του scroller στο `grid_idle`. Στη λίστα, fallback στο rawkey 0x7A/0x7B: `LISTBROWSER_Top` ±3.
+- Μεσαίο κουμπί πάνω σε φάκελο: τον ανοίγει στο άλλο panel (split) ή σε νέο παράθυρο. Στο FS-UAE το μεσαίο κουμπί το παίρνει ο emulator, γι' αυτό η δοκιμή έγινε με το aclick MIDDLE.
+- Κουμπιά 4/5 (NewMouse rawkey 0x7E/0x7F): Back/Forward στο panel κάτω από τον δείκτη.
+- Πλήκτρα:
+  - Del → Trashcan του δίσκου (`fileops_trash`, `find_trash`: `WBGARBAGE`); Shift+Del → οριστική διαγραφή.
+  - Ctrl+N → νέο παράθυρο.
+  - Alt+Return → `WBInfo`. Στο FS-UAE το Alt+Return του host αλλάζει fullscreen, οπότε δοκιμάστηκε με ARexx `KEY 68 16`.
+  - Help → `PROGDIR:Zorro.guide`.
+  - Ctrl+L → μαρκάρει όλη τη διαδρομή (`STRINGA_Mark`), ώστε η πληκτρολόγηση να την αντικαθιστά.
+- Νέα CMD: `TRASH`, `INFO`, `HELP`, `REQUIREMENTS`. Μενού: Information, Manual, Requirements, Move to Trash, Delete (Shift+Del).
+- `deps.c`: όταν λείπει κάτι (TCP/IP, AmiSSL, XAD, DAControl, LhA, Zip), εμφανίζεται μήνυμα με το τι είναι, σε τι χρειάζεται και από πού το βρίσκεις. Project > Requirements δείχνει τη λίστα.
+- Installer: ελέγχει TCP/IP stack, AmiSSL (και στο `AmiSSL:Libs`), XAD, DAControl, LhA και Zip, και εμφανίζει ένα μήνυμα με ό,τι λείπει.
+- Bug: κλικ σε γραμμή που είναι ήδη επιλεγμένη. Η listbrowser του 3.2 μένει active μετά το `SELECTUP` χωρίς να στέλνει τίποτα. Η υποκλάση πλέον τερματίζει με `ZCLICK_CODE`, που αφήνει επιλεγμένη μόνο αυτή τη γραμμή και ενεργοποιεί το panel.
+- Bug: τα `gui_flash` μηνύματα δεν έσβηναν ποτέ. Τώρα τα σβήνει το `gui_flash_tick()` από τον timer.
+- Προσοχή: το `sprintf` του libnix θεωρεί το `%d` 16-bit. Για αριθμούς: `%ld` με cast σε `long`.
+- aclick: `WHEELUP`, `WHEELDOWN`, `MIDDLE`, `BACK`, `FORWARD`.

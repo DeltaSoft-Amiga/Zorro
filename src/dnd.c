@@ -236,6 +236,15 @@ static ULONG zlb_dispatch(register Class *cl __asm("a0"), register Object *o __a
             }
         }
         r = DoSuperMethodA(cl, o, msg);
+        if (!(r & (GMR_NOREUSE | GMR_REUSE)) && ie &&
+            ie->ie_Class == IECLASS_RAWMOUSE && ie->ie_Code == SELECTUP) {
+            /* a click on a row that was already selected: the 3.2
+             * listbrowser stays active after the release and says
+             * nothing; end it here so the window hears the click */
+            *in->gpi_Termination = zi->armed ? ZCLICK_CODE : ZACTIVE_CODE;
+            zi->armed = FALSE;
+            return GMR_NOREUSE | GMR_VERIFY;
+        }
         if (r & (GMR_NOREUSE | GMR_REUSE)) {
             zi->armed = FALSE;
             if (!(r & GMR_VERIFY)) {

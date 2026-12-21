@@ -327,6 +327,39 @@ static ULONG grid_dispatch(register Class *cl __asm("a0"), register Object *o __
     }
     case GM_GOINACTIVE:
         return 0;
+    case GM_HANDLESCROLL: {
+        /* the wheel over the icons (Intuition V47): scroll a row a notch */
+        struct gpInput *in = (struct gpInput *)msg;
+        struct InputEvent *ie = in->gpi_IEvent;
+        GridState *s;
+        LONG d = 0, cols, rows, total, top;
+        struct TextFont *tf;
+        gi = INST_DATA(cl, o);
+        s = &gi->pane->gst;
+        if (ie && !(ie->ie_Code & IECODE_UP_PREFIX)) {
+            if (ie->ie_Code == 0x7A) d = -1;
+            else if (ie->ie_Code == 0x7B) d = 1;
+        }
+        if (!d)
+            return GMR_REUSE;
+        tf = in->gpi_GInfo && in->gpi_GInfo->gi_Window ? in->gpi_GInfo->gi_Window->RPort->Font : gfont();
+        cols = cols_of(g);
+        rows = rows_of(g, tf);
+        total = (s->count + cols - 1) / cols;
+        top = s->top + d;
+        if (top > total - rows) top = total - rows;
+        if (top < 0) top = 0;
+        if (top != s->top && in->gpi_GInfo) {
+            struct RastPort *rp;
+            s->top = top;
+            s->wheeled = TRUE;
+            if ((rp = ObtainGIRPort(in->gpi_GInfo))) {
+                render(g, rp, in->gpi_GInfo->gi_DrInfo, gi->pane);
+                ReleaseGIRPort(rp);
+            }
+        }
+        return GMR_NOREUSE;
+    }
     }
     return DoSuperMethodA(cl, o, msg);
 }
@@ -612,6 +645,10 @@ BOOL grid_idle(Pane *p)
     LONG i, first, last;
     ULONG t0 = zmillis();
     BOOL got = FALSE;
+    if (s->wheeled && g) {
+        s->wheeled = FALSE;
+        update_scroller(p);             /* the wheel moved the icons */
+    }
     char path[ZPATH_MAX];
 
     if (!g || p->arc || p->rem || !p->ctx->win)

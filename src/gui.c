@@ -40,6 +40,8 @@
 #include "fileops.h"
 #include "wbpatch.h"
 #include <proto/layers.h>
+#include <proto/wb.h>
+#include <dos/dostags.h>
 #include <proto/icon.h>
 #include <workbench/workbench.h>
 #include <proto/label.h>
@@ -89,6 +91,11 @@ struct GuiWin {
 };
 static struct GuiWin nogui;
 #define G ((struct GuiWin *)(zcur->gui ? zcur->gui : &nogui))
+static Pane *pane_under_mouse(void);
+static void wheel_scroll(Pane *p, LONG d);
+static void show_info(Pane *p);
+static void show_help(void);
+
 
 /* per-pane column layout (the listbrowser updates widths when dragged) */
 static struct ColumnInfo colsrc[] = {
@@ -131,8 +138,11 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Open",              0, 0, 0, (APTR)CMD_OPEN },
     {  NM_ITEM, (STRPTR)"Open with Workbench  Shift+Enter", 0, 0, 0, (APTR)CMD_OPENWB },
     {  NM_ITEM, (STRPTR)"Leave Out on Desktop", 0, 0, 0, (APTR)CMD_LEAVEOUT },
+    {  NM_ITEM, (STRPTR)"Information...  Alt+Enter", 0, 0, 0, (APTR)CMD_INFO },
     {  NM_ITEM, (STRPTR)"Open Location...", (STRPTR)"L", 0, 0, (APTR)CMD_LOCATION },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Manual...  Help",    0, 0, 0, (APTR)CMD_HELP },
+    {  NM_ITEM, (STRPTR)"Requirements...",    0, 0, 0, (APTR)CMD_REQS },
     {  NM_ITEM, (STRPTR)"About Zorro...",    0, 0, 0, (APTR)CMD_ABOUT },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Quit",             (STRPTR)"Q", 0, 0, (APTR)CMD_QUIT },
@@ -145,7 +155,8 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Move to Other Pane  Shift+F6", 0, 0, 0, (APTR)CMD_MOVE_OTHER },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Rename...  F2",      0, 0, 0, (APTR)CMD_RENAME },
-    {  NM_ITEM, (STRPTR)"Delete...  Del",     0, 0, 0, (APTR)CMD_DELETE },
+    {  NM_ITEM, (STRPTR)"Move to Trash  Del", 0, 0, 0, (APTR)CMD_TRASH },
+    {  NM_ITEM, (STRPTR)"Delete...  Shift+Del", 0, 0, 0, (APTR)CMD_DELETE },
     {  NM_ITEM, (STRPTR)"New Folder...",    (STRPTR)"N", 0, 0, (APTR)CMD_MKDIR },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Extract Here",      0, 0, 0, (APTR)CMD_EXTRACT },
@@ -547,6 +558,15 @@ void gui_job_progress(void)
         return;
     strcpy(last, G->statustxt);
     SetGadgetAttrs((struct Gadget *)G->statusbtn, zwin, NULL, GA_Text, (ULONG)G->statustxt, TAG_DONE);
+}
+
+/* from the timer: a flashed message gives way to the status again */
+void gui_flash_tick(void)
+{
+    if (zwin && G->flash_until && zticks >= G->flash_until) {
+        G->flash_until = 0;
+        gui_update_status();
+    }
 }
 
 void gui_update_status(void)
@@ -1020,9 +1040,20 @@ BOOL gui_reap(void)
 /* ------------------------------------------------------------------ */
 /* commands                                                            */
 
+/* Ctrl+L: the location field with the whole path marked, so what is
+ * typed replaces it (as in browsers and other file managers) */
 static void activate_path(void)
 {
+    STRPTR s = NULL;
+    LONG len;
+    GetAttr(STRINGA_TextVal, G->pathstr, (ULONG *)&s);
+    len = s ? strlen((char *)s) : 0;
     ActivateLayoutGadget((struct Gadget *)G->root, zwin, NULL, (ULONG)G->pathstr);
+    if (len > 0)
+        SetGadgetAttrs((struct Gadget *)G->pathstr, zwin, NULL,
+                       STRINGA_BufferPos, len,
+                       STRINGA_Mark, (ULONG)(len - 1),        /* 0..len-1 */
+                       TAG_DONE);
 }
 
 static void toggle_info(void)
@@ -1078,7 +1109,7 @@ BOOL gui_command(ULONG cmd)
     Pane *o = &zpane[zactive ^ 1];
 
     switch (cmd) {
-    case CMD_CUT: case CMD_PASTE: case CMD_DELETE: case CMD_RENAME: case CMD_MKDIR:
+    case CMD_CUT: case CMD_PASTE: case CMD_DELETE: case CMD_TRASH: case CMD_RENAME: case CMD_MKDIR:
     case CMD_MOVE_OTHER:
         if (!writable(p)) return TRUE;
         break;
@@ -1178,6 +1209,10 @@ BOOL gui_command(ULONG cmd)
     case CMD_CUT:        clip_set(p, TRUE); break;
     case CMD_PASTE:      fileops_paste(p); break;
     case CMD_DELETE:     fileops_delete(p); break;
+    case CMD_TRASH:      fileops_trash(p); break;
+    case CMD_INFO:       show_info(p); break;
+    case CMD_HELP:       show_help(); break;
+    case CMD_REQS:       deps_report(); break;
     case CMD_RENAME:     fileops_rename(p); break;
     case CMD_MKDIR:      fileops_mkdir(p); break;
     case CMD_COPY_OTHER: fileops_copy_to_other(p, FALSE); break;
@@ -1227,6 +1262,16 @@ BOOL gui_command(ULONG cmd)
 #define K_PGDN    0x49
 #define K_HOME    0x70
 #define K_END     0x71
+#define K_HELP    0x5F
+#ifndef RAWKEY_WHEEL_UP
+#define RAWKEY_WHEEL_UP    0x7A
+#define RAWKEY_WHEEL_DOWN  0x7B
+#define RAWKEY_WHEEL_LEFT  0x7C
+#define RAWKEY_WHEEL_RIGHT 0x7D
+#endif
+#define NM_BUTTON_FOURTH   0x7E     /* NewMouse: back */
+#define NM_BUTTON_FIFTH    0x7F     /* forward */
+
 
 #define Q_SHIFT   (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)
 #define Q_CTRL    IEQUALIFIER_CONTROL
@@ -1299,12 +1344,20 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         if (alt) return gui_command(CMD_FWD);
         if (p->grid) { pane_move_cursor(p, 1, shift); gui_update_status(); }
         return TRUE;
-    case 0x7A:                                  /* mouse wheel */
-        if (p->grid) grid_scroll(p, -1);
+    case RAWKEY_WHEEL_UP:       /* a wheel the gadget under it did not take */
+    case RAWKEY_WHEEL_DOWN:
+        wheel_scroll(pane_under_mouse(), code == RAWKEY_WHEEL_UP ? -1 : 1);
         return TRUE;
-    case 0x7B:
-        if (p->grid) grid_scroll(p, 1);
+    case RAWKEY_WHEEL_LEFT:
+    case RAWKEY_WHEEL_RIGHT:
         return TRUE;
+    case NM_BUTTON_FOURTH:      /* the mouse's back and forward buttons */
+    case NM_BUTTON_FIFTH: {
+        Pane *mp = pane_under_mouse();
+        if (mp && mp != p)
+            gui_set_active(mp->id);
+        return gui_command(code == NM_BUTTON_FOURTH ? CMD_BACK : CMD_FWD);
+    }
     case K_PGUP:  pane_move_cursor(p, -page_rows(p), shift); gui_update_status(); return TRUE;
     case K_PGDN:  pane_move_cursor(p, page_rows(p), shift); gui_update_status(); return TRUE;
     case K_HOME:
@@ -1312,14 +1365,17 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         pane_move_cursor(p, -0x7FFF, shift); gui_update_status(); return TRUE;
     case K_END:   pane_move_cursor(p, 0x7FFF, shift); gui_update_status(); return TRUE;
     case K_RET:
-    case K_ENTER: return gui_command(shift ? CMD_OPENWB : CMD_OPEN);
+    case K_ENTER:
+        if (alt) return gui_command(CMD_INFO);
+        return gui_command(shift ? CMD_OPENWB : CMD_OPEN);
+    case K_HELP:  return gui_command(CMD_HELP);
     case K_BS:    return gui_command(CMD_PARENT);
     case K_TAB:   return gui_command(CMD_SWITCHPANE);
     case K_ESC:
         G->tabuf[0] = 0;
         if (zjob) return gui_command(CMD_ABORT);
         return gui_command(CMD_SELNONE);
-    case K_DEL:   return gui_command(CMD_DELETE);
+    case K_DEL:   return gui_command(shift ? CMD_DELETE : CMD_TRASH);
     }
 
     ch = key_char(code, qual);
@@ -1333,7 +1389,7 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         case 'c': return gui_command(CMD_COPY);
         case 'x': return gui_command(CMD_CUT);
         case 'v': return gui_command(CMD_PASTE);
-        case 'n': if (shift || ramiga) return gui_command(CMD_MKDIR); return TRUE;
+        case 'n': return gui_command(shift || ramiga ? CMD_MKDIR : CMD_NEWWINDOW);
         case 'h': return gui_command(CMD_TOGGLEINFO);
         case 'p': return gui_command(CMD_PREVIEW);
         case 'l': return gui_command(CMD_LOCATION);
@@ -1401,6 +1457,121 @@ static BOOL in_gadget(Object *o, WORD x, WORD y)
     struct Gadget *g = (struct Gadget *)o;
     return g && x >= g->LeftEdge && y >= g->TopEdge &&
            x < g->LeftEdge + g->Width && y < g->TopEdge + g->Height;
+}
+
+/* the pane of the current window under the pointer, else the active one */
+static Pane *pane_under_mouse(void)
+{
+    int i;
+    if (zwin)
+        for (i = 0; i < ZPANES; i++) {
+            Pane *p = &zpane[i];
+            WORD x = zwin->MouseX, y = zwin->MouseY;
+            if (zsplit == SPLIT_NONE && i != zactive)
+                continue;
+            if (in_gadget(p->lb, x, y) || in_gadget(p->grid, x, y) || in_gadget(p->gscroll, x, y))
+                return p;
+        }
+    return &zpane[zactive];
+}
+
+/* scroll a pane by d notches of the wheel */
+static void wheel_scroll(Pane *p, LONG d)
+{
+    if (!p)
+        return;
+    if (p->grid)
+        grid_scroll(p, d);
+    else if (p->lb) {
+        LONG top = 0, total = 0;
+        GetAttr(LISTBROWSER_Top, p->lb, (ULONG *)&top);
+        GetAttr(LISTBROWSER_TotalNodes, p->lb, (ULONG *)&total);
+        top += d * 3;
+        if (top > total - 1) top = total - 1;
+        if (top < 0) top = 0;
+        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL, LISTBROWSER_Top, top, TAG_DONE);
+    }
+}
+
+/* the entry under the pointer in pane p, or NULL */
+static ZEntry *entry_under_mouse(Pane *p)
+{
+    LONG idx = -1;
+    struct Node *n;
+    ZEntry *e = NULL;
+    if (!zwin)
+        return NULL;
+    if (p->grid)
+        idx = grid_hit(p, zwin->MouseX, zwin->MouseY);
+    else if (p->lb)
+        idx = dnd_list_hit(p, zwin->MouseX, zwin->MouseY);
+    if (idx < 0)
+        return NULL;
+    for (n = p->lbnodes.lh_Head; n->ln_Succ && idx > 0; n = n->ln_Succ)
+        idx--;
+    if (n->ln_Succ)
+        GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
+    return e;
+}
+
+/* middle click on a folder: open it in the other pane (split) or in a
+ * new window, like a middle click opens a new tab elsewhere */
+static void middle_click(void)
+{
+    Pane *p = pane_under_mouse();
+    ZEntry *e = p ? entry_under_mouse(p) : NULL;
+    char path[ZPATH_MAX];
+    if (!e || !(e->dtype > 0 || e->kind == KIND_DIR || e->kind == KIND_LINKDIR || e->kind == KIND_VOLUME))
+        return;
+    pane_entry_path(p, e, path, sizeof(path));
+    if (zsplit != SPLIT_NONE) {
+        Pane *o = &zpane[p->id ^ 1];
+        pane_go(o, path, TRUE);
+        gui_set_active(o->id);
+    } else
+        gui_new_window(path, FALSE);
+}
+
+/* Information (Alt+Enter): Workbench's own window for the entry */
+static void show_info(Pane *p)
+{
+    ULONG n = 0;
+    char **v;
+    if (p->rem || p->arc || p->virt == VIRT_DEVICES) {
+        gui_flash("Information works on local files");
+        return;
+    }
+    if (!(v = fileops_selected(p, &n)) || !n) {
+        fileops_free_paths(v, n);
+        return;
+    }
+    {
+        char dir[ZPATH_MAX];
+        BPTR l;
+        xstrlcpy(dir, v[0], sizeof(dir));
+        if (!path_parent(dir) || !path_file(v[0])[0]) {
+            /* a volume: its root */
+            if ((l = Lock((STRPTR)v[0], SHARED_LOCK))) {
+                WBInfo(l, (STRPTR)"", zscr);
+                UnLock(l);
+            }
+        } else if ((l = Lock((STRPTR)dir, SHARED_LOCK))) {
+            WBInfo(l, (STRPTR)path_file(v[0]), zscr);
+            UnLock(l);
+        }
+    }
+    fileops_free_paths(v, n);
+}
+
+/* Help: the manual next to the program */
+static void show_help(void)
+{
+    if (!OpenWorkbenchObjectA((STRPTR)"PROGDIR:Zorro.guide", NULL)) {
+        BPTR nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+        if (SystemTags((STRPTR)"Run >NIL: SYS:Utilities/MultiView PROGDIR:Zorro.guide",
+                       SYS_Input, (ULONG)nil, SYS_Output, 0, TAG_DONE) != 0)
+            gui_message("Zorro", "The manual PROGDIR:Zorro.guide could not be opened.");
+    }
 }
 
 /* where files let go at screen position sx,sy in window w would go.
@@ -1604,6 +1775,15 @@ BOOL gui_handle(ULONG result, UWORD code)
                 gui_set_active(id - GID_LB0);
                 break;
             }
+            if (code == ZCLICK_CODE) {
+                /* a plain click on one of the selected rows: as elsewhere,
+                 * it leaves just that row selected */
+                Pane *cp = &zpane[id - GID_LB0];
+                gui_set_active(id - GID_LB0);
+                pane_select_only(cp, cp->gst.click_idx);
+                gui_update_status();
+                break;
+            }
             if (code == ZSWEEP_CODE) {
                 Pane *sp = &zpane[id - GID_LB0];
                 gui_set_active(id - GID_LB0);
@@ -1662,6 +1842,10 @@ BOOL gui_handle(ULONG result, UWORD code)
         break;
 
     case WMHI_MOUSEBUTTONS:
+        if (code == MIDDLEDOWN && !G->dragsrc) {
+            middle_click();
+            break;
+        }
         if (G->dragsrc) {
             if (code == SELECTUP)
                 drag_drop();

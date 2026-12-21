@@ -125,6 +125,7 @@ static void tick(void)
     zcur = c;
     if (zjob)
         gui_job_progress();
+    gui_flash_tick();
     preview_tick();
     for (i = 0; i < ZPANES; i++) {
         Pane *p = &zpane[i];

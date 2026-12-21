@@ -16,7 +16,7 @@ LDFLAGS := -noixemul -s
 LIBS    := -lamiga -lm
 ASFLAGS := -Fhunk -m$(CPU) -quiet -I$(PREFIX)/m68k-amigaos/ndk-include
 
-SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c sftp.c smb.c zssl.c grid.c prefs.c virt.c desktop.c wbpatch.c theme.c dnd.c
+SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c sftp.c smb.c zssl.c grid.c prefs.c virt.c desktop.c wbpatch.c theme.c dnd.c deps.c
 OBJS := $(addprefix build/,$(SRCS:.c=.o))
 ASMS := $(wildcard src/asm/*.s)
 AOBJS := $(patsubst src/asm/%.s,build/%.o,$(ASMS))
