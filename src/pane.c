@@ -232,7 +232,7 @@ static void select_range(Pane *p, LONG a, LONG b, LONG cur)
     show_row(p, cur);
 }
 
-static void select_only(Pane *p, LONG idx)
+void pane_select_only(Pane *p, LONG idx)
 {
     if (idx < 0 || idx >= node_count(p))
         return;
@@ -247,7 +247,7 @@ static void select_name(Pane *p, const char *name)
     for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++) {
         ZEntry *e = node_entry(n);
         if (e && !Stricmp(e->name, name)) {
-            select_only(p, i);
+            pane_select_only(p, i);
             return;
         }
     }
@@ -271,7 +271,7 @@ void pane_move_cursor(Pane *p, LONG delta, BOOL extend)
             p->anchor = p->cursor >= 0 && p->cursor < cnt ? p->cursor : idx;
         select_range(p, p->anchor, idx, idx);
     } else
-        select_only(p, idx);
+        pane_select_only(p, idx);
 }
 
 /* a click in the icon view (recorded by the gadget) */
@@ -288,7 +288,7 @@ void pane_grid_click(Pane *p)
                 p->cursor = idx;
                 grid_redraw(p);
             } else
-                select_only(p, idx);
+                pane_select_only(p, idx);
         }
         return;
     }
@@ -298,7 +298,7 @@ void pane_grid_click(Pane *p)
         return;
     }
     if (dbl) {
-        select_only(p, idx);
+        pane_select_only(p, idx);
         pane_open_selected(p);
     } else if (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) {
         if (p->anchor < 0)
@@ -310,7 +310,7 @@ void pane_grid_click(Pane *p)
         p->cursor = p->anchor = idx;
         grid_redraw(p);
     } else
-        select_only(p, idx);
+        pane_select_only(p, idx);
 }
 
 /* jump to the first entry whose name starts with prefix */
@@ -321,7 +321,7 @@ void pane_typeahead(Pane *p, const char *prefix)
     for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++) {
         ZEntry *e = node_entry(n);
         if (e && !Strnicmp(e->name, prefix, len)) {
-            select_only(p, i);
+            pane_select_only(p, i);
             return;
         }
     }
@@ -508,8 +508,12 @@ static ZArc *open_archive(Pane *p, const char *path, BOOL quiet)
     gui_busy(TRUE);
     a = arc_open(path, &err);
     gui_busy(FALSE);
-    if (!a && !quiet)
-        fail("Cannot open", path, arc_error(err));
+    if (!a && !quiet) {
+        if (!arc_available())
+            deps_missing(DEP_XAD);
+        else
+            fail("Cannot open", path, arc_error(err));
+    }
     return a;
 }
 
@@ -544,7 +548,13 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
                     continue;
                 }
                 gui_busy(FALSE);
-                fail("Cannot connect to", u.host, err);
+                /* missing software: say what is needed, not a bare error */
+                if (!deps_have(DEP_TCPIP))
+                    deps_missing(DEP_TCPIP);
+                else if (!Stricmp((STRPTR)u.scheme, (STRPTR)"sftp") && !deps_have(DEP_AMISSL))
+                    deps_missing(DEP_AMISSL);
+                else
+                    fail("Cannot connect to", u.host, err);
                 return FALSE;
             }
             net_pass_put(&u);
@@ -1049,6 +1059,11 @@ static void open_entry(Pane *p, ZEntry *e)
             return;
         }
         gui_busy(FALSE);
+    } else if ((e->kind == KIND_ARCHIVE || e->kind == KIND_DISKIMAGE) && !arc_available() &&
+               !(e->flags & ZEF_HASINFO)) {
+        /* no XAD, and no icon that names a program for it */
+        deps_missing(DEP_XAD);
+        return;
     } else if ((e->kind == KIND_ARCHIVE || e->kind == KIND_DISKIMAGE) && arc_available()) {
         /* browse archives and disk images like folders */
         ZArc *a = open_archive(p, full, TRUE);

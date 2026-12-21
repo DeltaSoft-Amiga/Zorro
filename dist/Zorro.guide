@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 0.7 (21.12.2026)
+@$VER: Zorro.guide 0.8 (21.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 0.7@{ub}
+                    @{b}Zorro 0.8@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -44,6 +44,8 @@ Optional:
   - a TCP/IP stack with bsdsocket.library (Roadshow, AmiTCP, Miami...) : FTP
   - AmiSSL 5              : SFTP
   (SMB needs only the TCP/IP stack)
+
+The installer says which of these are missing. Project > Requirements in Zorro lists what is there, and when a feature needs something that is missing, Zorro names it, says what it is for and where to get it.
 @endnode
 
 @node Install "Installation"
@@ -120,26 +122,38 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
 @{b}Keyboard@{ub}
 
   Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste files
-  Del                       delete (asks first)
+  Del                       move to the Trashcan of the disk
+  Shift+Del                 delete for good (asks first)
   F2                        rename
+  Ctrl+N                    new window
   Ctrl+Shift+N              new folder
   Ctrl+A                    select all       Esc  select none / stop job
   Ctrl+1 / Ctrl+2           list view / icon view
   Ctrl+H                    show .info files
   Ctrl+P                    preview panel
-  Ctrl+L                    edit the location
+  Ctrl+L                    edit the location (typing replaces it)
   Ctrl+K                    connect to a server
   F5 or Ctrl+R              reload
   F3 / Ctrl+F3              split / orientation
   Tab                       other pane
   Return                    open        Shift+Return  open with Workbench
+  Alt+Return                Information (Workbench's window)
   Backspace or Alt+Up       parent folder
   Alt+Left / Alt+Right      back / forward
   Alt+Home                  SYS:
   Arrows, PgUp, PgDn, Home, End   move (Shift extends the selection)
   letters                   jump to the first name starting with them
   Ctrl+W                    close        Alt+F4 / Ctrl+Q  quit
-  F1                        about
+  Help                      this manual      F1  about
+
+@{b}Mouse@{ub}
+
+  wheel                     scrolls the pane under the pointer
+  middle button             opens the folder under the pointer in the other
+                            pane (split) or in a new window
+  back / forward buttons    back / forward in the pane under the pointer
+
+The wheel and the extra buttons need a mouse driver that sends them, as most USB and PS/2 mouse adapters, Subway, Poseidon and UAE do.
 @endnode
 
 @node Archives "Archives and disk images"
@@ -184,7 +198,8 @@ Port: ZORRO
                       ORIENT, VIEWLIST, VIEWICONS, PREVIEW, BACK,
                       FORWARD, PARENT, HOME, SWITCH, SELALL, SELNONE,
                       SORTNAME, SORTSIZE, SORTTYPE, SORTDATE, CONNECT,
-                      OPENWB, TOGGLEINFO, LEAVEOUT, NEWWINDOW,
+                      OPENWB, TOGGLEINFO, LEAVEOUT, NEWWINDOW, TRASH,
+                      INFO, HELP, REQUIREMENTS,
                       THEME0..THEME8, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
   STATUS              returns the status bar text
@@ -217,6 +232,19 @@ Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
 @node History "History"
 @{b}History@{ub}
 
+0.8 (21.12.2026)
+  - mouse wheel scrolls the pane under the pointer, in both views
+  - middle button opens a folder in the other pane or a new window;
+    the back/forward buttons of the mouse go back and forward
+  - Del moves to the Trashcan, Shift+Del deletes for good
+  - Ctrl+N new window, Alt+Return Information, Help opens this manual,
+    Ctrl+L marks the location so typing replaces it
+  - Project > Requirements, and when something a feature needs is missing
+    Zorro says what it is and where to get it; so does the installer
+  - fixed: a click on a row that was already selected did nothing (and
+    did not make its pane active)
+  - fixed: short messages in the status bar stayed until something else
+    changed it
 0.7 (21.12.2026)
   - drag and drop of files between panes, folders, windows and the desktop
   - select rows by dragging up or down in the list view

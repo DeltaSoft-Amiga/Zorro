@@ -14,7 +14,7 @@
 #include <intuition/classusr.h>
 
 #define ZORRO_NAME     "Zorro"
-#define ZORRO_VERSION  "0.7"
+#define ZORRO_VERSION  "0.8"
 #define ZORRO_DATE     "21.12.2026"
 
 #define ZPATH_MAX      512
@@ -47,6 +47,7 @@ enum {
 /* ... and of a press in a pane that did nothing else (empty space) */
 #define ZACTIVE_CODE  0xFFFD
 /* ... and of rows selected by dragging up or down (sweep_a..sweep_b) */
+#define ZCLICK_CODE  0xFFFB   /* list: a click on a selected row */
 #define ZSWEEP_CODE   0xFFFC
 
 typedef struct ZEntry {
@@ -93,6 +94,7 @@ typedef struct ZGridState {
     volatile BOOL  click_dbl;
     volatile BOOL  click_drag;         /* the press turned into a drag */
     volatile LONG  sweep_a, sweep_b;   /* list view: rows selected by dragging */
+    volatile BOOL  wheeled;            /* scrolled by the wheel: scroller to update */
     WORD   px, py;                     /* where the press was */
     ULONG  lsecs, lmics;
     LONG   lidx;
@@ -274,6 +276,13 @@ BOOL   grid_pending(Pane *p);
 void   grid_redraw_entry(Pane *p, ZEntry *e);
 void   pane_grid_click(Pane *p);
 
+/* deps.c: software some features need */
+enum { DEP_TCPIP, DEP_AMISSL, DEP_XAD, DEP_DACONTROL, DEP_LHA, DEP_ZIP, DEP_COUNT };
+BOOL   deps_have(int d);
+BOOL   deps_need(int d);        /* FALSE: missing, and the user was told */
+void   deps_missing(int d);
+void   deps_report(void);
+
 /* dnd.c */
 BOOL   dnd_init(void);
 void   dnd_cleanup(void);
@@ -298,6 +307,7 @@ void   pane_remote_path(Pane *p, const char *name, char *out, ULONG len);
 void   pane_attach(Pane *p);
 void   pane_detach(Pane *p);
 void   pane_select_all(Pane *p, BOOL on);
+void   pane_select_only(Pane *p, LONG idx);   /* just this row */
 ZEntry *pane_cursor(Pane *p);
 void   pane_clicked(Pane *p, BOOL shift);
 void   pane_move_cursor(Pane *p, LONG delta, BOOL extend);
@@ -345,6 +355,7 @@ extern char zlasterr[256];
 void   gui_message(const char *title, const char *text);
 void   gui_busy(BOOL on);
 void   gui_flash(const char *msg);          /* short message in the status bar */
+void   gui_flash_tick(void);                /* timer: restore the status */
 BOOL   gui_ask(const char *title, const char *prompt, char *buf, ULONG len);
 BOOL   gui_ask_secret(const char *title, const char *prompt, char *buf, ULONG len);
 void   gui_job_progress(void);

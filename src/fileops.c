@@ -22,6 +22,8 @@
 #include <proto/utility.h>
 #include <proto/listbrowser.h>
 #include <gadgets/listbrowser.h>
+#include <proto/icon.h>
+#include <workbench/workbench.h>
 #include <stdarg.h>
 #include <string.h>
 #include <stdio.h>
@@ -1176,6 +1178,93 @@ void fileops_delete(Pane *p)
         job_start(j);
 }
 
+/* the Trashcan of the volume path is on (a root drawer whose icon is
+ * of type WBGARBAGE), as "Work:Trashcan"; FALSE if it has none */
+static BOOL find_trash(const char *path, char *out, ULONG len)
+{
+    char vol[ZPATH_MAX];
+    BPTR l;
+    struct FileInfoBlock *fib;
+    BOOL found = FALSE;
+    char *c;
+
+    if (!(l = Lock((STRPTR)path, SHARED_LOCK)))
+        return FALSE;
+    if (!NameFromLock(l, (STRPTR)vol, sizeof(vol) - 16)) {
+        UnLock(l);
+        return FALSE;
+    }
+    UnLock(l);
+    if (!(c = strchr(vol, ':')))
+        return FALSE;
+    c[1] = 0;                           /* "Work:" */
+    {
+        /* the usual name first */
+        struct DiskObject *d;
+        snprintf(out, len, "%sTrashcan", vol);
+        if ((d = GetDiskObject((STRPTR)out))) {
+            found = d->do_Type == WBGARBAGE;
+            FreeDiskObject(d);
+            if (found)
+                return TRUE;
+        }
+    }
+    if (!(l = Lock((STRPTR)vol, SHARED_LOCK)))
+        return FALSE;
+    if ((fib = AllocDosObject(DOS_FIB, NULL))) {
+        if (Examine(l, fib))
+            while (!found && ExNext(l, fib)) {
+                int n = strlen((char *)fib->fib_FileName);
+                struct DiskObject *d;
+                if (fib->fib_DirEntryType <= 0 || n > 100)
+                    continue;
+                snprintf(out, len, "%s%s", vol, fib->fib_FileName);
+                if ((d = GetDiskObject((STRPTR)out))) {
+                    found = d->do_Type == WBGARBAGE;
+                    FreeDiskObject(d);
+                }
+            }
+        FreeDosObject(DOS_FIB, fib);
+    }
+    UnLock(l);
+    return found;
+}
+
+/* Delete: into the volume's Trashcan; permanently where there is none */
+void fileops_trash(Pane *p)
+{
+    ULONG n;
+    char **v;
+    char trash[ZPATH_MAX], msg[ZPATH_MAX + 64];
+    ZJob *j;
+
+    if (p->rem || p->arc || p->virt || !find_trash(p->path, trash, sizeof(trash))) {
+        fileops_delete(p);              /* asks first */
+        return;
+    }
+    {
+        /* already in the Trashcan: Delete empties it */
+        BPTR a = Lock((STRPTR)p->path, SHARED_LOCK), b = Lock((STRPTR)trash, SHARED_LOCK);
+        BOOL inside = a && b && SameLock(a, b) == LOCK_SAME;
+        if (a) UnLock(a);
+        if (b) UnLock(b);
+        if (inside) {
+            fileops_delete(p);
+            return;
+        }
+    }
+    if (!(v = collect_selected(p, &n)) || !n) {
+        free_paths(v, 0);
+        return;
+    }
+    snprintf(msg, sizeof(msg), "%u item%s moved to %s (Shift+Del deletes for good)",
+             n, n == 1 ? "" : "s", path_file(trash));
+    if ((j = job_new(OP_MOVE, v, n, trash))) {
+        job_start(j);
+        gui_flash(msg);
+    }
+}
+
 void fileops_rename(Pane *p)
 {
     ZEntry *e = pane_cursor(p);
@@ -1293,6 +1382,8 @@ void fileops_extract(Pane *p)
         gui_flash("Use Copy (Ctrl+C) and Paste to extract from an open archive");
         return;
     }
+    if (!deps_need(DEP_XAD))
+        return;
     if (!(v = collect_selected(p, &n)) || !n)
         return;
     if ((j = job_new(OP_EXTRACT, v, n, p->path)))
@@ -1304,7 +1395,6 @@ void fileops_compress(Pane *p)
     ULONG n;
     char **v, name[ZNAME_MAX], dest[ZPATH_MAX];
     ZJob *j;
-    BPTR l;
 
     if (p->arc) {
         gui_flash("Archives are read-only");
@@ -1325,15 +1415,10 @@ void fileops_compress(Pane *p)
         xstrlcpy(name + l2, ".lha", sizeof(name) - l2);
     }
     {
-        const char *tool = str_endsi(name, ".zip") ? "C:Zip" : "C:LhA";
-        if (!(l = Lock((STRPTR)tool, SHARED_LOCK))) {
-            char msg[128];
-            snprintf(msg, sizeof(msg), "%s is not installed.", tool);
-            gui_message("Zorro", msg);
+        if (!deps_need(str_endsi(name, ".zip") ? DEP_ZIP : DEP_LHA)) {
             free_paths(v, n);
             return;
         }
-        UnLock(l);
     }
     path_join(dest, sizeof(dest), p->path, name);
     if ((j = job_new(OP_PACK, v, n, dest)))
