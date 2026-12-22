@@ -201,32 +201,27 @@ def selected(pal):
     return out
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("theme")
-    ap.add_argument("size", type=int)
-    ap.add_argument("out")
-    ap.add_argument("--matte", default="170,170,170")
-    args = ap.parse_args()
-    matte = tuple(int(v) for v in args.matte.split(","))
-    themes = chain(args.theme)
+def build(theme, size, out, matte=(170, 170, 170), verbose=False):
+    """write the bundle; returns the number of icons"""
+    themes = chain(theme)
     if not themes:
-        sys.exit("theme %s not found" % args.theme)
+        sys.exit("theme %s not found" % theme)
     entries = []
     for key, (wbtype, names) in ICONS.items():
         f = None
         for n in names:
             for t in themes:
-                f = t.find(n, args.size)
+                f = t.find(n, size)
                 if f:
                     break
             if f:
                 break
         if not f:
-            print("  missing: %s" % key)
+            if verbose:
+                print("  missing: %s" % key)
             continue
-        im = load(f, args.size)
-        if args.size < 32 and grey(im):
+        im = load(f, size)
+        if size < 32 and grey(im):
             # some themes draw small places and devices in one colour, for
             # panels; the big coloured one, scaled down, fits Zorro better
             for n in names:
@@ -236,21 +231,33 @@ def main():
                     if g:
                         break
                 if g:
-                    big = load(g, 48).resize((args.size, args.size), Image.LANCZOS)
+                    big = load(g, 48).resize((size, size), Image.LANCZOS)
                     if not grey(big):
                         im, f = big, g
                     break
         data, pal, n = to_indexed(im, matte)
         entries.append((key, wbtype, im.width, im.height, n, pal, data, selected(pal)))
-        print("  %-26s %s (%d colours)" % (key, os.path.relpath(f, "/usr/share/icons"), n))
-    with open(args.out, "wb") as o:
+        if verbose:
+            print("  %-26s %s (%d colours)" % (key, os.path.relpath(f, "/usr/share/icons"), n))
+    with open(out, "wb") as o:
         o.write(b"ZTB1" + struct.pack(">L", len(entries)))
         for key, wbtype, w, h, n, pal, data, pal2 in entries:
             k = key.encode()
             o.write(struct.pack(">B", len(k)) + k)
             o.write(struct.pack(">BHHH", wbtype, w, h, n))
             o.write(bytes(pal) + bytes(pal2) + data)
-    print("%s: %d icons" % (args.out, len(entries)))
+    return len(entries)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("theme")
+    ap.add_argument("size", type=int)
+    ap.add_argument("out")
+    ap.add_argument("--matte", default="170,170,170")
+    args = ap.parse_args()
+    n = build(args.theme, args.size, args.out, tuple(int(v) for v in args.matte.split(",")), True)
+    print("%s: %d icons" % (args.out, n))
 
 
 if __name__ == "__main__":

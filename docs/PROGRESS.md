@@ -284,3 +284,11 @@
 - **Προσοχή:** `GA_TabCycle` σε string gadgets μέσα σε φωλιασμένα layouts πάγωνε όλη την Amiga με το Tab. Το `rename.c` το κάνει με `STRINGA_EditHook` (`SGA_END`) και `ActivateLayoutGadget`.
 - Σε φρέσκο 3.2 το Workbench τρέχει σε παράθυρο, που σκέπαζε την επιφάνεια (βρέθηκε με τον Installer σε αντίγραφο του Zorro-Clean). Το `wb_check` στο desktop.c στέλνει `MENU WINDOW root INVOKE WORKBENCH.BACKDROP` στη θύρα WORKBENCH, και το `wb_restore` το επαναφέρει στο κλείσιμο.
 - Το πακέτο και ο Installer έχουν πια και το ZorroMeter.
+
+## Install Icon Theme (23.12.2026, μετά το 1.0)
+
+- `tools/mkztheme.py` (Linux): θέμα εγκατεστημένο, φάκελος ή κατεβασμένο αρχείο → `.ztheme` (80-135 KB). Δοκιμάστηκε με Papirus-Dark, Humanity, Mint-Y-Purple, Breeze.
+- `theme_install` στο `src/theme.c`: γράφει σε προσωρινό φάκελο και αντικαθιστά το παλιό μόνο όταν ολοκληρωθεί. Χαλασμένα αρχεία και ονόματα με `/` απορρίπτονται.
+- Δοκιμάστηκε: ARexx, διπλό κλικ, αντικατάσταση, μνήμη σταθερή σε 8 εγκαταστάσεις, A1200 (12 s). **Δεν** δοκιμάστηκε: η επιλογή αρχείου από το μενού Install..., γεμάτος δίσκος, πάνω από 16 θέματα.
+- Τα πλαίσια παραθύρων μένουν για αργότερα (απόφαση χρήστη).
+- Αξιολόγηση του Zorro Shell: `docs/ZORRO-SHELL.md`.

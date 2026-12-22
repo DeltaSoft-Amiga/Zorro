@@ -44,6 +44,9 @@ static const char *cmd_names[CMD_COUNT] = {
     "VIEWLIST", "VIEWICONS",
     "THEME0", "THEME1", "THEME2", "THEME3", "THEME4",
     "THEME5", "THEME6", "THEME7", "THEME8",
+    "THEME9", "THEME10", "THEME11", "THEME12",
+    "THEME13", "THEME14", "THEME15", "THEME16",
+    "INSTALLTHEME",
     "LEAVEOUT", "NEWWINDOW",
     "TRASH", "INFO", "HELP", "REQUIREMENTS",
     "BOOKMARK",
@@ -226,6 +229,13 @@ RXF(rx_wallpaper)
     zrexx_quiet = FALSE;
 }
 
+RXF(rx_installtheme)
+{
+    zrexx_quiet = TRUE;
+    ac->ac_RC = gui_install_theme((char *)ac->ac_ArgList[0]) ? 0 : 10;
+    zrexx_quiet = FALSE;
+}
+
 RXF(rx_rename)
 {
     LONG *st = (LONG *)ac->ac_ArgList[3];
@@ -252,6 +262,7 @@ static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"SELECTED", 14, (APTR)rx_selected, (STRPTR)"INDEX/N,PANE/N", 0, NULL, 0, 0, NULL },
     { (STRPTR)"RENAMEALL", 16, (APTR)rx_rename, (STRPTR)"NAME/A,FIND,REPLACE,START/N", 0, NULL, 0, 0, NULL },
     { (STRPTR)"WALLPAPER", 15, (APTR)rx_wallpaper, (STRPTR)"FILE/A", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"INSTALLTHEME", 17, (APTR)rx_installtheme, (STRPTR)"FILE/A", 0, NULL, 0, 0, NULL },
     { NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL }
 };
 
