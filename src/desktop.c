@@ -1533,13 +1533,21 @@ void desktop_tick(void)
      * the right button over it works at once, as elsewhere */
     if (!IntuitionBase->ActiveWindow && IntuitionBase->FirstScreen == zscr)
         ActivateWindow(zdesk);
-    LockLayerInfo(&zscr->LayerInfo);
-    for (l = zdesk->WLayer->front; l; l = l->front)
-        if (l->Flags & LAYERBACKDROP) {
-            behind = TRUE;
-            break;
+    /* above Workbench's own backdrop window, but not above backdrop
+     * windows of other programs (ZorroMeter sits on the desktop) */
+    {
+        struct Task *wb = FindTask((STRPTR)"Workbench");
+        LockLayerInfo(&zscr->LayerInfo);
+        for (l = zdesk->WLayer->front; l; l = l->front) {
+            struct Window *w = (struct Window *)l->Window;
+            if ((l->Flags & LAYERBACKDROP) &&
+                (!w || !w->UserPort || !wb || w->UserPort->mp_SigTask == wb)) {
+                behind = TRUE;
+                break;
+            }
         }
-    UnlockLayerInfo(&zscr->LayerInfo);
+        UnlockLayerInfo(&zscr->LayerInfo);
+    }
     if (behind) {
         DBG("desktop: back to front");
         WindowToFront(zdesk);

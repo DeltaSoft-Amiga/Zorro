@@ -26,7 +26,7 @@ endif
 
 TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
 
-all: Zorro
+all: Zorro ZorroMeter
 
 Zorro: $(OBJS) $(AOBJS) build/libssh2.a build/libsmb2.a
 	$(CC) $(CFLAGS) -o $@ $(OBJS) $(AOBJS) build/libssh2.a build/libsmb2.a $(LDFLAGS) $(LIBS)
@@ -45,6 +45,10 @@ build/libssh2.a:
 build/libsmb2.a:
 	CPU=$(CPU) tools/build-libsmb2.sh $(CPU)
 
+ZorroMeter: src/meter/zmeter.c | build
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
+	@ls -l $@ | awk '{print "ZorroMeter:", $$5, "bytes"}'
+
 build/%.o: src/asm/%.s | build
 	$(VASM) $(ASFLAGS) -o $@ $<
 
@@ -58,6 +62,6 @@ test: Zorro
 	cp Zorro $(TESTDIR)/Zorro
 
 clean:
-	rm -rf build Zorro
+	rm -rf build Zorro ZorroMeter
 
 .PHONY: all test clean

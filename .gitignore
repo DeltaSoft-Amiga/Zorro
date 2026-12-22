@@ -1,4 +1,5 @@
 build/
 Zorro
+ZorroMeter
 *.uaem
 release/
