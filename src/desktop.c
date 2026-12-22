@@ -1550,8 +1550,10 @@ void desktop_tick(void)
         LockLayerInfo(&zscr->LayerInfo);
         for (l = zdesk->WLayer->front; l; l = l->front) {
             struct Window *w = (struct Window *)l->Window;
-            if ((l->Flags & LAYERBACKDROP) &&
-                (!w || !w->UserPort || !wb || w->UserPort->mp_SigTask == wb)) {
+            /* no window: the screen's own title bar, which the menus bring
+             * to the front; it covers nothing of ours */
+            if ((l->Flags & LAYERBACKDROP) && w &&
+                (!w->UserPort || !wb || w->UserPort->mp_SigTask == wb)) {
                 behind = TRUE;
                 break;
             }
