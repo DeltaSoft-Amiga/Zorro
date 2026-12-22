@@ -378,6 +378,8 @@ next (not released yet)
   - an icon moved on the desktop no longer stays drawn in its old place
   - ZorroMeter no longer blinks when the right button is used on the
     title bar
+  - a new wallpaper or icon font (Prefs/WBPattern, Prefs/Font) shows on
+    the desktop at once, without a restart
 
 0.9 (22.12.2026)
   - right-click menus on files, folders, empty pane space and desktop

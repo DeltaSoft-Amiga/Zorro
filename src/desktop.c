@@ -248,6 +248,16 @@ static UBYTE *next_chunk(UBYTE *buf, LONG len, LONG *pos, ULONG id, ULONG *clen)
 #define ID_FONT MAKE_ID('F', 'O', 'N', 'T')
 #endif
 
+static void free_wallpaper(void)
+{
+    WaitBlit();
+    if (wpobj) DisposeDTObject(wpobj);
+    wpobj = NULL;
+    wpbm = NULL;
+    if (wppat) FreeVec(wppat);
+    wppat = NULL;
+}
+
 static void load_wallpaper(void)
 {
     UBYTE *buf, *c;
@@ -1442,6 +1452,60 @@ static void mouse_up(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* the wallpaper and icon text preferences changed while we run        */
+
+static const char *const pfile[2] = { "ENV:Sys/WBPattern.prefs", "ENV:Sys/Font.prefs" };
+static struct DateStamp pdate[2];
+
+/* TRUE: the file is another one than last time. A file still being written
+ * cannot be locked, so it is looked at again on the next call. */
+static BOOL prefs_changed(LONG n)
+{
+    BOOL changed = FALSE;
+    BPTR lock = Lock((STRPTR)pfile[n], ACCESS_READ);
+    struct FileInfoBlock *fib;
+    if (!lock)
+        return FALSE;
+    if ((fib = AllocDosObject(DOS_FIB, NULL))) {
+        if (Examine(lock, fib) && CompareDates(&fib->fib_Date, &pdate[n])) {
+            pdate[n] = fib->fib_Date;
+            changed = TRUE;
+        }
+        FreeDosObject(DOS_FIB, fib);
+    }
+    UnLock(lock);
+    return changed;
+}
+
+static void check_prefs(void)
+{
+    BOOL wp, font;
+    if (lmb)                            /* an icon is being dragged */
+        return;
+    wp = prefs_changed(0);
+    font = prefs_changed(1);
+    if (!wp && !font)
+        return;
+    SetWindowPointer(zdesk, WA_BusyPointer, TRUE, TAG_DONE);
+    if (wp) {
+        free_wallpaper();
+        load_wallpaper();
+    }
+    if (font) {
+        struct TextFont *old = dfont;
+        dfont = NULL;
+        load_font();
+        if (!dfont)
+            dfont = old;                /* still set in the window */
+        else if (old)
+            CloseFont(old);
+        desktop_retheme();
+    } else
+        repaint_all();
+    SetWindowPointer(zdesk, WA_Pointer, 0UL, TAG_DONE);
+}
+
+/* ------------------------------------------------------------------ */
 /* public                                                              */
 
 BOOL desktop_open(void)
@@ -1471,6 +1535,8 @@ BOOL desktop_open(void)
         return FALSE;
     if ((dvi = GetVisualInfo(zscr, TAG_DONE)))
         build_menus();
+    prefs_changed(0);                   /* remember the dates */
+    prefs_changed(1);
     load_font();
     load_wallpaper();
     reload(FALSE);
@@ -1498,11 +1564,7 @@ void desktop_close(void)
     if (ic) FreeVec(ic);
     ic = NULL;
     nic = 0;
-    if (wpobj) DisposeDTObject(wpobj);
-    wpobj = NULL;
-    wpbm = NULL;
-    if (wppat) FreeVec(wppat);
-    wppat = NULL;
+    free_wallpaper();
     if (dfont) CloseFont(dfont);
     dfont = NULL;
 }
@@ -1564,6 +1626,7 @@ void desktop_tick(void)
         DBG("desktop: back to front");
         WindowToFront(zdesk);
     }
+    check_prefs();
 }
 
 void desktop_retheme(void)
