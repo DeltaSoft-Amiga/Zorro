@@ -64,7 +64,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VERSION "0.3"
+#define VERSION "0.4"
 #ifdef ZDEBUG
 static void tr(const char *m)
 {
@@ -136,8 +136,62 @@ enum { IT_CLOCK, IT_WEATHER, IT_CPU, IT_CHIP, IT_FAST, IT_DISKS, IT_NET, NIT };
 static const char itemkey[NIT + 1] = "KWCHFDN";
 static const char *itemname[NIT] = { "Clock", "Weather", "CPU", "Chip memory", "Fast memory",
                                      "Disks", "Network" };
-static UBYTE order[NIT] = { IT_CLOCK, IT_WEATHER, IT_CPU, IT_CHIP, IT_FAST, IT_DISKS, IT_NET };
-static BOOL shown[NIT] = { TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE };
+#define STYLE_RINGS  3
+
+/* a widget: a bar of meters of its own; there can be a few */
+#define MAXWG 8
+struct Widget {
+    struct Window *w_win;
+    BOOL w_collapsed;           /* Auto-Hide: only the edge shows */
+    BOOL dragging;
+    WORD dx, dy, away;
+    WORD w_x, w_y;              /* where it goes */
+    int width;
+    BOOL autohide;
+    UBYTE w_order[NIT];         /* the meters, top to bottom */
+    BOOL w_shown[NIT];
+    UBYTE style[NIT];           /* by meter: STYLE_...; the clock 0 digital, 1 analog */
+};
+static struct Widget wgs[MAXWG];
+static int nwg = 1;
+static struct Widget *W = &wgs[0];     /* the one being worked on */
+#define win       (W->w_win)
+#define collapsed (W->w_collapsed)
+#define order     (W->w_order)
+#define shown     (W->w_shown)
+#define savex     (W->w_x)
+#define savey     (W->w_y)
+
+static void init_widget(struct Widget *w)
+{
+    static const BOOL dshown[NIT] = { TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE };
+    int i;
+    memset(w, 0, sizeof(*w));
+    w->width = 100;
+    w->w_x = w->w_y = -1;
+    for (i = 0; i < NIT; i++) {
+        w->w_order[i] = i;
+        w->w_shown[i] = dshown[i];
+    }
+}
+
+static BOOL anyshow(int it)
+{
+    int i;
+    for (i = 0; i < nwg; i++)
+        if (wgs[i].w_shown[it])
+            return TRUE;
+    return FALSE;
+}
+
+/* the same look for all the meters of this widget */
+static void set_all_styles(int st)
+{
+    int i;
+    for (i = 0; i < NIT; i++)
+        if (i != IT_CLOCK && i != IT_WEATHER)
+            W->style[i] = st;
+}
 
 /* ORDER=KWCHFDN: the letters in order, a small letter is hidden */
 static void parse_order(const char *o)
@@ -198,7 +252,6 @@ static ULONG hpeak(struct Hist *h, ULONG least)
 
 static struct Screen *scr;
 static struct DrawInfo *dri;
-static struct Window *win;
 static struct Menu *menus;
 static struct TextFont *font;
 static BOOL ownfont = TRUE;
@@ -885,8 +938,7 @@ static const char *wmo_text(WORD c, int *icon)
 #define BAR_H 6
 
 static WORD ox, oy, cw;         /* where the meters go, and their width */
-static BOOL collapsed;
-static LONG pgreen = -1, pamber = -1, pred = -1, ptrack = -1, pblue = -1, pcloud = -1, pdark = -1;
+static LONG pgreen = -1, pamber = -1, pred = -1, ptrack = -1, pblue = -1, pcloud = -1, pdark = -1, pgreen2 = -1, pamber2 = -1, pred2 = -1;
 static struct RastPort mrp;     /* to measure, without a window */
 
 /* a half circle in 360 steps, from the left (0) to the right (360), x1024 */
@@ -913,6 +965,9 @@ static void get_pens(void)
     pblue  = ObtainBestPen(cm, C32(0x30), C32(0x78), C32(0xe0), OBP_Precision, PRECISION_GUI, TAG_DONE);
     pcloud = ObtainBestPen(cm, C32(0xe8), C32(0xe8), C32(0xf0), OBP_Precision, PRECISION_GUI, TAG_DONE);
     pdark  = ObtainBestPen(cm, C32(0x80), C32(0x84), C32(0x90), OBP_Precision, PRECISION_GUI, TAG_DONE);
+    pgreen2 = ObtainBestPen(cm, C32(0x3a), C32(0x70), C32(0x44), OBP_Precision, PRECISION_GUI, TAG_DONE);
+    pamber2 = ObtainBestPen(cm, C32(0x8a), C32(0x6c), C32(0x3a), OBP_Precision, PRECISION_GUI, TAG_DONE);
+    pred2   = ObtainBestPen(cm, C32(0x84), C32(0x40), C32(0x44), OBP_Precision, PRECISION_GUI, TAG_DONE);
 }
 
 static void free_pens(void)
@@ -925,6 +980,9 @@ static void free_pens(void)
     if (pblue >= 0) ReleasePen(cm, pblue);
     if (pcloud >= 0) ReleasePen(cm, pcloud);
     if (pdark >= 0) ReleasePen(cm, pdark);
+    if (pgreen2 >= 0) ReleasePen(cm, pgreen2);
+    if (pamber2 >= 0) ReleasePen(cm, pamber2);
+    if (pred2 >= 0) ReleasePen(cm, pred2);
 }
 
 /* short sizes for a slim bar: 980K 9.9M 257M 1.9G 120G */
@@ -989,26 +1047,6 @@ static void bar(struct RastPort *rp, WORD y, ULONG part, ULONG whole, UWORD p)
     }
 }
 
-static void graph(struct RastPort *rp, WORD y, struct Hist *h, ULONG whole, UWORD p)
-{
-    WORD gx, n, i0, w = cw;
-    bevel(rp, ox, y, w, GRAPH_H);
-    SetAPen(rp, pen(ptrack, BACKGROUNDPEN));
-    RectFill(rp, ox + 1, y + 1, ox + w - 2, y + GRAPH_H - 2);
-    n = w - 2 < (WORD)h->n ? w - 2 : (WORD)h->n;
-    i0 = h->n - n;
-    SetAPen(rp, p);
-    for (gx = 0; gx < n; gx++) {
-        ULONG v = h->v[i0 + gx];
-        WORD t = whole ? (WORD)((double)(v > whole ? whole : v) * (GRAPH_H - 2) / whole) : 0;
-        if (v && !t) t = 1;
-        if (whole == 100)
-            SetAPen(rp, level_pen(v));      /* each second in its own colour */
-        if (t > 0)
-            RectFill(rp, ox + w - 1 - n + gx, y + GRAPH_H - 1 - t, ox + w - 1 - n + gx, y + GRAPH_H - 2);
-    }
-}
-
 static WORD gauge_r(void)
 {
     WORD r = (cw - 2) / 2;
@@ -1038,16 +1076,110 @@ static void gauge(struct RastPort *rp, WORD y, ULONG part, ULONG whole, UWORD p)
     RectFill(rp, cx - 1, cy - 1, cx + 1, cy);
 }
 
-/* one meter: a label and a value, and the bar, gauge or graph;
- * h = NULL: no history (disks), a bar in place of a graph */
-static WORD meter(struct RastPort *rp, BOOL paint, WORD y, const char *label, const char *val,
-                  ULONG part, ULONG whole, struct Hist *h, ULONG hwhole, UWORD p)
+/* a whole circle in 720 steps from twelve o'clock, x1024: sin; cos is
+ * a quarter further on */
+static const WORD rsin[720] = { 0, 9, 18, 27, 36, 45, 54, 63, 71, 80, 89, 98, 107, 116, 125, 134, 143, 151, 160, 169, 178, 187, 195, 204, 213, 222, 230, 239, 248, 256, 265, 274, 282, 291, 299, 308, 316, 325, 333, 342, 350, 359, 367, 375, 384, 392, 400, 408, 416, 425, 433, 441, 449, 457, 465, 473, 481, 489, 496, 504, 512, 520, 527, 535, 543, 550, 558, 565, 573, 580, 587, 595, 602, 609, 616, 623, 630, 637, 644, 651, 658, 665, 672, 679, 685, 692, 698, 705, 711, 718, 724, 730, 737, 743, 749, 755, 761, 767, 773, 779, 784, 790, 796, 801, 807, 812, 818, 823, 828, 834, 839, 844, 849, 854, 859, 864, 868, 873, 878, 882, 887, 891, 896, 900, 904, 908, 912, 916, 920, 924, 928, 932, 935, 939, 943, 946, 949, 953, 956, 959, 962, 965, 968, 971, 974, 977, 979, 982, 984, 987, 989, 991, 994, 996, 998, 1000, 1002, 1003, 1005, 1007, 1008, 1010, 1011, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1022, 1023, 1023, 1023, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1023, 1023, 1023, 1022, 1022, 1021, 1020, 1019, 1018, 1017, 1016, 1015, 1014, 1013, 1011, 1010, 1008, 1007, 1005, 1003, 1002, 1000, 998, 996, 994, 991, 989, 987, 984, 982, 979, 977, 974, 971, 968, 965, 962, 959, 956, 953, 949, 946, 943, 939, 935, 932, 928, 924, 920, 916, 912, 908, 904, 900, 896, 891, 887, 882, 878, 873, 868, 864, 859, 854, 849, 844, 839, 834, 828, 823, 818, 812, 807, 801, 796, 790, 784, 779, 773, 767, 761, 755, 749, 743, 737, 730, 724, 718, 711, 705, 698, 692, 685, 679, 672, 665, 658, 651, 644, 637, 630, 623, 616, 609, 602, 595, 587, 580, 573, 565, 558, 550, 543, 535, 527, 520, 512, 504, 496, 489, 481, 473, 465, 457, 449, 441, 433, 425, 416, 408, 400, 392, 384, 375, 367, 359, 350, 342, 333, 325, 316, 308, 299, 291, 282, 274, 265, 256, 248, 239, 230, 222, 213, 204, 195, 187, 178, 169, 160, 151, 143, 134, 125, 116, 107, 98, 89, 80, 71, 63, 54, 45, 36, 27, 18, 9, 0, -9, -18, -27, -36, -45, -54, -63, -71, -80, -89, -98, -107, -116, -125, -134, -143, -151, -160, -169, -178, -187, -195, -204, -213, -222, -230, -239, -248, -256, -265, -274, -282, -291, -299, -308, -316, -325, -333, -342, -350, -359, -367, -375, -384, -392, -400, -408, -416, -425, -433, -441, -449, -457, -465, -473, -481, -489, -496, -504, -512, -520, -527, -535, -543, -550, -558, -565, -573, -580, -587, -595, -602, -609, -616, -623, -630, -637, -644, -651, -658, -665, -672, -679, -685, -692, -698, -705, -711, -718, -724, -730, -737, -743, -749, -755, -761, -767, -773, -779, -784, -790, -796, -801, -807, -812, -818, -823, -828, -834, -839, -844, -849, -854, -859, -864, -868, -873, -878, -882, -887, -891, -896, -900, -904, -908, -912, -916, -920, -924, -928, -932, -935, -939, -943, -946, -949, -953, -956, -959, -962, -965, -968, -971, -974, -977, -979, -982, -984, -987, -989, -991, -994, -996, -998, -1000, -1002, -1003, -1005, -1007, -1008, -1010, -1011, -1013, -1014, -1015, -1016, -1017, -1018, -1019, -1020, -1021, -1022, -1022, -1023, -1023, -1023, -1024, -1024, -1024, -1024, -1024, -1024, -1024, -1023, -1023, -1023, -1022, -1022, -1021, -1020, -1019, -1018, -1017, -1016, -1015, -1014, -1013, -1011, -1010, -1008, -1007, -1005, -1003, -1002, -1000, -998, -996, -994, -991, -989, -987, -984, -982, -979, -977, -974, -971, -968, -965, -962, -959, -956, -953, -949, -946, -943, -939, -935, -932, -928, -924, -920, -916, -912, -908, -904, -900, -896, -891, -887, -882, -878, -873, -868, -864, -859, -854, -849, -844, -839, -834, -828, -823, -818, -812, -807, -801, -796, -790, -784, -779, -773, -767, -761, -755, -749, -743, -737, -730, -724, -718, -711, -705, -698, -692, -685, -679, -672, -665, -658, -651, -644, -637, -630, -623, -616, -609, -602, -595, -587, -580, -573, -565, -558, -550, -543, -535, -527, -520, -512, -504, -496, -489, -481, -473, -465, -457, -449, -441, -433, -425, -416, -408, -400, -392, -384, -375, -367, -359, -350, -342, -333, -325, -316, -308, -299, -291, -282, -274, -265, -256, -248, -239, -230, -222, -213, -204, -195, -187, -178, -169, -160, -151, -143, -134, -125, -116, -107, -98, -89, -80, -71, -63, -54, -45, -36, -27, -18, -9 };
+
+static int istyle;              /* the style of the meter being drawn */
+static int tcol, tcols;         /* rings and gauges side by side */
+static WORD trow_y, trow_h;
+
+/* ends a row of tiles: how much lower the next thing goes */
+static WORD tile_flush(void)
+{
+    WORD h = tcol ? trow_h : 0;
+    tcol = 0;
+    trow_h = 0;
+    return h;
+}
+
+static WORD ring_r(void)
+{
+    WORD r = (cw - 2) / 2;
+    return r > 60 ? 60 : r;
+}
+
+/* a ring, filled clockwise from twelve by part/whole */
+static void ring(struct RastPort *rp, WORD y, ULONG part, ULONG whole, UWORD p)
+{
+    WORD r = ring_r(), t = r / 5 < 3 ? 3 : r / 5, cx = ox + cw / 2, cy = y + r, a, at, step = r >= 40 ? 1 : 2;
+    UWORD tp = pen(ptrack, SHADOWPEN), cur = 0xffff;
+    at = whole ? (WORD)((double)(part > whole ? whole : part) * 720 / whole) : 0;
+    if (part && !at)
+        at = 1;
+    for (a = 0; a < 720; a += step) {
+        UWORD want = a < at ? p : tp;
+        WORD s = rsin[a], c = rsin[(a + 180) % 720];
+        if (want != cur)
+            SetAPen(rp, cur = want);
+        Move(rp, cx + s * (r - t) / 1024, cy - c * (r - t) / 1024);
+        Draw(rp, cx + s * r / 1024, cy - c * r / 1024);
+    }
+}
+
+static WORD graph_h(void)
+{
+    WORD h = cw / 5;
+    return h < GRAPH_H ? GRAPH_H : h > 40 ? 40 : h;
+}
+
+/* the darker colour under a graph line */
+static UWORD dim_pen(UWORD p)
+{
+    if (pgreen >= 0 && p == (UWORD)pgreen) return pen(pgreen2, p);
+    if (pamber >= 0 && p == (UWORD)pamber) return pen(pamber2, p);
+    if (pred >= 0 && p == (UWORD)pred) return pen(pred2, p);
+    return p;
+}
+
+/* the last seconds as a line with the area under it filled */
+static void graph(struct RastPort *rp, WORD y, struct Hist *h, ULONG whole, UWORD p)
+{
+    WORD gx, n, i0, w = cw, gh = graph_h(), prev = -1;
+    bevel(rp, ox, y, w, gh);
+    SetAPen(rp, pen(ptrack, BACKGROUNDPEN));
+    RectFill(rp, ox + 1, y + 1, ox + w - 2, y + gh - 2);
+    n = w - 2 < (WORD)h->n ? w - 2 : (WORD)h->n;
+    i0 = h->n - n;
+    for (gx = 0; gx < n; gx++) {
+        ULONG v = h->v[i0 + gx];
+        WORD t = whole ? (WORD)((double)(v > whole ? whole : v) * (gh - 3) / whole) : 0;
+        WORD x = ox + w - 1 - n + gx, top = y + gh - 2 - t;
+        UWORD bright = whole == 100 ? level_pen(v) : p;
+        if (t > 0) {
+            SetAPen(rp, dim_pen(bright));
+            RectFill(rp, x, top + 1, x, y + gh - 2);
+        }
+        SetAPen(rp, bright);
+        if (prev >= 0) {
+            Move(rp, x - 1, prev);
+            Draw(rp, x, top);
+        } else
+            RectFill(rp, x, top, x, top);
+        prev = top;
+    }
+}
+
+/* one meter in the space ox, cw: a label and a value, and the bar,
+ * gauge, graph or ring; h = NULL: no history (disks), a bar for a graph */
+static WORD meter_one(struct RastPort *rp, BOOL paint, WORD y, const char *label, const char *val,
+                      ULONG part, ULONG whole, struct Hist *h, ULONG hwhole, UWORD p)
 {
     char l[32];
     WORD vw = TextLength(rp, (STRPTR)val, strlen(val));
     strncpy(l, label, sizeof(l) - 1);
     l[sizeof(l) - 1] = 0;
-    if (cfg.style == STYLE_GAUGES) {
+    if (istyle == STYLE_RINGS) {
+        WORD r = ring_r();
+        if (paint) {
+            ring(rp, y, part, whole, p);
+            text_centre(rp, y + r - fh / 2, val, dri->dri_Pens[HIGHLIGHTTEXTPEN]);
+            trunc_to(rp, l, cw);
+            text_centre(rp, y + 2 * r + 2, l, dri->dri_Pens[TEXTPEN]);
+        }
+        return 2 * r + 2 + fh + 4;
+    }
+    if (istyle == STYLE_GAUGES) {
         WORD r = gauge_r();
         char t[48];
         if (paint) {
@@ -1063,19 +1195,48 @@ static WORD meter(struct RastPort *rp, BOOL paint, WORD y, const char *label, co
         text(rp, ox, y, l, dri->dri_Pens[TEXTPEN]);
         text_right(rp, ox + cw, y, val, dri->dri_Pens[TEXTPEN]);
     }
-    if (cfg.style == STYLE_GRAPHS && h) {
+    if (istyle == STYLE_GRAPHS && h) {
         if (paint)
             graph(rp, y + fh + 1, h, hwhole, p);
-        return fh + 1 + GRAPH_H + 3;
+        return fh + 1 + graph_h() + 3;
     }
     if (paint)
         bar(rp, y + fh + 1, part, whole, p);
     return fh + 1 + BAR_H + 3;
 }
 
+/* a meter; rings and gauges go side by side when the bar is wide */
+static WORD meter(struct RastPort *rp, BOOL paint, WORD y, const char *label, const char *val,
+                  ULONG part, ULONG whole, struct Hist *h, ULONG hwhole, UWORD p)
+{
+    if ((istyle == STYLE_GAUGES || istyle == STYLE_RINGS) && tcols > 1) {
+        WORD sox = ox, scw = cw, tw = (cw - (tcols - 1) * 4) / tcols, mh;
+        if (tcol == 0) {
+            trow_y = y;
+            trow_h = 0;
+        }
+        ox = sox + tcol * (tw + 4);
+        cw = tw;
+        mh = meter_one(rp, paint, trow_y, label, val, part, whole, h, hwhole, p);
+        ox = sox;
+        cw = scw;
+        if (mh > trow_h)
+            trow_h = mh;
+        if (++tcol == tcols)
+            return tile_flush();
+        return 0;
+    }
+    {
+        WORD fl = tile_flush();
+        return fl + meter_one(rp, paint, y + fl, label, val, part, whole, h, hwhole, p);
+    }
+}
+
 /* a line of text: s at the left, r at the right */
 static WORD line(struct RastPort *rp, BOOL paint, WORD y, const char *s, const char *r, UWORD p)
 {
+    WORD fl = tile_flush();
+    y += fl;
     if (paint) {
         char l[48];
         WORD rw = r ? TextLength(rp, (STRPTR)r, strlen(r)) + 3 : 0;
@@ -1086,7 +1247,7 @@ static WORD line(struct RastPort *rp, BOOL paint, WORD y, const char *s, const c
         if (r)
             text_right(rp, ox + cw, y, r, dri->dri_Pens[TEXTPEN]);
     }
-    return fh + 1;
+    return fl + fh + 1;
 }
 
 static void signal_bars(struct RastPort *rp, WORD y, LONG dbm)
@@ -1150,7 +1311,7 @@ static WORD draw_clock(struct RastPort *rp, BOOL paint, WORD y)
     day[3] = 0;
     date[6] = 0;                    /* 22-Dec */
     snprintf(a, sizeof(a), "%s %s", day, date);
-    if (cfg.clock == 1) {
+    if (W->style[IT_CLOCK] == 1) {
         WORD r = clock_r(), cx = ox + cw / 2, cy = y + r + 1, k;
         if (paint) {
             LONG m = dt.dat_Stamp.ds_Minute, sec = dt.dat_Stamp.ds_Tick / TICKS_PER_SECOND;
@@ -1294,14 +1455,22 @@ static WORD render(struct RastPort *rp, BOOL paint)
 
     SetFont(rp, font);
     SetDrMd(rp, JAM1);
+    tcol = 0;
+    trow_h = 0;
+    tcols = (cw + 4) / (64 + 4);
+    if (tcols < 1)
+        tcols = 1;
     for (k = 0; k < NIT; k++) {
         if (!shown[order[k]])
             continue;
+        istyle = W->style[order[k]];
         switch (order[k]) {
         case IT_CLOCK:
+            y += tile_flush();
             y += draw_clock(rp, paint, y);
             break;
         case IT_WEATHER:
+            y += tile_flush();
             y += draw_weather(rp, paint, y);
             break;
         case IT_CPU:
@@ -1362,6 +1531,7 @@ static WORD render(struct RastPort *rp, BOOL paint)
             break;
         }
     }
+    y += tile_flush();
     if (y == oy)
         y += line(rp, paint, y, "ZorroMeter", NULL, pens[TEXTPEN]);
     return y - oy;
@@ -1371,7 +1541,7 @@ static int rows_height(void)
 {
     WORD sox = ox, soy = oy, scw = cw, h;
     ox = oy = 0;
-    cw = cfg.width - 2 * PAD;
+    cw = W->width - 2 * PAD;
     h = render(&mrp, FALSE);
     ox = sox; oy = soy; cw = scw;
     return h;
@@ -1423,14 +1593,14 @@ static void draw(void)
         return;
     }
     /* the whole bar, as wide as it is when it is out */
-    fw = widget ? cfg.width : win->Width;
+    fw = widget ? W->width : win->Width;
     need = rows_height() + (widget ? 2 * PAD : win->BorderTop + win->BorderBottom + 4);
     if (need < win->Height)
         need = win->Height;
     if (!back_buffer(fw, need))
         return;
     rp = &brp;
-    cw = cfg.width - 2 * PAD;
+    cw = W->width - 2 * PAD;
     ox = widget ? PAD : win->BorderLeft + PAD;
     oy = widget ? PAD : win->BorderTop + 2;
     SetAPen(rp, pens[BACKGROUNDPEN]);
@@ -1456,13 +1626,19 @@ static void draw(void)
 
 /* the menu, made with plain Intuition structures: GadTools'
  * GetVisualInfo() was seen to hang here while the Zorro desktop runs */
-#define NITEMS 9
-enum { MI_BARS, MI_GAUGES, MI_GRAPHS, MI_AUTOHIDE, MI_SETTINGS, MI_ONLINE, MI_OFFLINE, MI_ABOUT, MI_QUIT };
-static const char *itemtext[NITEMS] = { "Bars", "Gauges", "Graphs", "Auto-Hide", "Settings...",
+#define NITEMS 12
+enum { MI_BARS, MI_GAUGES, MI_GRAPHS, MI_RINGS, MI_AUTOHIDE, MI_SETTINGS, MI_NEWW, MI_REMW,
+       MI_ONLINE, MI_OFFLINE, MI_ABOUT, MI_QUIT };
+static const char *itemtext[NITEMS] = { "All Bars", "All Gauges", "All Graphs", "All Rings",
+                                        "Auto-Hide", "Settings...", "Add Widget        \xbb", "Remove Widget",
                                         "Network Online", "Network Offline", "About...", "Quit" };
 static struct Menu menu0;
 static struct MenuItem items[NITEMS];
 static struct IntuiText itexts[NITEMS];
+/* Add Widget: a copy of this one, or one meter on its own */
+#define NSUB (NIT + 1)
+static struct MenuItem subitems[NSUB];
+static struct IntuiText subtexts[NSUB];
 
 static struct Menu *make_menus(void)
 {
@@ -1487,7 +1663,7 @@ static struct Menu *make_menus(void)
         t->TopEdge = 1;
         t->ITextFont = scr->Font;
         t->IText = (UBYTE *)itemtext[i];
-        if (i == MI_AUTOHIDE || i == MI_ONLINE || i == MI_ABOUT)
+        if (i == MI_AUTOHIDE || i == MI_NEWW || i == MI_ONLINE || i == MI_ABOUT)
             y += 4;                                 /* gaps between the groups */
         m->NextItem = i < NITEMS - 1 ? &items[i + 1] : NULL;
         m->LeftEdge = 0;
@@ -1495,18 +1671,37 @@ static struct Menu *make_menus(void)
         m->Width = w;
         m->Height = h;
         m->Flags = ITEMTEXT | ITEMENABLED | HIGHCOMP;
-        if (i <= MI_GRAPHS) {
-            m->Flags |= CHECKIT | (i == cfg.style ? CHECKED : 0);
-            m->MutualExclude = 7 & ~(1 << i);
-        }
         if (i == MI_AUTOHIDE)
-            m->Flags |= CHECKIT | MENUTOGGLE | (cfg.autohide ? CHECKED : 0);
+            m->Flags |= CHECKIT | MENUTOGGLE | (W->autohide ? CHECKED : 0);
         if (i == MI_QUIT) {
             m->Flags |= COMMSEQ;
             m->Command = 'Q';
         }
         m->ItemFill = t;
         y += h;
+    }
+    {
+        WORD sw = TextLength(&rp, (STRPTR)"A Copy of This One", 18);
+        for (i = 0; i < NIT; i++) {
+            WORD l = TextLength(&rp, (STRPTR)itemname[i], strlen(itemname[i]));
+            if (l > sw) sw = l;
+        }
+        sw += 16;
+        for (i = 0; i < NSUB; i++) {
+            struct IntuiText *t = &subtexts[i];
+            struct MenuItem *m = &subitems[i];
+            *t = itexts[MI_NEWW];
+            t->LeftEdge = 6;
+            t->IText = (UBYTE *)(i ? itemname[i - 1] : "A Copy of This One");
+            m->NextItem = i < NSUB - 1 ? &subitems[i + 1] : NULL;
+            m->LeftEdge = w - 12;
+            m->TopEdge = i * h + (i ? 4 : 0);
+            m->Width = sw;
+            m->Height = h;
+            m->Flags = ITEMTEXT | ITEMENABLED | HIGHCOMP;
+            m->ItemFill = t;
+        }
+        items[MI_NEWW].SubItem = &subitems[0];
     }
     menu0.NextMenu = NULL;
     menu0.LeftEdge = 4;
@@ -1519,19 +1714,16 @@ static struct Menu *make_menus(void)
     return &menu0;
 }
 
+/* the one menu strip is shared by the widgets: it shows the Auto-Hide
+ * of the one that is active */
 static void sync_menu(void)
 {
-    int i;
     if (win)
         ClearMenuStrip(win);
-    for (i = MI_BARS; i <= MI_GRAPHS; i++)
-        items[i].Flags = (items[i].Flags & ~CHECKED) | (i == cfg.style ? CHECKED : 0);
-    items[MI_AUTOHIDE].Flags = (items[MI_AUTOHIDE].Flags & ~CHECKED) | (cfg.autohide ? CHECKED : 0);
+    items[MI_AUTOHIDE].Flags = (items[MI_AUTOHIDE].Flags & ~CHECKED) | (W->autohide ? CHECKED : 0);
     if (win)
         ResetMenuStrip(win, menus);
 }
-
-static WORD savex = -1, savey = -1;
 
 /* the Zorro desktop window on our screen, if it is open */
 static struct Window *zorro_desktop(void)
@@ -1576,7 +1768,7 @@ static void close_win(void)
 
 static BOOL open_win(void)
 {
-    WORD h, wdt = cfg.width;
+    WORD h, wdt = W->width;
     widget = cfg.mode == 2 || (cfg.mode == 0 && zorro_desktop());
     h = rows_height() + (widget ? 2 * PAD : 0);
     collapsed = FALSE;
@@ -1585,7 +1777,7 @@ static BOOL open_win(void)
         savex = scr->Width - wdt - (widget ? 0 : 24);
         savey = scr->BarHeight + 1;
     }
-    if (widget && cfg.autohide)
+    if (widget && W->autohide)
         savex = scr->Width - wdt;
     if (widget && savey + h > scr->Height)
         savey = scr->Height - h;
@@ -1605,7 +1797,7 @@ static BOOL open_win(void)
             WA_NewLookMenus, TRUE,
             WA_ScreenTitle, (ULONG)"ZorroMeter " VERSION,
             WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_MENUPICK | IDCMP_REFRESHWINDOW |
-                      IDCMP_VANILLAKEY | IDCMP_NEWSIZE,
+                      IDCMP_VANILLAKEY | IDCMP_NEWSIZE | IDCMP_ACTIVEWINDOW,
             TAG_DONE);
     else
         win = OpenWindowTags(NULL,
@@ -1618,7 +1810,7 @@ static BOOL open_win(void)
             WA_SmartRefresh, TRUE,
             WA_NewLookMenus, TRUE,
             WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_MENUPICK | IDCMP_REFRESHWINDOW | IDCMP_VANILLAKEY |
-                      IDCMP_MOUSEBUTTONS,
+                      IDCMP_MOUSEBUTTONS | IDCMP_ACTIVEWINDOW | IDCMP_NEWSIZE,
             TAG_DONE);
     if (!win)
         return FALSE;
@@ -1640,7 +1832,7 @@ static void fit(void)
     want = rows_height() + (widget ? 2 * PAD : win->BorderTop + win->BorderBottom + 2);
     {
         WORD top = win->TopEdge, x = win->LeftEdge;
-        WORD ww = widget ? (collapsed ? HANDLE_W : cfg.width) : cfg.width + win->BorderLeft + win->BorderRight;
+        WORD ww = widget ? (collapsed ? HANDLE_W : W->width) : W->width + win->BorderLeft + win->BorderRight;
         if (want == win->Height && ww == win->Width)
             return;
         if (top + want > scr->Height)
@@ -1648,7 +1840,7 @@ static void fit(void)
         if (top < scr->BarHeight + 1)
             top = scr->BarHeight + 1;
         /* docked at the right edge: it stays there */
-        if (widget && (collapsed || cfg.autohide || win->LeftEdge + win->Width >= scr->Width))
+        if (widget && (collapsed || W->autohide || win->LeftEdge + win->Width >= scr->Width))
             x = scr->Width - ww;
         if (x + ww > scr->Width)
             x = scr->Width - ww;
@@ -1662,14 +1854,14 @@ static void set_width(int w)
 {
     if (w < 70) w = 70;
     if (w > 240) w = 240;
-    cfg.width = w;
+    W->width = w;
     fit();
 }
 
 /* Auto-Hide: the bar slides out of the right edge, or back into it */
 static void slide(BOOL out)
 {
-    WORD from = win->Width, to = out ? cfg.width : HANDLE_W, s, top = win->TopEdge, h = win->Height;
+    WORD from = win->Width, to = out ? W->width : HANDLE_W, s, top = win->TopEdge, h = win->Height;
     for (s = 1; s <= 4; s++) {
         WORD w = from + (to - from) * s / 4;
         ChangeWindowBox(win, scr->Width - w, top, w, h);
@@ -1682,21 +1874,111 @@ static void slide(BOOL out)
 /* called five times a second with Auto-Hide on */
 static void hover(void)
 {
-    static int away;
     WORD mx = scr->MouseX, my = scr->MouseY;
     BOOL in = mx >= win->LeftEdge && mx < win->LeftEdge + win->Width &&
               my >= win->TopEdge && my < win->TopEdge + win->Height;
     if (collapsed) {
         if (in) {
             slide(TRUE);
-            away = 0;
+            W->away = 0;
         }
     } else if (in)
-        away = 0;
-    else if (++away >= 6) {             /* a little more than a second */
+        W->away = 0;
+    else if (++W->away >= 6) {          /* a little more than a second */
         slide(FALSE);
-        away = 0;
+        W->away = 0;
     }
+}
+
+static struct Widget *sW;
+static struct Window *swin;
+
+static BOOL open_all(void)
+{
+    int i, n = 0;
+    for (i = 0; i < nwg; i++) {
+        W = &wgs[i];
+        if (open_win())
+            n++;
+    }
+    W = &wgs[0];
+    return n > 0;
+}
+
+static void close_all(void)
+{
+    int i;
+    for (i = 0; i < nwg; i++) {
+        W = &wgs[i];
+        close_win();
+    }
+    W = &wgs[0];
+}
+
+static void save_pos(void);
+static void close_settings(void);
+
+/* a copy of this widget, or (only >= 0) a widget with that one meter,
+ * to the left of it */
+static void new_widget(int only)
+{
+    struct Widget *o = W, *n;
+    if (nwg >= MAXWG) {
+        DisplayBeep(scr);
+        return;
+    }
+    n = &wgs[nwg];
+    *n = *o;
+    n->w_win = NULL;
+    n->w_collapsed = n->dragging = FALSE;
+    n->autohide = FALSE;
+    n->away = 0;
+    if (only >= 0) {
+        int k;
+        for (k = 0; k < NIT; k++)
+            n->w_shown[k] = k == only;
+        n->width = 100;
+    }
+    /* to the left of all the others, so that it covers none */
+    {
+        int k;
+        WORD minx = scr->Width;
+        for (k = 0; k < nwg; k++)
+            if (wgs[k].w_win && wgs[k].w_win->LeftEdge < minx)
+                minx = wgs[k].w_win->LeftEdge;
+        n->w_x = minx - n->width - 8;
+        n->w_y = scr->BarHeight + 1;
+        if (n->w_x < 0) {
+            n->w_x = 0;
+            n->w_y = scr->BarHeight + 1 + (nwg - 1) * 24;
+        }
+    }
+    nwg++;
+    W = n;
+    if (open_win())
+        save_pos();
+    else
+        nwg--;
+}
+
+/* TRUE: it went */
+static BOOL remove_widget(void)
+{
+    int i = W - wgs;
+    if (nwg <= 1) {
+        DisplayBeep(scr);
+        return FALSE;
+    }
+    if (swin && sW == W)
+        close_settings();
+    close_win();
+    memmove(&wgs[i], &wgs[i + 1], (nwg - i - 1) * sizeof(struct Widget));
+    nwg--;
+    if (sW && sW > W)
+        sW--;
+    W = &wgs[0];
+    save_pos();
+    return TRUE;
 }
 
 static void about(void)
@@ -1712,27 +1994,32 @@ static void about(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* Settings: which meters, in which order, the size, the clock and the
- * place for the weather. Changes show at once; Cancel puts back what
- * was there. */
+/* Settings of one widget: which meters, in which order, each one's
+ * look, the width, Auto-Hide; and the place for the weather. Changes
+ * show at once; Cancel puts back what was there. */
 
-enum { SG_LIST = 1, SG_UP, SG_DOWN, SG_SHOW, SG_STYLE, SG_CLOCK, SG_WIDTH, SG_PLACE, SG_FAHR,
+enum { SG_LIST = 1, SG_UP, SG_DOWN, SG_SHOW, SG_LOOK, SG_WIDTH, SG_PLACE, SG_FAHR,
        SG_AUTOHIDE, SG_SAVE, SG_CANCEL };
 
-static struct Window *swin;
-static struct Gadget *sglist, *g_list, *g_place, *g_width;
+static struct Gadget *sglist, *g_list, *g_place, *g_look, *g_ah;
 static APTR vi;
 static struct List slist;
 static struct Node snodes[NIT];
-static char snames[NIT][28];
+static char snames[NIT][40];
 static LONG ssel = -1;
-static struct {                 /* for Cancel */
-    UBYTE order[NIT];
-    BOOL shown[NIT];
-    int style, clock, width;
-    BOOL autohide, fahrenheit;
-    char place[48];
-} sback;
+static struct Widget sback;     /* for Cancel */
+static char sbplace[48];
+static BOOL sbfahr;
+static char stitle[40];
+
+static const char *lk_meter[] = { "Bars", "Gauges", "Graphs", "Rings", NULL };
+static const char *lk_clock[] = { "Digital", "Analog", NULL };
+static const char *lk_weather[] = { "Card", NULL };
+
+static const char **look_labels(int it)
+{
+    return it == IT_CLOCK ? lk_clock : it == IT_WEATHER ? lk_weather : lk_meter;
+}
 
 static void set_width(int w);
 static void sync_menu(void);
@@ -1748,8 +2035,12 @@ static void s_labels(void)
         GT_SetGadgetAttrs(g_list, swin, NULL, GTLV_Labels, ~0, TAG_DONE);
     NewList(&slist);
     for (k = 0; k < NIT; k++) {
-        snprintf(snames[k], sizeof(snames[k]), "%s %s", shown[order[k]] ? "[x]" : "[  ]",
-                 itemname[order[k]]);
+        int it = order[k];
+        if (it == IT_WEATHER)
+            snprintf(snames[k], sizeof(snames[k]), "%s %s", shown[it] ? "[x]" : "[  ]", itemname[it]);
+        else
+            snprintf(snames[k], sizeof(snames[k]), "%s %s (%s)", shown[it] ? "[x]" : "[  ]", itemname[it],
+                     look_labels(it)[W->style[it]]);
         snodes[k].ln_Name = snames[k];
         AddTail(&slist, &snodes[k]);
     }
@@ -1758,19 +2049,30 @@ static void s_labels(void)
                           GTLV_MakeVisible, ssel >= 0 ? ssel : 0, TAG_DONE);
 }
 
+/* the Look gadget follows the meter picked in the list */
+static void s_look(void)
+{
+    int it = ssel >= 0 ? order[ssel] : IT_CPU;
+    if (swin)
+        GT_SetGadgetAttrs(g_look, swin, NULL, GTCY_Labels, (ULONG)look_labels(it), GTCY_Active, W->style[it],
+                          GA_Disabled, ssel < 0 || it == IT_WEATHER, TAG_DONE);
+}
+
+static BOOL anyshow(int it);
+
 /* the meters follow the settings */
 static void s_apply(void)
 {
-    if (shown[IT_CPU] && !idletask && cpu_start())
-        ;
-    else if (!shown[IT_CPU] && idletask)
+    if (anyshow(IT_CPU) && !idletask)
+        cpu_start();
+    else if (!anyshow(IT_CPU) && idletask)
         cpu_stop();
-    if (shown[IT_DISKS] && !nvols)
+    if (anyshow(IT_DISKS) && !nvols)
         read_disks();
-    if (shown[IT_NET] && !nifs && !netmsg[0])
+    if (anyshow(IT_NET) && !nifs && !netmsg[0])
         read_net(0, TRUE);
-    if (shown[IT_WEATHER] && cfg.place[0] && (strcmp(wx.forplace, cfg.place) || wx.fahrenheit != cfg.fahrenheit ||
-                                              (!wx.ok && !wproc)))
+    if (anyshow(IT_WEATHER) && cfg.place[0] &&
+        (strcmp(wx.forplace, cfg.place) || wx.fahrenheit != cfg.fahrenheit || (!wx.ok && !wproc)))
         weather_fetch();
     fit();
     draw();
@@ -1782,47 +2084,44 @@ static void close_settings(void)
         return;
     CloseWindow(swin);
     swin = NULL;
+    sW = NULL;
     FreeGadgets(sglist);
     sglist = NULL;
 }
 
 static void open_settings(void)
 {
-    static const char *styles[] = { "Bars", "Gauges", "Graphs", NULL };
-    static const char *clocks[] = { "Digital", "Analog", NULL };
     struct NewGadget ng;
     struct Gadget *g;
     struct RastPort rp;
     WORD bh = fh + 6, lw, bw, lvw, x0, y, iw, wh;
-    int k;
 
     if (swin) {
-        WindowToFront(swin);
-        ActivateWindow(swin);
-        return;
+        if (sW == W) {
+            WindowToFront(swin);
+            ActivateWindow(swin);
+            return;
+        }
+        close_settings();       /* it was for another widget */
     }
     if (!vi && !(vi = GetVisualInfo(scr, TAG_DONE)))
         return;
-    memcpy(sback.order, order, sizeof(order));
-    memcpy(sback.shown, shown, sizeof(shown));
-    sback.style = cfg.style;
-    sback.clock = cfg.clock;
-    sback.width = cfg.width;
-    sback.autohide = cfg.autohide;
-    sback.fahrenheit = cfg.fahrenheit;
-    strcpy(sback.place, cfg.place);
+    sW = W;
+    sback = *W;
+    strcpy(sbplace, cfg.place);
+    sbfahr = cfg.fahrenheit;
+    ssel = -1;
 
     InitRastPort(&rp);
     SetFont(&rp, font);
     lw = TextLength(&rp, (STRPTR)"Weather place", 13) + 12;
     bw = TextLength(&rp, (STRPTR)"Show/Hide", 9) + 20;
-    lvw = TextLength(&rp, (STRPTR)"[  ] Fast memory", 16) + 40;
+    lvw = TextLength(&rp, (STRPTR)"[  ] Fast memory (Gauges)", 25) + 30;
     iw = lvw + 8 + bw;
     if (lw + 160 > iw)
         iw = lw + 160;
     x0 = scr->WBorLeft + 8;
 
-    NewList(&slist);
     s_labels();
     g = CreateContext(&sglist);
     memset(&ng, 0, sizeof(ng));
@@ -1861,19 +2160,21 @@ static void open_settings(void)
     ng.ng_Flags = PLACETEXT_LEFT;
     ng.ng_TopEdge = y;
     ng.ng_GadgetText = (UBYTE *)"Look";
-    ng.ng_GadgetID = SG_STYLE;
-    g = CreateGadget(CYCLE_KIND, g, &ng, GTCY_Labels, (ULONG)styles, GTCY_Active, cfg.style, TAG_DONE);
-    ng.ng_TopEdge += bh + 4;
-    ng.ng_GadgetText = (UBYTE *)"Clock";
-    ng.ng_GadgetID = SG_CLOCK;
-    g = CreateGadget(CYCLE_KIND, g, &ng, GTCY_Labels, (ULONG)clocks, GTCY_Active, cfg.clock, TAG_DONE);
+    ng.ng_GadgetID = SG_LOOK;
+    g = g_look = CreateGadget(CYCLE_KIND, g, &ng, GTCY_Labels, (ULONG)lk_meter, GTCY_Active, 0,
+                              GA_Disabled, TRUE, TAG_DONE);
     ng.ng_TopEdge += bh + 4;
     ng.ng_Width = iw - lw - TextLength(&rp, (STRPTR)" 240", 4) - 4;
     ng.ng_GadgetText = (UBYTE *)"Width";
     ng.ng_GadgetID = SG_WIDTH;
-    g = g_width = CreateGadget(SLIDER_KIND, g, &ng, GTSL_Min, 70, GTSL_Max, 240, GTSL_Level, cfg.width,
-                               GTSL_LevelFormat, (ULONG)"%4ld", GTSL_MaxLevelLen, 4,
-                               GTSL_LevelPlace, PLACETEXT_RIGHT, GA_RelVerify, TRUE, TAG_DONE);
+    g = CreateGadget(SLIDER_KIND, g, &ng, GTSL_Min, 70, GTSL_Max, 240, GTSL_Level, W->width,
+                     GTSL_LevelFormat, (ULONG)"%4ld", GTSL_MaxLevelLen, 4,
+                     GTSL_LevelPlace, PLACETEXT_RIGHT, GA_RelVerify, TRUE, TAG_DONE);
+    ng.ng_TopEdge += bh + 4;
+    ng.ng_Width = bh;
+    ng.ng_GadgetText = (UBYTE *)"Auto-Hide";
+    ng.ng_GadgetID = SG_AUTOHIDE;
+    g = g_ah = CreateGadget(CHECKBOX_KIND, g, &ng, GTCB_Checked, W->autohide, GTCB_Scaled, TRUE, TAG_DONE);
     ng.ng_TopEdge += bh + 4;
     ng.ng_Width = iw - lw;
     ng.ng_GadgetText = (UBYTE *)"Weather place";
@@ -1884,10 +2185,6 @@ static void open_settings(void)
     ng.ng_GadgetText = (UBYTE *)"Fahrenheit";
     ng.ng_GadgetID = SG_FAHR;
     g = CreateGadget(CHECKBOX_KIND, g, &ng, GTCB_Checked, cfg.fahrenheit, GTCB_Scaled, TRUE, TAG_DONE);
-    ng.ng_TopEdge += bh + 4;
-    ng.ng_GadgetText = (UBYTE *)"Auto-Hide";
-    ng.ng_GadgetID = SG_AUTOHIDE;
-    g = CreateGadget(CHECKBOX_KIND, g, &ng, GTCB_Checked, cfg.autohide, GTCB_Scaled, TRUE, TAG_DONE);
 
     ng.ng_TopEdge += bh + 12;
     ng.ng_LeftEdge = x0;
@@ -1904,15 +2201,20 @@ static void open_settings(void)
     if (!g) {
         FreeGadgets(sglist);
         sglist = NULL;
+        sW = NULL;
         return;
     }
+    if (nwg > 1)
+        snprintf(stitle, sizeof(stitle), "ZorroMeter Settings: widget %ld", (long)(W - wgs) + 1);
+    else
+        strcpy(stitle, "ZorroMeter Settings");
     swin = OpenWindowTags(NULL,
         WA_PubScreen, (ULONG)scr,
         WA_Left, (scr->Width - iw - 16) / 2 > 0 ? (scr->Width - iw - 16) / 2 : 0,
         WA_Top, scr->BarHeight + 20,
         WA_Width, iw + 16 + scr->WBorLeft + scr->WBorRight,
         WA_Height, wh,
-        WA_Title, (ULONG)"ZorroMeter Settings",
+        WA_Title, (ULONG)stitle,
         WA_Gadgets, (ULONG)sglist,
         WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE, WA_Activate, TRUE,
         WA_SimpleRefresh, TRUE, WA_NewLookMenus, TRUE,
@@ -1922,38 +2224,57 @@ static void open_settings(void)
     if (!swin) {
         FreeGadgets(sglist);
         sglist = NULL;
+        sW = NULL;
         return;
     }
     GT_RefreshWindow(swin, NULL);
-    (void)k;
 }
 
-/* FALSE: the window is to close */
+static void s_cancel(void)
+{
+    struct Window *w = W->w_win;
+    BOOL c = W->w_collapsed;
+    int width = W->width;
+    WORD x = W->w_x, y = W->w_y;
+    *W = sback;
+    W->w_win = w;
+    W->w_collapsed = c;
+    W->w_x = x;
+    W->w_y = y;
+    W->width = width;
+    strcpy(cfg.place, sbplace);
+    cfg.fahrenheit = sbfahr;
+    if (width != sback.width)
+        set_width(sback.width);
+    sync_menu();
+    s_apply();
+}
+
+/* FALSE: the window is to close; W is the widget of the window */
 static BOOL settings_msg(struct IntuiMessage *m)
 {
     struct Gadget *g = (struct Gadget *)m->IAddress;
     UWORD code = m->Code;
-    ULONG cl = m->Class;
     BOOL keep = TRUE;
     UBYTE t;
+    int it;
 
-    switch (cl) {
-    case IDCMP_REFRESHWINDOW:
-        GT_BeginRefresh(swin);
-        GT_EndRefresh(swin, TRUE);
-        break;
+    switch (m->Class) {
     case IDCMP_CLOSEWINDOW:
-        code = 0;
-        goto cancel;
+        s_cancel();
+        return FALSE;
     case IDCMP_VANILLAKEY:
-        if (code == 27)
-            goto cancel;
+        if (code == 27) {
+            s_cancel();
+            return FALSE;
+        }
         break;
     case IDCMP_MOUSEMOVE:
     case IDCMP_GADGETUP:
         switch (g->GadgetID) {
         case SG_LIST:
             ssel = code;
+            s_look();
             break;
         case SG_UP:
             if (ssel > 0) {
@@ -1978,21 +2299,20 @@ static BOOL settings_msg(struct IntuiMessage *m)
                 s_apply();
             }
             break;
-        case SG_STYLE:
-            cfg.style = code;
-            sync_menu();
-            s_apply();
-            break;
-        case SG_CLOCK:
-            cfg.clock = code;
-            s_apply();
+        case SG_LOOK:
+            if (ssel >= 0) {
+                it = order[ssel];
+                W->style[it] = code;
+                s_labels();
+                s_apply();
+            }
             break;
         case SG_WIDTH:
             set_width(code);
             break;
         case SG_PLACE:
             strncpy(cfg.place, (char *)((struct StringInfo *)g->SpecialInfo)->Buffer, sizeof(cfg.place) - 1);
-            if (cfg.place[0])
+            if (cfg.place[0] && !anyshow(IT_WEATHER))
                 shown[IT_WEATHER] = TRUE;
             s_labels();
             s_apply();
@@ -2002,12 +2322,12 @@ static BOOL settings_msg(struct IntuiMessage *m)
             s_apply();
             break;
         case SG_AUTOHIDE:
-            cfg.autohide = (g->Flags & GFLG_SELECTED) != 0;
+            W->autohide = (g->Flags & GFLG_SELECTED) != 0;
             sync_menu();
             if (widget && win) {
-                if (cfg.autohide && win->LeftEdge + win->Width != scr->Width)
+                if (W->autohide && win->LeftEdge + win->Width != scr->Width)
                     MoveWindow(win, scr->Width - win->Width - win->LeftEdge, 0);
-                else if (!cfg.autohide && collapsed)
+                else if (!W->autohide && collapsed)
                     slide(TRUE);
             }
             break;
@@ -2020,18 +2340,7 @@ static BOOL settings_msg(struct IntuiMessage *m)
             keep = FALSE;
             break;
         case SG_CANCEL:
-        cancel:
-            memcpy(order, sback.order, sizeof(order));
-            memcpy(shown, sback.shown, sizeof(shown));
-            cfg.style = sback.style;
-            cfg.clock = sback.clock;
-            cfg.autohide = sback.autohide;
-            cfg.fahrenheit = sback.fahrenheit;
-            strcpy(cfg.place, sback.place);
-            if (cfg.width != sback.width)
-                set_width(sback.width);
-            sync_menu();
-            s_apply();
+            s_cancel();
             keep = FALSE;
             break;
         }
@@ -2048,13 +2357,14 @@ static void apply_tt(const char *k, const char *v)
     if (!Stricmp((STRPTR)k, (STRPTR)"CPU")) shown[IT_CPU] = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"NET")) shown[IT_NET] = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"DISKS")) shown[IT_DISKS] = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
-    else if (!Stricmp((STRPTR)k, (STRPTR)"WIDTH")) { int w = atoi(v); if (w >= 60 && w <= 600) cfg.width = w; }
+    else if (!Stricmp((STRPTR)k, (STRPTR)"WIDTH")) { int w = atoi(v); if (w >= 60 && w <= 600) W->width = w; }
     else if (!Stricmp((STRPTR)k, (STRPTR)"STYLE"))
-        cfg.style = !Stricmp((STRPTR)v, (STRPTR)"GAUGES") ? STYLE_GAUGES :
-                    !Stricmp((STRPTR)v, (STRPTR)"GRAPHS") ? STYLE_GRAPHS : STYLE_BARS;
-    else if (!Stricmp((STRPTR)k, (STRPTR)"AUTOHIDE")) cfg.autohide = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
+        set_all_styles(!Stricmp((STRPTR)v, (STRPTR)"GAUGES") ? STYLE_GAUGES :
+                       !Stricmp((STRPTR)v, (STRPTR)"GRAPHS") ? STYLE_GRAPHS :
+                       !Stricmp((STRPTR)v, (STRPTR)"RINGS") ? STYLE_RINGS : STYLE_BARS);
+    else if (!Stricmp((STRPTR)k, (STRPTR)"AUTOHIDE")) W->autohide = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"ORDER")) parse_order(v);
-    else if (!Stricmp((STRPTR)k, (STRPTR)"CLOCK")) cfg.clock = !Stricmp((STRPTR)v, (STRPTR)"ANALOG");
+    else if (!Stricmp((STRPTR)k, (STRPTR)"CLOCK")) W->style[IT_CLOCK] = !Stricmp((STRPTR)v, (STRPTR)"ANALOG");
     else if (!Stricmp((STRPTR)k, (STRPTR)"TEMP")) cfg.fahrenheit = !Stricmp((STRPTR)v, (STRPTR)"F");
     else if (!Stricmp((STRPTR)k, (STRPTR)"WEATHER")) {
         strncpy(cfg.place, v, sizeof(cfg.place) - 1);
@@ -2109,27 +2419,69 @@ static void read_args(void)
 }
 
 /* the settings, kept in ENVARC:ZorroMeter.prefs:
- * "3 x y style autohide width clock fahrenheit ORDER |place";
- * what is set from ZorroMeter itself wins over the tool types */
+ * "4 fahrenheit widgets |place|x y width autohide ORDER STYLES;..."
+ * (STYLES: a digit for each meter, in KWCHFDN order); what is set from
+ * ZorroMeter itself wins over the tool types */
 static void load_pos(void)
 {
-    char buf[160];
-    if (GetVar((STRPTR)"ZorroMeter.prefs", (STRPTR)buf, sizeof(buf), GVF_GLOBAL_ONLY) > 0) {
-        long v, x, y, st, ah, w, ck, fa;
-        char o[16];
-        int n = sscanf(buf, "%ld %ld %ld %ld %ld %ld %ld %ld %15s", &v, &x, &y, &st, &ah, &w, &ck, &fa, o);
-        if ((v == 2 && n >= 5) || (v == 3 && n == 9)) {
+    char buf[640];
+    long v;
+    if (GetVar((STRPTR)"ZorroMeter.prefs", (STRPTR)buf, sizeof(buf), GVF_GLOBAL_ONLY) <= 0 ||
+        sscanf(buf, "%ld", &v) != 1)
+        return;
+    W = &wgs[0];
+    if (v == 4) {
+        long fa, n;
+        char *p1 = strchr(buf, '|'), *p2 = p1 ? strchr(p1 + 1, '|') : NULL, *p;
+        int l;
+        if (sscanf(buf, "%ld %ld %ld", &v, &fa, &n) != 3 || !p2)
+            return;
+        cfg.fahrenheit = fa != 0;
+        l = p2 - p1 - 1 < (int)sizeof(cfg.place) - 1 ? p2 - p1 - 1 : (int)sizeof(cfg.place) - 1;
+        memcpy(cfg.place, p1 + 1, l);
+        cfg.place[l] = 0;
+        nwg = 0;
+        for (p = p2 + 1; p && *p && nwg < MAXWG; ) {
+            long x, y, w, ah;
+            char o[16], st[16];
+            int k;
+            if (sscanf(p, "%ld %ld %ld %ld %15s %15s", &x, &y, &w, &ah, o, st) != 6)
+                break;
+            W = &wgs[nwg];
+            init_widget(W);
             savex = x;
             savey = y;
-            if (st >= STYLE_BARS && st <= STYLE_GRAPHS)
-                cfg.style = st;
-            cfg.autohide = ah != 0;
+            if (w >= 70 && w <= 240)
+                W->width = w;
+            W->autohide = ah != 0;
+            parse_order(o);
+            for (k = 0; k < NIT && st[k]; k++)
+                if (st[k] >= '0' && st[k] <= '3')
+                    W->style[k] = st[k] - '0';
+            nwg++;
+            if ((p = strchr(p, ';')))
+                p++;
         }
+        if (!nwg) {
+            init_widget(&wgs[0]);
+            nwg = 1;
+        }
+    } else if (v == 2 || v == 3) {
+        long x, y, st, ah, w, ck, fa;
+        char o[16];
+        int n = sscanf(buf, "%ld %ld %ld %ld %ld %ld %ld %ld %15s", &v, &x, &y, &st, &ah, &w, &ck, &fa, o);
+        if (n < 5)
+            return;
+        savex = x;
+        savey = y;
+        if (st >= STYLE_BARS && st <= STYLE_GRAPHS)
+            set_all_styles(st);
+        W->autohide = ah != 0;
         if (v == 3 && n == 9) {
             char *p = strchr(buf, '|');
             if (w >= 70 && w <= 240)
-                cfg.width = w;
-            cfg.clock = ck == 1;
+                W->width = w;
+            W->style[IT_CLOCK] = ck == 1;
             cfg.fahrenheit = fa != 0;
             parse_order(o);
             if (p) {
@@ -2140,17 +2492,30 @@ static void load_pos(void)
             }
         }
     }
+    W = &wgs[0];
 }
 
 static void save_pos(void)
 {
-    char buf[160], o[NIT + 1];
-    if (!win)
+    char buf[640], o[NIT + 1], st[NIT + 1];
+    struct Widget *sv = W;
+    int i, k, n;
+    if (!scr)
         return;
-    order_string(o);
-    snprintf(buf, sizeof(buf), "3 %ld %ld %ld %ld %ld %ld %ld %s |%s",
-             (long)(collapsed ? scr->Width - cfg.width : win->LeftEdge), (long)win->TopEdge, (long)cfg.style,
-             (long)cfg.autohide, (long)cfg.width, (long)cfg.clock, (long)cfg.fahrenheit, o, cfg.place);
+    n = snprintf(buf, sizeof(buf), "4 %ld %ld |%s|", (long)cfg.fahrenheit, (long)nwg, cfg.place);
+    for (i = 0; i < nwg && n < (int)sizeof(buf) - 60; i++) {
+        long x, y;
+        W = &wgs[i];
+        order_string(o);
+        for (k = 0; k < NIT; k++)
+            st[k] = '0' + W->style[k];
+        st[NIT] = 0;
+        x = win ? (collapsed ? scr->Width - W->width : win->LeftEdge) : savex;
+        y = win ? win->TopEdge : savey;
+        n += snprintf(buf + n, sizeof(buf) - n, "%s%ld %ld %ld %ld %s %s", i ? ";" : "", x, y,
+                      (long)W->width, (long)W->autohide, o, st);
+    }
+    W = sv;
     SetVar((STRPTR)"ZorroMeter.prefs", (STRPTR)buf, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
 }
 
@@ -2161,9 +2526,9 @@ int main(int argc, char **argv)
     struct MsgPort *tport;
     struct timerequest *treq;
     struct timeval last, now;
-    BOOL run = TRUE, dragging = FALSE;
-    WORD dx = 0, dy = 0;
+    BOOL run = TRUE;
     ULONG ticks = 0, acc = 0;
+    int i;
 
     TR("main");
     maintask = FindTask(NULL);
@@ -2171,27 +2536,27 @@ int main(int argc, char **argv)
         /* already running: nothing to do */
         return 0;
     }
+    init_widget(&wgs[0]);
+    nwg = 1;
+    W = &wgs[0];
     if (argc == 0)
         read_tooltypes((struct WBStartup *)argv);
     else
         read_args();
     load_pos();
+    W = &wgs[0];
 
     TR("args");
     if (!(scr = LockPubScreen(NULL)))
         return 20;
-    TR("screen");
     dri = GetScreenDrawInfo(scr);
-    TR("dri");
     if (!(font = OpenFont(scr->Font)))
         font = GfxBase->DefaultFont, ownfont = FALSE;
-    TR("font");
     fh = font->tf_YSize;
     fb = font->tf_Baseline;
     InitRastPort(&mrp);
     SetFont(&mrp, font);
     get_pens();
-    TR("pens");
     menus = make_menus();
 
     TR("menus");
@@ -2211,31 +2576,25 @@ int main(int argc, char **argv)
             named->mp_Node.ln_Pri = -128;
             AddPort(named);
         }
-        TR("start");
-        if (shown[IT_CPU])
+        if (anyshow(IT_CPU))
             cpu_start();
         wsig = AllocSignal(-1);
-        TR("cpu done");
-        if (shown[IT_DISKS])
+        if (anyshow(IT_DISKS))
             read_disks();
-        TR("disks");
-        if (shown[IT_NET])
+        if (anyshow(IT_NET))
             read_net(0, TRUE);
-        TR("net");
 
         /* at startup the Zorro desktop may still be coming: wait for it
          * a little, so that we do not end up behind it */
         if (cfg.mode == 0 && !zorro_desktop() && FindPort((STRPTR)"ZORRO")) {
-            int i;
             for (i = 0; i < 20 && !zorro_desktop(); i++)
                 Delay(25);
         }
         TR("before open");
-
-        if (!open_win())
+        if (!open_all())
             run = FALSE;
-
         TR("opened");
+
         GetSysTime(&last);
         treq->tr_node.io_Command = TR_ADDREQUEST;
         treq->tr_time.tv_secs = 0;
@@ -2243,19 +2602,27 @@ int main(int argc, char **argv)
         SendIO((struct IORequest *)treq);
 
         while (run) {
-            ULONG sig = Wait((1UL << tport->mp_SigBit) | (win ? 1UL << win->UserPort->mp_SigBit : 0) |
-                             (swin ? 1UL << swin->UserPort->mp_SigBit : 0) |
-                             (wsig >= 0 ? 1UL << wsig : 0) | SIGBREAKF_CTRL_C);
+            ULONG mask = (1UL << tport->mp_SigBit) | (swin ? 1UL << swin->UserPort->mp_SigBit : 0) |
+                         (wsig >= 0 ? 1UL << wsig : 0) | SIGBREAKF_CTRL_C, sig;
+            BOOL changed = FALSE;
+            for (i = 0; i < nwg; i++)
+                if (wgs[i].w_win)
+                    mask |= 1UL << wgs[i].w_win->UserPort->mp_SigBit;
+            sig = Wait(mask);
             if (sig & SIGBREAKF_CTRL_C)
                 break;
             if (wsig >= 0 && (sig & (1UL << wsig))) {
                 weather_done();
-                fit();
-                if (!collapsed)
-                    draw();
+                for (i = 0; i < nwg; i++) {
+                    W = &wgs[i];
+                    fit();
+                    if (!collapsed)
+                        draw();
+                }
             }
             if (swin) {
                 struct IntuiMessage *m;
+                W = sW;
                 while (swin && (m = GT_GetIMsg(swin->UserPort))) {
                     struct IntuiMessage cp = *m;
                     if (cp.Class == IDCMP_REFRESHWINDOW) {
@@ -2265,6 +2632,7 @@ int main(int argc, char **argv)
                         continue;
                     }
                     GT_ReplyIMsg(m);
+                    W = sW;
                     if (!settings_msg(&cp))
                         close_settings();
                 }
@@ -2276,13 +2644,14 @@ int main(int argc, char **argv)
                 acc += (now.tv_secs - last.tv_secs) * 1000000 + now.tv_micro - last.tv_micro;
                 last = now;
                 if (acc >= 1000000 - TICK_US / 2) {
+                    BOOL busy = FALSE;
                     /* once a second: the meters */
                     dt = acc;
                     acc = 0;
                     ticks++;
                     if (idletask)
                         cpu_sample(dt);
-                    if (shown[IT_WEATHER] && cfg.place[0] && !wproc &&
+                    if (anyshow(IT_WEATHER) && cfg.place[0] && !wproc &&
                         (ticks == 1 || ticks % 1200 == 0 || (!wx.ok && ticks % 120 == 0)))
                         weather_fetch();
                     {
@@ -2291,35 +2660,44 @@ int main(int argc, char **argv)
                         if (ct) hpush(&hchip, (ULONG)((double)(ct - cf) * 100 / ct));
                         if (ft) hpush(&hfast, (ULONG)((double)(ft - ff) * 100 / ft));
                     }
-                    if (shown[IT_DISKS] && ticks % 10 == 0)
+                    if (anyshow(IT_DISKS) && ticks % 10 == 0)
                         read_disks();
-                    if (shown[IT_NET])
+                    if (anyshow(IT_NET))
                         read_net(dt, ticks % 5 == 0);
-                    /* the Zorro desktop came or went: widget or window */
-                    if (cfg.mode == 0 && win && !dragging) {
-                        BOOL d = zorro_desktop() != NULL;
-                        if (d != widget) {
-                            close_win();
-                            savex = savey = -1;
-                            if (!open_win())
-                                break;
-                        } else if (widget && hidden_by_desktop())
-                            WindowToFront(win);
+                    for (i = 0; i < nwg; i++)
+                        if (wgs[i].dragging)
+                            busy = TRUE;
+                    /* the Zorro desktop came or went: widgets or windows */
+                    if (cfg.mode == 0 && !busy && (zorro_desktop() != NULL) != widget) {
+                        close_all();
+                        if (!open_all())
+                            break;
                     }
-                    fit();
-                    if (!collapsed)
-                        draw();
+                    for (i = 0; i < nwg; i++) {
+                        W = &wgs[i];
+                        if (!win)
+                            continue;
+                        if (widget && hidden_by_desktop())
+                            WindowToFront(win);
+                        fit();
+                        if (!collapsed)
+                            draw();
+                    }
                 }
-                if (win && widget && cfg.autohide && !dragging)
-                    hover();
+                for (i = 0; i < nwg; i++) {
+                    W = &wgs[i];
+                    if (win && widget && W->autohide && !W->dragging)
+                        hover();
+                }
                 treq->tr_node.io_Command = TR_ADDREQUEST;
                 treq->tr_time.tv_secs = 0;
                 treq->tr_time.tv_micro = TICK_US;
                 SendIO((struct IORequest *)treq);
             }
-            if (win) {
+            for (i = 0; i < nwg && run && !changed; i++) {
                 struct IntuiMessage *m;
-                while (win && (m = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+                W = &wgs[i];
+                while (!changed && win && (m = (struct IntuiMessage *)GetMsg(win->UserPort))) {
                     ULONG cl = m->Class;
                     UWORD code = m->Code;
                     WORD mx = m->MouseX, my = m->MouseY;
@@ -2332,6 +2710,9 @@ int main(int argc, char **argv)
                         if (code == 27 || code == 'q')
                             run = FALSE;
                         break;
+                    case IDCMP_ACTIVEWINDOW:
+                        sync_menu();        /* the menu shows this widget's Auto-Hide */
+                        break;
                     case IDCMP_REFRESHWINDOW:
                         BeginRefresh(win);
                         EndRefresh(win, TRUE);
@@ -2342,11 +2723,11 @@ int main(int argc, char **argv)
                         break;
                     case IDCMP_MOUSEBUTTONS:
                         if (widget && code == SELECTDOWN) {
-                            dragging = TRUE;
-                            dx = mx;
-                            dy = my;
-                        } else if (code == SELECTUP && dragging) {
-                            dragging = FALSE;
+                            W->dragging = TRUE;
+                            W->dx = mx;
+                            W->dy = my;
+                        } else if (code == SELECTUP && W->dragging) {
+                            W->dragging = FALSE;
                             /* near the right edge: docked again */
                             if (win->LeftEdge + win->Width > scr->Width - 16 &&
                                 win->LeftEdge + win->Width != scr->Width)
@@ -2356,9 +2737,9 @@ int main(int argc, char **argv)
                             save_pos();
                         break;
                     case IDCMP_MOUSEMOVE:
-                        if (dragging) {
-                            WORD nx = win->LeftEdge + mx - dx, ny = win->TopEdge + my - dy;
-                            if (cfg.autohide)
+                        if (W->dragging) {
+                            WORD nx = win->LeftEdge + mx - W->dx, ny = win->TopEdge + my - W->dy;
+                            if (W->autohide)
                                 nx = win->LeftEdge;     /* stays at the edge */
                             if (nx < 0) nx = 0;
                             if (ny < scr->BarHeight + 1) ny = scr->BarHeight + 1;
@@ -2369,29 +2750,39 @@ int main(int argc, char **argv)
                         break;
                     case IDCMP_MENUPICK: {
                         UWORD mc = code;
-                        while (mc != MENUNULL && win) {
+                        while (mc != MENUNULL && win && !changed) {
                             struct MenuItem *it = ItemAddress(menus, mc);
                             LONG id = it ? (LONG)ITEMNUM(mc) : -1;
-                            if (id >= MI_BARS && id <= MI_GRAPHS) {
-                                cfg.style = id;
+                            UWORD sub = SUBNUM(mc);
+                            mc = it ? it->NextSelect : MENUNULL;
+                            if (id >= MI_BARS && id <= MI_RINGS) {
+                                set_all_styles(id - MI_BARS);
+                                if (swin && sW == W)
+                                    s_labels();
                                 fit();
                                 draw();
                                 save_pos();
                             } else if (id == MI_AUTOHIDE) {
-                                cfg.autohide = (it->Flags & CHECKED) != 0;
+                                W->autohide = (it->Flags & CHECKED) != 0;
                                 if (widget) {
-                                    if (cfg.autohide && win->LeftEdge + win->Width != scr->Width)
+                                    if (W->autohide && win->LeftEdge + win->Width != scr->Width)
                                         MoveWindow(win, scr->Width - win->Width - win->LeftEdge, 0);
-                                    else if (!cfg.autohide && collapsed)
+                                    else if (!W->autohide && collapsed)
                                         slide(TRUE);
                                 }
                                 save_pos();
-                            } else if (id == MI_SETTINGS) open_settings();
-                            else if (id == MI_ONLINE) net_command(TRUE);
+                            } else if (id == MI_SETTINGS)
+                                open_settings();
+                            else if (id == MI_NEWW) {
+                                new_widget(sub == NOSUB || sub == 0 ? -1 : (int)sub - 1);
+                                changed = TRUE;
+                            } else if (id == MI_REMW) {
+                                if (remove_widget())
+                                    changed = TRUE;
+                            } else if (id == MI_ONLINE) net_command(TRUE);
                             else if (id == MI_OFFLINE) net_command(FALSE);
                             else if (id == MI_ABOUT) about();
                             else if (id == MI_QUIT) run = FALSE;
-                            mc = it ? it->NextSelect : MENUNULL;
                         }
                         break;
                     }
@@ -2402,10 +2793,9 @@ int main(int argc, char **argv)
         if (!CheckIO((struct IORequest *)treq))
             AbortIO((struct IORequest *)treq);
         WaitIO((struct IORequest *)treq);
-        if (win && !widget)
-            save_pos();
         close_settings();
-        close_win();
+        save_pos();
+        close_all();
         cpu_stop();
         weather_stop();
         if (wsig >= 0)
