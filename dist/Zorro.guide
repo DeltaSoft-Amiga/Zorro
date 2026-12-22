@@ -269,6 +269,7 @@ Port: ZORRO
   SELECTED INDEX/N,PANE/N
                       returns how many are selected, or with INDEX
                       the full path of that one (from 1)
+  WALLPAPER FILE/A    uses a picture as the wallpaper
 
 Commands work on the window used last.
   QUIT
