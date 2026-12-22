@@ -150,10 +150,12 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Close Tab  Ctrl+W", 0, 0, 0, (APTR)CMD_CLOSETAB },
     {  NM_ITEM, (STRPTR)"Open",              0, 0, 0, (APTR)CMD_OPEN },
     {  NM_ITEM, (STRPTR)"Open with Workbench  Shift+Enter", 0, 0, 0, (APTR)CMD_OPENWB },
+    {  NM_ITEM, (STRPTR)"Open With...",      0, 0, 0, (APTR)CMD_OPENWITH },
     {  NM_ITEM, (STRPTR)"Leave Out on Desktop", 0, 0, 0, (APTR)CMD_LEAVEOUT },
     {  NM_ITEM, (STRPTR)"Information...  Alt+Enter", 0, 0, 0, (APTR)CMD_INFO },
     {  NM_ITEM, (STRPTR)"Open Location...", (STRPTR)"L", 0, 0, (APTR)CMD_LOCATION },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Edit Open With Rules...", 0, 0, 0, (APTR)CMD_EDITOPENWITH },
     {  NM_ITEM, (STRPTR)"Manual...  Help",    0, 0, 0, (APTR)CMD_HELP },
     {  NM_ITEM, (STRPTR)"Requirements...",    0, 0, 0, (APTR)CMD_REQS },
     {  NM_ITEM, (STRPTR)"About Zorro...",    0, 0, 0, (APTR)CMD_ABOUT },
@@ -1168,6 +1170,7 @@ void gui_close(void)
     if (tabclose)
         DisposeObject(tabclose);
     tabclose = NULL;
+    openwith_free();
     if (ioreq.io_Device)
         CloseDevice((struct IORequest *)&ioreq);
     ioreq.io_Device = NULL;
@@ -1446,6 +1449,8 @@ BOOL gui_command(ULONG cmd)
             return gui_hide();
         break;
     case CMD_FIND:       filter_open(p); break;
+    case CMD_OPENWITH:   openwith_pick(p); break;
+    case CMD_EDITOPENWITH: openwith_edit(); break;
     case CMD_NEXTTAB:    tab_cycle(p, 1); break;
     case CMD_PREVTAB:    tab_cycle(p, -1); break;
     case CMD_SELALL:     pane_select_all(p, TRUE); gui_update_status(); break;
@@ -1897,7 +1902,8 @@ static void rmb_track(void)
     Permit();
 }
 
-enum { CX_NEWWIN = 0x7000, CX_OTHERPANE, CX_SHELL, CX_NEWTAB, CX_REVEAL,
+enum { CX_OW0 = 0x6f00, CX_OWHERE0 = 0x6f40,
+       CX_NEWWIN = 0x7000, CX_OTHERPANE, CX_SHELL, CX_NEWTAB, CX_REVEAL,
        CX_PL_OPEN, CX_PL_PASTE, CX_PL_INFO, CX_PL_FORMAT,
        CX_PL_ADDBM, CX_PL_RMBM, CX_PL_UP, CX_PL_DOWN, CX_PL_RELOAD };
 
@@ -1964,6 +1970,19 @@ static void context_menu(Pane *p)
                 ADD("Open in Other Pane", NULL, CX_OTHERPANE, nsel == 1 ? 0 : CTX_OFF);
         } else
             ADD("Open with Workbench", "Shift+Return", CMD_OPENWB, local ? 0 : CTX_OFF);
+        {
+            /* Open With rules and your own items for what is selected */
+            const char *ow[OPENWITH_MAX];
+            int k, m = openwith_items(p, FALSE, ow, OPENWITH_MAX);
+            if (!dir || m) {
+                SEP();
+                for (k = 0; k < m; k++)
+                    ADD(ow[k], NULL, CX_OW0 + k, 0);
+                if (!dir)
+                    ADD("Open With...", NULL, CMD_OPENWITH,
+                        p->rem || p->arc || p->virt == VIRT_DEVICES ? CTX_OFF : 0);
+            }
+        }
         SEP();
         ADD("Cut", "Ctrl+X", CMD_CUT, p->virt || p->arc ? CTX_OFF : 0);
         ADD("Copy", "Ctrl+C", CMD_COPY, p->virt == VIRT_DEVICES ? CTX_OFF : 0);
@@ -2007,12 +2026,24 @@ static void context_menu(Pane *p)
         ADD("Sort by Type", NULL, CMD_SORT_TYPE, p->sortby == SORT_TYPE ? CTX_CHECKED : CTX_CHECKABLE);
         ADD("Sort by Date", NULL, CMD_SORT_DATE, p->sortby == SORT_DATE ? CTX_CHECKED : CTX_CHECKABLE);
         if (local) {
+            const char *ow[OPENWITH_MAX];
+            int k, m = openwith_items(p, TRUE, ow, OPENWITH_MAX);
             SEP();
             ADD("Open Shell Here", NULL, CX_SHELL, 0);
+            for (k = 0; k < m; k++)
+                ADD(ow[k], NULL, CX_OWHERE0 + k, 0);
         }
     }
 
     cmd = ctxmenu_run(zwin, zscr->MouseX, zscr->MouseY, it, n);
+    if (cmd >= CX_OW0 && cmd < CX_OW0 + OPENWITH_MAX) {
+        openwith_run(p, cmd - CX_OW0, FALSE);
+        return;
+    }
+    if (cmd >= CX_OWHERE0 && cmd < CX_OWHERE0 + OPENWITH_MAX) {
+        openwith_run(p, cmd - CX_OWHERE0, TRUE);
+        return;
+    }
     switch (cmd) {
     case 0:
         break;
