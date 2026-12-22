@@ -277,3 +277,10 @@
 - `src/wallpaper.c`: «Set as Wallpaper» σε εικόνες (παράθυρα και επιφάνεια), «Change Wallpaper…» στην επιφάνεια, ARexx `WALLPAPER FILE`. Γράφει μόνο το κομμάτι WBP_ROOT του WBPattern.prefs και κρατά τα υπόλοιπα. Ελέγχει πρώτα ότι υπάρχει picture DataType.
 - `src/session.c`: Project > Reopen Windows at Start (κλειστό στην αρχή). Γράφει το ENVARC:Zorro/Session 5-10 s αφού σταματήσουν οι αλλαγές, πρώτα σε Session.new και μετά μετονομασία. Δοκιμάστηκε με απότομο σβήσιμο, δίσκο που λείπει, split, καρτέλες, και στον απλό A1200 640×256.
 - Το window.class ανοίγει το παράθυρο 9 γραμμές ψηλότερο από το WA_Height, οπότε ψήλωνε σε κάθε άνοιγμα. Διορθώθηκε στο gui_new_window.
+
+## Μαζική μετονομασία, έκδοση 1.0 (23.12.2026)
+
+- `src/rename.c`: F2 με πολλά επιλεγμένα. `*` παλιό όνομα, `###` αρίθμηση, Find/Replace, προεπισκόπηση, έλεγχος πριν αλλάξει κάτι, επιστροφή στα παλιά ονόματα αν αποτύχει κάτι. Ονόματα που αλλάζουν μεταξύ τους περνούν από προσωρινά. 300 αρχεία σε 5 s στον A1200. Δοκιμή σε server δεν έγινε.
+- **Προσοχή:** `GA_TabCycle` σε string gadgets μέσα σε φωλιασμένα layouts πάγωνε όλη την Amiga με το Tab. Το `rename.c` το κάνει με `STRINGA_EditHook` (`SGA_END`) και `ActivateLayoutGadget`.
+- Σε φρέσκο 3.2 το Workbench τρέχει σε παράθυρο, που σκέπαζε την επιφάνεια (βρέθηκε με τον Installer σε αντίγραφο του Zorro-Clean). Το `wb_check` στο desktop.c στέλνει `MENU WINDOW root INVOKE WORKBENCH.BACKDROP` στη θύρα WORKBENCH, και το `wb_restore` το επαναφέρει στο κλείσιμο.
+- Το πακέτο και ο Installer έχουν πια και το ZorroMeter.

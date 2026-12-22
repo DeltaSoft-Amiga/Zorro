@@ -43,6 +43,9 @@
 #include <proto/icon.h>
 #include <proto/wb.h>
 #include <proto/utility.h>
+#include <proto/rexxsyslib.h>
+#include <rexx/storage.h>
+#include <rexx/rxslib.h>
 #include <clib/alib_protos.h>
 #include <string.h>
 #include <stdio.h>
@@ -1524,6 +1527,122 @@ static void check_prefs(void)
 /* ------------------------------------------------------------------ */
 /* public                                                              */
 
+/* ---- Workbench in a window ----
+ * On a new 3.2 Workbench's main window is an ordinary one and would lie
+ * over the desktop. Its own menu item Backdrop, asked for through its
+ * ARexx port, puts it behind; when the desktop closes it goes back. The
+ * item is a switch, so the windows are looked at first. */
+struct RxsLib *RexxSysBase;
+static struct MsgPort *wbport;
+static struct RexxMsg *wbmsg;
+static BOOL wbswitched;
+static WORD wbtries, wbwait;
+
+/* is there a window of Workbench's own, and none of them a backdrop? */
+static BOOL wb_windowed(void)
+{
+    struct Task *wb = FindTask((STRPTR)"Workbench");
+    struct Window *w;
+    BOOL any = FALSE, back = FALSE;
+    ULONG lock;
+    if (!wb)
+        return FALSE;
+    lock = LockIBase(0);
+    for (w = zscr->FirstWindow; w; w = w->NextWindow)
+        if (w->UserPort && w->UserPort->mp_SigTask == wb) {
+            any = TRUE;
+            if (w->Flags & WFLG_BACKDROP)
+                back = TRUE;
+        }
+    UnlockIBase(lock);
+    return any && !back;
+}
+
+/* the answer to wb_backdrop, if it has come */
+static void wb_answer(void)
+{
+    if (wbmsg && GetMsg(wbport)) {
+        DBG("workbench backdrop: %ld", (long)wbmsg->rm_Result1);
+        if (wbmsg->rm_Result1 == 0)
+            wbswitched = !wbswitched;
+        /* its new window took the menus: ours again */
+        if (zdesk && wbmsg->rm_Result1 == 0) {
+            WindowToFront(zdesk);
+            ActivateWindow(zdesk);
+        }
+        DeleteArgstring((UBYTE *)wbmsg->rm_Args[0]);
+        wbmsg->rm_Args[0] = NULL;
+        DeleteRexxMsg(wbmsg);
+        wbmsg = NULL;
+    }
+}
+
+static void wb_backdrop(void)
+{
+    static const char cmd[] = "MENU WINDOW root INVOKE WORKBENCH.BACKDROP";
+    struct MsgPort *p;
+    if (wbmsg)
+        return;
+    if (!RexxSysBase && !(RexxSysBase = (struct RxsLib *)OpenLibrary((STRPTR)"rexxsyslib.library", 36)))
+        return;
+    if (!wbport && !(wbport = CreateMsgPort()))
+        return;
+    if (!(wbmsg = CreateRexxMsg(wbport, NULL, NULL)))
+        return;
+    if ((wbmsg->rm_Args[0] = (STRPTR)CreateArgstring((STRPTR)cmd, sizeof(cmd) - 1))) {
+        wbmsg->rm_Action = RXCOMM;
+        Forbid();
+        if ((p = FindPort((STRPTR)"WORKBENCH")))
+            PutMsg(p, (struct Message *)wbmsg);
+        Permit();
+        if (p)
+            return;
+        DeleteArgstring((UBYTE *)wbmsg->rm_Args[0]);
+        wbmsg->rm_Args[0] = NULL;
+    }
+    DeleteRexxMsg(wbmsg);
+    wbmsg = NULL;
+}
+
+/* every tick; Workbench opens its window some time after we start */
+static void wb_check(void)
+{
+    wb_answer();
+    if (wbmsg || wbtries >= 5 || !wb_windowed()) {
+        wbwait = 0;
+        return;
+    }
+    if (++wbwait < 2)                   /* not while it is just changing */
+        return;
+    wbwait = 0;
+    wbtries++;
+    wb_backdrop();
+}
+
+/* the desktop closes: Workbench's window as it was */
+static void wb_restore(void)
+{
+    if (wbmsg) {
+        WaitPort(wbport);
+        wb_answer();
+    }
+    if (wbswitched && !wb_windowed()) {
+        wb_backdrop();
+        if (wbmsg) {
+            WaitPort(wbport);
+            wb_answer();
+        }
+    }
+    wbswitched = FALSE;
+    wbtries = wbwait = 0;
+    if (wbport)
+        DeleteMsgPort(wbport);
+    wbport = NULL;
+    if (RexxSysBase)
+        CloseLibrary((struct Library *)RexxSysBase);
+    RexxSysBase = NULL;
+}
+
 BOOL desktop_open(void)
 {
     if (zdesk)
@@ -1569,6 +1688,7 @@ void desktop_close(void)
     ClearMenuStrip(zdesk);
     CloseWindow(zdesk);
     zdesk = NULL;
+    wb_restore();
     if (dmenus) FreeMenus(dmenus);
     if (dvi) FreeVisualInfo(dvi);
     if (dynmenu) FreeVec(dynmenu);
@@ -1642,6 +1762,7 @@ void desktop_tick(void)
         DBG("desktop: back to front");
         WindowToFront(zdesk);
     }
+    wb_check();
     check_prefs();
 }
 

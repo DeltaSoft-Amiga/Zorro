@@ -2025,7 +2025,7 @@ static void context_menu(Pane *p)
             ADD("Move to Other Pane", "Shift+F6", CMD_MOVE_OTHER, p->virt || p->arc ? CTX_OFF : 0);
         }
         SEP();
-        ADD("Rename...", "F2", CMD_RENAME, nsel == 1 && !p->virt && !p->arc ? 0 : CTX_OFF);
+        ADD("Rename...", "F2", CMD_RENAME, !p->virt && !p->arc ? 0 : CTX_OFF);
         ADD("Move to Trash", "Del", CMD_TRASH, local ? 0 : CTX_OFF);
         ADD("Delete...", "Shift+Del", CMD_DELETE, p->virt || p->arc ? CTX_OFF : 0);
         SEP();

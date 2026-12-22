@@ -1,4 +1,4 @@
-; $VER: Install-Zorro 0.9 (22.12.2026)
+; $VER: Install-Zorro 1.0 (23.12.2026)
 ; Installer script for Zorro, a file manager for AmigaOS 3.2+
 
 (set @app-name "Zorro")
@@ -6,7 +6,7 @@
 (if (< (/ (getversion "intuition.library" (resident)) 65536) 47)
     (abort "Zorro needs AmigaOS 3.2 or newer."))
 
-(welcome "Welcome to the installation of Zorro 0.9, a modern file manager and desktop for AmigaOS 3.2.")
+(welcome "Welcome to the installation of Zorro 1.0, a modern file manager and desktop for AmigaOS 3.2.")
 
 (set #dest
     (askdir
@@ -63,6 +63,41 @@
         (
             (delete "SYS:WBStartup/Zorro" (optional "force"))
             (delete "SYS:WBStartup/Zorro.info" (optional "force"))
+        )))
+
+(copyfiles
+    (prompt "Copying ZorroMeter")
+    (help @copyfiles-help)
+    (source "ZorroMeter")
+    (dest #dest)
+    (infos))
+
+(set #meter
+    (askbool
+        (prompt "Start ZorroMeter with Workbench?\n\n(clock, processor, memory, disks, network,\nweather and more at the edge of the screen)")
+        (help "ZorroMeter is a small program of its own. On the Zorro desktop it is a widget, without it a window. Its menu has the Settings. The weather comes from open-meteo.com and needs a TCP/IP stack; it is off until you choose a place.\n\nThe choice is a script in SYS:WBStartup named ZorroMeter; delete it to undo.")
+        (choices "Yes" "No")
+        (default 0)))
+
+(if (= #meter 1)
+    (
+        (textfile
+            (dest "SYS:WBStartup/ZorroMeter")
+            (append "; Starts ZorroMeter with Workbench (written by Install-Zorro)\n")
+            (append (cat "Run >NIL: \"" (tackon #dest "ZorroMeter") "\"\n")))
+        (copyfiles
+            (source "Zorro-Startup.info")
+            (dest "SYS:WBStartup")
+            (newname "ZorroMeter.info"))
+        (tooltype
+            (dest "SYS:WBStartup/ZorroMeter")
+            (settooltype "STARTPRI" "-99")
+            (settooltype "WINDOW" "NIL:"))
+    )
+    (if (exists "SYS:WBStartup/ZorroMeter")
+        (
+            (delete "SYS:WBStartup/ZorroMeter" (optional "force"))
+            (delete "SYS:WBStartup/ZorroMeter.info" (optional "force"))
         )))
 
 (copyfiles

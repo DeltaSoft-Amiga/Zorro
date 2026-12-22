@@ -25,6 +25,7 @@
 
 #include "zorro.h"
 #include "desktop.h"
+#include "fileops.h"
 #include "cmd.h"
 
 BOOL zquit_request;
@@ -225,6 +226,15 @@ RXF(rx_wallpaper)
     zrexx_quiet = FALSE;
 }
 
+RXF(rx_rename)
+{
+    LONG *st = (LONG *)ac->ac_ArgList[3];
+    zrexx_quiet = TRUE;
+    ac->ac_RC = rename_batch(&zpane[zactive], (char *)ac->ac_ArgList[0], (char *)ac->ac_ArgList[1],
+                             (char *)ac->ac_ArgList[2], st ? *st : 1) ? 0 : 10;
+    zrexx_quiet = FALSE;
+}
+
 static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"GO",     1, (APTR)rx_go,     (STRPTR)"PATH/A,PANE/N", 0, NULL, 0, 0, NULL },
     { (STRPTR)"CMD",    2, (APTR)rx_cmd,    (STRPTR)"NAME/A",        0, NULL, 0, 0, NULL },
@@ -240,6 +250,7 @@ static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"FILTER", 12, (APTR)rx_filter, (STRPTR)"TEXT,PANE/N",  0, NULL, 0, 0, NULL },
     { (STRPTR)"SEARCH", 13, (APTR)rx_search, (STRPTR)"NAME/A,FOLDER", 0, NULL, 0, 0, NULL },
     { (STRPTR)"SELECTED", 14, (APTR)rx_selected, (STRPTR)"INDEX/N,PANE/N", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"RENAMEALL", 16, (APTR)rx_rename, (STRPTR)"NAME/A,FIND,REPLACE,START/N", 0, NULL, 0, 0, NULL },
     { (STRPTR)"WALLPAPER", 15, (APTR)rx_wallpaper, (STRPTR)"FILE/A", 0, NULL, 0, 0, NULL },
     { NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL }
 };
