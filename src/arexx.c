@@ -44,7 +44,8 @@ static const char *cmd_names[CMD_COUNT] = {
     "THEME5", "THEME6", "THEME7", "THEME8",
     "LEAVEOUT", "NEWWINDOW",
     "TRASH", "INFO", "HELP", "REQUIREMENTS",
-    "BOOKMARK"
+    "BOOKMARK",
+    "NEWTAB", "CLOSETAB", "NEXTTAB", "PREVTAB"
 };
 
 ULONG cmd_from_name(const char *name)

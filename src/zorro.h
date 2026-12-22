@@ -102,6 +102,20 @@ typedef struct ZGridState {
 
 struct ZWinCtx;
 
+/* a tab of a pane that is not the one shown: where it is and how it looks.
+ * The shown tab's state is the pane itself (tabs.c moves it in and out). */
+#define ZTABS_MAX     12
+typedef struct ZTab {
+    char    *path;              /* AllocVec'd; NULL for the shown tab */
+    int      view, sortby;
+    BOOL     sortrev;
+    char    *hist[ZHIST_MAX];
+    int      hcount, hpos;
+    struct ZRemote *rem;        /* kept open while the tab is hidden */
+    struct ZArc *arc;
+    char     label[32];
+} ZTab;
+
 typedef struct Pane {
     int      id;
     struct ZWinCtx *ctx;        /* the window the pane is in */
@@ -136,6 +150,13 @@ typedef struct Pane {
     char     inner[ZPATH_MAX];
     /* volume information for the status bar */
     char     voltxt[64];
+    /* tabs (tabs.c): tab[curtab] is the one shown */
+    ZTab     tab[ZTABS_MAX];
+    int      ntabs, curtab;
+    struct List tablist[2];     /* clicktab nodes: the shown gadget's and the next */
+    int      tlcur;
+    Object  *tabbar;            /* clicktab gadget, only with 2+ tabs */
+    Object  *tabgrp;            /* the layout it is in */
 } Pane;
 
 /* virtual views (virt.c) */
@@ -321,6 +342,34 @@ ULONG  pane_selected_count(Pane *p);
 BOOL   pane_row_selected(Pane *p, LONG idx);
 
 void   pane_poll(Pane *p);
+
+/* tabs.c */
+void   tabs_init(Pane *p);
+void   tabs_free(Pane *p);
+BOOL   tab_new(Pane *p, const char *path, BOOL show);   /* after the current one */
+BOOL   tab_select(Pane *p, int k);
+void   tab_close(Pane *p, int k);
+void   tab_cycle(Pane *p, int d);
+void   tab_label(const char *path, char *out, ULONG len);
+BOOL   tabs_labels(Pane *p);    /* TRUE if a label changed */
+struct List *tabs_build_list(Pane *p);
+void   tabs_commit(Pane *p);
+void   tabs_free_list(Pane *p);
+void   gui_tabs_changed(Pane *p, BOOL relayout);
+
+/* tabs.c */
+void   tabs_init(Pane *p);
+void   tabs_free(Pane *p);
+BOOL   tab_new(Pane *p, const char *path, BOOL show);   /* after the current one */
+BOOL   tab_select(Pane *p, int k);
+void   tab_close(Pane *p, int k);
+void   tab_cycle(Pane *p, int d);
+void   tab_label(const char *path, char *out, ULONG len);
+BOOL   tabs_labels(Pane *p);    /* TRUE if a label changed */
+struct List *tabs_build_list(Pane *p);
+void   tabs_commit(Pane *p);
+void   tabs_free_list(Pane *p);
+void   gui_tabs_changed(Pane *p, BOOL relayout);
 
 /* places.c */
 Object *places_create(void);

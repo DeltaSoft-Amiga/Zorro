@@ -12,6 +12,7 @@
 #include <gadgets/listbrowser.h>
 #include <gadgets/button.h>
 #include <gadgets/string.h>
+#include <gadgets/clicktab.h>
 #include <images/bevel.h>
 #include <reaction/reaction_macros.h>
 #include <proto/exec.h>
@@ -26,6 +27,7 @@
 #include <proto/listbrowser.h>
 #include <proto/button.h>
 #include <proto/string.h>
+#include <proto/clicktab.h>
 #include <proto/scroller.h>
 #include <gadgets/scroller.h>
 #include <clib/alib_protos.h>
@@ -54,6 +56,7 @@ enum {
     GID_STATUS, GID_ROOT, GID_MAIN, GID_PANES,
     GID_LB0 = 50, GID_LB1, GID_HDR0 = 60, GID_HDR1,
     GID_GRID0 = 70, GID_GRID1, GID_GSCR0 = 80, GID_GSCR1,
+    GID_TAB0 = 90, GID_TAB1,
     GID_PLACES = 100
 };
 
@@ -89,6 +92,9 @@ struct GuiWin {
     struct MsgPort *appport;    /* iconified: the AppIcon's messages */
     WORD    zoombox[4];         /* the zoom gadget's other box: the whole screen */
     struct DiskObject *appicon;
+    struct Hook idcmphook;      /* IDCMPUPDATE: a tab's close gadget */
+    int     closepane;
+    LONG    closetab;           /* tab to close after the input, or -1 */
 };
 static struct GuiWin nogui;
 #define G ((struct GuiWin *)(zcur->gui ? zcur->gui : &nogui))
@@ -138,6 +144,8 @@ static void measure_columns(void)
 static struct NewMenu newmenu[] = {
     { NM_TITLE, (STRPTR)"Project",           0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"New Window",        0, 0, 0, (APTR)CMD_NEWWINDOW },
+    {  NM_ITEM, (STRPTR)"New Tab",          (STRPTR)"T", 0, 0, (APTR)CMD_NEWTAB },
+    {  NM_ITEM, (STRPTR)"Close Tab  Ctrl+W", 0, 0, 0, (APTR)CMD_CLOSETAB },
     {  NM_ITEM, (STRPTR)"Open",              0, 0, 0, (APTR)CMD_OPEN },
     {  NM_ITEM, (STRPTR)"Open with Workbench  Shift+Enter", 0, 0, 0, (APTR)CMD_OPENWB },
     {  NM_ITEM, (STRPTR)"Leave Out on Desktop", 0, 0, 0, (APTR)CMD_LEAVEOUT },
@@ -203,6 +211,8 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Add Bookmark",     (STRPTR)"D", 0, 0, (APTR)CMD_BOOKMARK },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Other Pane",        0, 0, 0, (APTR)CMD_SWITCHPANE },
+    {  NM_ITEM, (STRPTR)"Next Tab  Ctrl+Tab", 0, 0, 0, (APTR)CMD_NEXTTAB },
+    {  NM_ITEM, (STRPTR)"Previous Tab  Ctrl+Shift+Tab", 0, 0, 0, (APTR)CMD_PREVTAB },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Connect to Server...", (STRPTR)"K", 0, 0, (APTR)CMD_CONNECT },
     {  NM_END,  0, 0, 0, 0, 0 }
@@ -384,15 +394,73 @@ static void set_header(int i)
                    TAG_DONE);
 }
 
+/* the tab bar of a pane: only when it has more than one tab */
+static Object *tabclose;        /* the tabs' close image, shared */
+
+/* the close gadget of a tab reports through IDCMPUPDATE, not GADGETUP:
+ * note it here (inside WM_HANDLEINPUT), close it after the input */
+static ULONG idcmp_hook(register struct Hook *h __asm("a0"), register Object *o __asm("a2"),
+                        register struct IntuiMessage *im __asm("a1"))
+{
+    struct GuiWin *g = (struct GuiWin *)h->h_Data;
+    if (im->Class == IDCMP_IDCMPUPDATE) {
+        struct TagItem *tags = (struct TagItem *)im->IAddress;
+        ULONG id = GetTagData(GA_ID, 0, tags);
+        struct Node *n = (struct Node *)GetTagData(CLICKTAB_NodeClosed, 0, tags);
+        if ((id == GID_TAB0 || id == GID_TAB1) && n) {
+            ULONG num = 0;
+            GetClickTabNodeAttrs(n, TNA_Number, (ULONG)&num, TAG_DONE);
+            g->closepane = id - GID_TAB0;
+            g->closetab = num;
+        }
+    }
+    return 0;
+}
+
+static Object *make_tabbar(int i)
+{
+    Pane *p = &zpane[i];
+    struct List *l;
+    p->tabbar = NULL;
+    if (p->ntabs < 2)
+        return NULL;
+    l = tabs_build_list(p);
+    if (!tabclose && zdri)
+        tabclose = NewObject(NULL, (STRPTR)"sysiclass",
+                             SYSIA_Which, CLOSEIMAGE,
+                             SYSIA_Size, SYSISIZE_LOWRES,
+                             SYSIA_DrawInfo, (ULONG)zdri,
+                             TAG_DONE);
+    return p->tabbar = ClickTabObject,
+        GA_ID, GID_TAB0 + i,
+        GA_RelVerify, TRUE,
+        CLICKTAB_Labels, (ULONG)l,
+        CLICKTAB_Current, p->curtab,
+        CLICKTAB_AutoFit, TRUE,
+        tabclose ? CLICKTAB_CloseImage : TAG_IGNORE, (ULONG)tabclose,
+        CLICKTAB_ClosePlacement, PLACECLOSE_RIGHT,
+        ICA_TARGET, ICTARGET_IDCMP,
+    End;
+}
+
 static Object *make_panegroup(int i)
 {
     Pane *p = &zpane[i];
+    Object *tb = make_tabbar(i);
     if (zsplit == SPLIT_NONE) {
         p->header = NULL;
-        return make_view(i);
+        p->tabgrp = NULL;
+        if (!tb)
+            return make_view(i);
+        return p->tabgrp = VLayoutObject,
+            LAYOUT_SpaceInner, FALSE,
+            LAYOUT_AddChild, tb,
+            CHILD_WeightedHeight, 0,
+            LAYOUT_AddChild, make_view(i),
+        End;
     }
     snprintf(G->hdrtxt[i], sizeof(G->hdrtxt[i]), "%s %s", i == zactive ? "\273" : " ", p->path);
-    return VLayoutObject,
+    return p->tabgrp = VLayoutObject,
         LAYOUT_SpaceInner, FALSE,
         LAYOUT_AddChild, p->header = ButtonObject,
             GA_ID, GID_HDR0 + i,
@@ -405,6 +473,8 @@ static Object *make_panegroup(int i)
             BUTTON_TextPen, hdr_pen(i, TRUE),
         End,
         CHILD_WeightedHeight, 0,
+        tb ? LAYOUT_AddChild : TAG_IGNORE, (ULONG)tb,
+        tb ? CHILD_WeightedHeight : TAG_IGNORE, 0,
         LAYOUT_AddChild, make_view(i),
     End;
 }
@@ -417,6 +487,8 @@ static Object *make_panes(void)
         zpane[i].grid = NULL;
         zpane[i].gscroll = NULL;
         zpane[i].header = NULL;
+        zpane[i].tabbar = NULL;
+        zpane[i].tabgrp = NULL;
     }
     if (zsplit == SPLIT_NONE)
         return G->panesgrp = VLayoutObject,
@@ -517,6 +589,34 @@ void gui_message(const char *title, const char *text)
     EasyRequest(zwin, &es, NULL, (ULONG)text);
 }
 
+/* new labels or current tab in a pane's tab bar */
+static void refresh_tabbar(Pane *p)
+{
+    struct Node *n;
+    int cnt = 0;
+    ULONG cur = 0;
+    if (!p->tabbar)
+        return;
+    for (n = p->tablist[p->tlcur].lh_Head; n->ln_Succ; n = n->ln_Succ)
+        cnt++;
+    if (cnt != p->ntabs || tabs_labels(p)) {
+        /* new labels: a new gadget in place of the old one (see
+         * tabs_build_list) */
+        Object *old = p->tabbar, *nt;
+        if (!p->tabgrp || !(nt = make_tabbar(p->id))) {
+            rebuild_panes();
+            return;
+        }
+        SetAttrs(p->tabgrp, LAYOUT_ModifyChild, (ULONG)old, CHILD_ReplaceObject, (ULONG)nt, TAG_DONE);
+        tabs_commit(p);
+        DoMethod(zwinobj, WM_RETHINK);
+        return;
+    }
+    GetAttr(CLICKTAB_Current, p->tabbar, &cur);
+    if ((int)cur != p->curtab)
+        SetGadgetAttrs((struct Gadget *)p->tabbar, zwin, NULL, CLICKTAB_Current, p->curtab, TAG_DONE);
+}
+
 void gui_update_location(void)
 {
     Pane *p = &zpane[zactive];
@@ -540,8 +640,10 @@ void gui_update_location(void)
     SetGadgetAttrs((struct Gadget *)G->pathstr, zwin, NULL, STRINGA_TextVal, (ULONG)p->path, TAG_DONE);
     SetGadgetAttrs((struct Gadget *)G->tbbtn[0], zwin, NULL, GA_Disabled, p->hpos <= 0, TAG_DONE);
     SetGadgetAttrs((struct Gadget *)G->tbbtn[1], zwin, NULL, GA_Disabled, p->hpos + 1 >= p->hcount, TAG_DONE);
-    for (i = 0; i < ZPANES; i++)
+    for (i = 0; i < ZPANES; i++) {
         set_header(i);
+        refresh_tabbar(&zpane[i]);
+    }
 }
 
 void gui_flash(const char *msg)
@@ -604,6 +706,9 @@ static void rebuild_panes(void)
      * has laid the new gadgets out */
     SetAttrs(G->holder, LAYOUT_RemoveChild, (ULONG)G->panesgrp, TAG_DONE);
     np = make_panes();
+    for (i = 0; i < ZPANES; i++)
+        if (zpane[i].tabbar)
+            tabs_commit(&zpane[i]);     /* the old gadgets are gone */
     SetAttrs(G->holder, LAYOUT_AddChild, (ULONG)np, TAG_DONE);
     /* the new listbrowsers were created with their lists attached */
     DoMethod(zwinobj, WM_RETHINK);
@@ -649,6 +754,25 @@ void gui_set_split(int mode)
     menu_check(CMD_SPLITH, mode == SPLIT_HORIZ);
     gui_update_location();
     gui_update_status();
+}
+
+/* tabs.c: a pane's tabs changed; relayout when the view changed or the
+ * tab bar comes or goes */
+void gui_tabs_changed(Pane *p, BOOL relayout)
+{
+    ZWinCtx *old = zcur;
+    zcur = p->ctx;
+    if (zwin) {
+        if (relayout || (p->tabbar != NULL) != (p->ntabs > 1))
+            rebuild_panes();
+        else
+            refresh_tabbar(p);
+        if (p->lb)
+            SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL, LISTBROWSER_SortColumn, p->sortby + 1, TAG_DONE);
+        gui_update_location();
+        gui_update_status();
+    }
+    zcur = old;
 }
 
 /* ------------------------------------------------------------------ */
@@ -763,6 +887,9 @@ BOOL gui_new_window(const char *path, BOOL split)
             G->zoombox[3] = fh;
         }
     }
+    G->closetab = -1;
+    G->idcmphook.h_Entry = (ULONG (*)())idcmp_hook;
+    G->idcmphook.h_Data = G;
     G->appport = CreateMsgPort();
     if (!(G->appicon = GetDiskObject((STRPTR)"PROGDIR:Zorro")))
         G->appicon = GetDefDiskObject(WBDRAWER);
@@ -784,7 +911,10 @@ BOOL gui_new_window(const char *path, BOOL split)
         WA_SizeBBottom, TRUE,
         WA_Zoom, (ULONG)G->zoombox,
         WA_IDCMP, IDCMP_RAWKEY | IDCMP_MENUPICK | IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE |
-                  IDCMP_ACTIVEWINDOW | IDCMP_GADGETDOWN | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE,
+                  IDCMP_ACTIVEWINDOW | IDCMP_GADGETDOWN | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE |
+                  IDCMP_IDCMPUPDATE,
+        WINDOW_IDCMPHook, (ULONG)&G->idcmphook,
+        WINDOW_IDCMPHookBits, IDCMP_IDCMPUPDATE,
         zprefs.w ? TAG_IGNORE : WINDOW_Position, WPOS_CENTERSCREEN,
         WINDOW_IconifyGadget, TRUE,
         WINDOW_IconTitle, (ULONG)"Zorro",
@@ -975,6 +1105,9 @@ void gui_close(void)
         for (i = 0; i < ZPANES; i++)
             pane_free(&nowin.pane[i]);
     }
+    if (tabclose)
+        DisposeObject(tabclose);
+    tabclose = NULL;
     if (vi) FreeVisualInfo(vi);
     vi = NULL;
     icons_free();
@@ -1024,6 +1157,12 @@ BOOL gui_input(ULONG sig)
             }
             if (c->closing)
                 break;
+        }
+        if (G->closetab >= 0 && !c->closing) {
+            LONG t = G->closetab;
+            G->closetab = -1;
+            gui_set_active(G->closepane);
+            tab_close(&zpane[G->closepane], t);
         }
     }
     return gui_reap();
@@ -1147,6 +1286,20 @@ BOOL gui_command(ULONG cmd)
         break;
     }
     case CMD_CLOSE:      return gui_hide();
+    case CMD_NEWTAB: {
+        char here[ZPATH_MAX];
+        xstrlcpy(here, p->path[0] ? p->path : "SYS:", sizeof(here));
+        tab_new(p, here, TRUE);
+        break;
+    }
+    case CMD_CLOSETAB:
+        if (p->ntabs > 1)
+            tab_close(p, p->curtab);
+        else
+            return gui_hide();
+        break;
+    case CMD_NEXTTAB:    tab_cycle(p, 1); break;
+    case CMD_PREVTAB:    tab_cycle(p, -1); break;
     case CMD_SELALL:     pane_select_all(p, TRUE); gui_update_status(); break;
     case CMD_SELNONE:    pane_select_all(p, FALSE); gui_update_status(); break;
     case CMD_REFRESH:    pane_refresh(p, TRUE); places_refresh(); break;
@@ -1244,7 +1397,8 @@ BOOL gui_command(ULONG cmd)
             "A modern file manager for AmigaOS 3.2\n\n"
             "Keys: Ctrl+L location, F5 reload, F3 split,\n"
             "Alt+Left/Right history, Backspace parent,\n"
-            "Tab other pane, Ctrl+H icon files, Ctrl+Q quit");
+            "Tab other pane, Ctrl+H icon files, Ctrl+Q quit,\n"
+            "Ctrl+T new tab, Ctrl+W close tab, Ctrl+Tab next tab");
         break;
     }
     return TRUE;
@@ -1364,8 +1518,12 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
             gui_set_active(mp->id);
         return gui_command(code == NM_BUTTON_FOURTH ? CMD_BACK : CMD_FWD);
     }
-    case K_PGUP:  pane_move_cursor(p, -page_rows(p), shift); gui_update_status(); return TRUE;
-    case K_PGDN:  pane_move_cursor(p, page_rows(p), shift); gui_update_status(); return TRUE;
+    case K_PGUP:
+        if (ctrl) return gui_command(CMD_PREVTAB);
+        pane_move_cursor(p, -page_rows(p), shift); gui_update_status(); return TRUE;
+    case K_PGDN:
+        if (ctrl) return gui_command(CMD_NEXTTAB);
+        pane_move_cursor(p, page_rows(p), shift); gui_update_status(); return TRUE;
     case K_HOME:
         if (alt) return gui_command(CMD_HOME);
         pane_move_cursor(p, -0x7FFF, shift); gui_update_status(); return TRUE;
@@ -1376,7 +1534,9 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         return gui_command(shift ? CMD_OPENWB : CMD_OPEN);
     case K_HELP:  return gui_command(CMD_HELP);
     case K_BS:    return gui_command(CMD_PARENT);
-    case K_TAB:   return gui_command(CMD_SWITCHPANE);
+    case K_TAB:
+        if (ctrl) return gui_command(shift ? CMD_PREVTAB : CMD_NEXTTAB);
+        return gui_command(CMD_SWITCHPANE);
     case K_ESC:
         G->tabuf[0] = 0;
         if (zjob) return gui_command(CMD_ABORT);
@@ -1401,7 +1561,8 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         case 'l': return gui_command(CMD_LOCATION);
         case 'r': return gui_command(CMD_REFRESH);
         case 'q': return gui_command(CMD_QUIT);
-        case 'w': return gui_command(CMD_CLOSE);
+        case 'w': return gui_command(CMD_CLOSETAB);
+        case 't': return gui_command(CMD_NEWTAB);
         case 'k': return gui_command(CMD_CONNECT);
         case '1': return gui_command(CMD_VIEW_LIST);
         case '2': return gui_command(CMD_VIEW_ICONS);
@@ -1522,8 +1683,8 @@ static ZEntry *entry_under_mouse(Pane *p)
     return e;
 }
 
-/* middle click on a folder: open it in the other pane (split) or in a
- * new window, like a middle click opens a new tab elsewhere */
+/* middle click on a folder: open it in a new tab, behind the current one,
+ * as web browsers and Thunar do */
 static void middle_click(void)
 {
     Pane *p = pane_under_mouse();
@@ -1532,12 +1693,8 @@ static void middle_click(void)
     if (!e || !(e->dtype > 0 || e->kind == KIND_DIR || e->kind == KIND_LINKDIR || e->kind == KIND_VOLUME))
         return;
     pane_entry_path(p, e, path, sizeof(path));
-    if (zsplit != SPLIT_NONE) {
-        Pane *o = &zpane[p->id ^ 1];
-        pane_go(o, path, TRUE);
-        gui_set_active(o->id);
-    } else
-        gui_new_window(path, FALSE);
+    if (tab_new(p, path, FALSE))
+        gui_flash("Opened in a new tab (Ctrl+Tab shows it)");
 }
 
 /* ------------------------------------------------------------------ */
@@ -1581,7 +1738,7 @@ static void rmb_track(void)
     Permit();
 }
 
-enum { CX_NEWWIN = 0x7000, CX_OTHERPANE, CX_SHELL,
+enum { CX_NEWWIN = 0x7000, CX_OTHERPANE, CX_SHELL, CX_NEWTAB,
        CX_PL_OPEN, CX_PL_PASTE, CX_PL_INFO, CX_PL_FORMAT,
        CX_PL_ADDBM, CX_PL_RMBM, CX_PL_UP, CX_PL_DOWN, CX_PL_RELOAD };
 
@@ -1640,6 +1797,7 @@ static void context_menu(Pane *p)
         BOOL dir = e->dtype > 0 || e->kind == KIND_DIR || e->kind == KIND_LINKDIR || e->kind == KIND_VOLUME;
         ADD("Open", "Return", CMD_OPEN, 0);
         if (dir) {
+            ADD("Open in New Tab", "Middle click", CX_NEWTAB, nsel == 1 ? 0 : CTX_OFF);
             ADD("Open in New Window", NULL, CX_NEWWIN, nsel == 1 ? 0 : CTX_OFF);
             if (split)
                 ADD("Open in Other Pane", NULL, CX_OTHERPANE, nsel == 1 ? 0 : CTX_OFF);
@@ -1668,6 +1826,9 @@ static void context_menu(Pane *p)
         ADD("Forward", "Alt+Right", CMD_FWD, p->hpos < p->hcount - 1 ? 0 : CTX_OFF);
         ADD("Parent Folder", "Backspace", CMD_PARENT, 0);
         SEP();
+        ADD("New Tab", "Ctrl+T", CMD_NEWTAB, 0);
+        ADD("Close Tab", "Ctrl+W", CMD_CLOSETAB, p->ntabs > 1 ? 0 : CTX_OFF);
+        SEP();
         ADD("New Folder...", "Ctrl+Shift+N", CMD_MKDIR, p->virt || p->arc ? CTX_OFF : 0);
         ADD("Paste", "Ctrl+V", CMD_PASTE, clip_count() && !p->virt && !p->arc ? 0 : CTX_OFF);
         SEP();
@@ -1694,10 +1855,13 @@ static void context_menu(Pane *p)
     case 0:
         break;
     case CX_NEWWIN:
+    case CX_NEWTAB:
     case CX_OTHERPANE: {
         char path[ZPATH_MAX];
         pane_entry_path(p, e, path, sizeof(path));
-        if (cmd == CX_NEWWIN)
+        if (cmd == CX_NEWTAB)
+            tab_new(p, path, TRUE);
+        else if (cmd == CX_NEWWIN)
             gui_new_window(path, FALSE);
         else {
             Pane *o = &zpane[p->id ^ 1];
@@ -1878,7 +2042,8 @@ BOOL gui_drop_target(struct Window *w, WORD sx, WORD sy, char *dest, ULONG len, 
             if (c->split == SPLIT_NONE && i != c->active)
                 continue;
             if (!in_gadget(p->lb, x, y) && !in_gadget(p->grid, x, y) &&
-                !in_gadget(p->gscroll, x, y) && !in_gadget(p->header, x, y))
+                !in_gadget(p->gscroll, x, y) && !in_gadget(p->header, x, y) &&
+                !in_gadget(p->tabbar, x, y))
                 continue;
             *tp = p;
             if (p->grid)
@@ -2111,6 +2276,17 @@ BOOL gui_handle(ULONG result, UWORD code)
         case GID_HDR1:
             gui_set_active(id - GID_HDR0);
             break;
+        case GID_TAB0:
+        case GID_TAB1: {
+            /* a tab clicked (its close gadget: see idcmp_hook) */
+            Pane *tp = &zpane[id - GID_TAB0];
+            ULONG cur = 0;
+            gui_set_active(tp->id);
+            GetAttr(CLICKTAB_Current, tp->tabbar, &cur);
+            if ((int)cur != tp->curtab)
+                tab_select(tp, cur);
+            break;
+        }
         case GID_LB0:
         case GID_LB1:
             if (code == ZACTIVE_CODE) {

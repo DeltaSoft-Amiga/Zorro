@@ -34,6 +34,7 @@ void pane_init(Pane *p, int id)
     listing_init(&p->lst);
     p->view = VIEW_LIST;
     p->sortby = SORT_NAME;
+    tabs_init(p);
 }
 
 static void free_nodes(Pane *p)
@@ -60,6 +61,7 @@ void pane_attach(Pane *p)
 void pane_free(Pane *p)
 {
     int i;
+    tabs_free(p);
     pane_notify_stop(p);
     pane_detach(p);
     free_nodes(p);
