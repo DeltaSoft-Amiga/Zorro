@@ -64,7 +64,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VERSION "0.4"
+#define VERSION "0.5"
 #ifdef ZDEBUG
 static void tr(const char *m)
 {
@@ -150,7 +150,11 @@ struct Widget {
     BOOL autohide;
     UBYTE w_order[NIT];         /* the meters, top to bottom */
     BOOL w_shown[NIT];
-    UBYTE style[NIT];           /* by meter: STYLE_...; the clock 0 digital, 1 analog */
+    UBYTE style[NIT];           /* by meter: STYLE_...; the clock 0 digital, 1 analog, 2 big */
+    UBYTE theme;                /* its colours: TH_... */
+    BOOL round;                 /* round corners */
+    BYTE reshape;               /* ticks until it opens again, for its corners */
+    WORD mx0, my0;              /* where a drag began */
 };
 static struct Widget wgs[MAXWG];
 static int nwg = 1;
@@ -169,6 +173,7 @@ static void init_widget(struct Widget *w)
     memset(w, 0, sizeof(*w));
     w->width = 100;
     w->w_x = w->w_y = -1;
+    w->round = TRUE;
     for (i = 0; i < NIT; i++) {
         w->w_order[i] = i;
         w->w_shown[i] = dshown[i];
@@ -938,7 +943,6 @@ static const char *wmo_text(WORD c, int *icon)
 #define BAR_H 6
 
 static WORD ox, oy, cw;         /* where the meters go, and their width */
-static LONG pgreen = -1, pamber = -1, pred = -1, ptrack = -1, pblue = -1, pcloud = -1, pdark = -1, pgreen2 = -1, pamber2 = -1, pred2 = -1;
 static struct RastPort mrp;     /* to measure, without a window */
 
 /* a half circle in 360 steps, from the left (0) to the right (360), x1024 */
@@ -946,43 +950,65 @@ static struct RastPort mrp;     /* to measure, without a window */
 static const WORD gcos[GSTEPS + 1] = { -1024, -1024, -1024, -1024, -1023, -1023, -1023, -1022, -1022, -1021, -1020, -1019, -1018, -1017, -1016, -1015, -1014, -1013, -1011, -1010, -1008, -1007, -1005, -1003, -1002, -1000, -998, -996, -994, -991, -989, -987, -984, -982, -979, -977, -974, -971, -968, -965, -962, -959, -956, -953, -949, -946, -943, -939, -935, -932, -928, -924, -920, -916, -912, -908, -904, -900, -896, -891, -887, -882, -878, -873, -868, -864, -859, -854, -849, -844, -839, -834, -828, -823, -818, -812, -807, -801, -796, -790, -784, -779, -773, -767, -761, -755, -749, -743, -737, -730, -724, -718, -711, -705, -698, -692, -685, -679, -672, -665, -658, -651, -644, -637, -630, -623, -616, -609, -602, -595, -587, -580, -573, -565, -558, -550, -543, -535, -527, -520, -512, -504, -496, -489, -481, -473, -465, -457, -449, -441, -433, -425, -416, -408, -400, -392, -384, -375, -367, -359, -350, -342, -333, -325, -316, -308, -299, -291, -282, -274, -265, -256, -248, -239, -230, -222, -213, -204, -195, -187, -178, -169, -160, -151, -143, -134, -125, -116, -107, -98, -89, -80, -71, -63, -54, -45, -36, -27, -18, -9, 0, 9, 18, 27, 36, 45, 54, 63, 71, 80, 89, 98, 107, 116, 125, 134, 143, 151, 160, 169, 178, 187, 195, 204, 213, 222, 230, 239, 248, 256, 265, 274, 282, 291, 299, 308, 316, 325, 333, 342, 350, 359, 367, 375, 384, 392, 400, 408, 416, 425, 433, 441, 449, 457, 465, 473, 481, 489, 496, 504, 512, 520, 527, 535, 543, 550, 558, 565, 573, 580, 587, 595, 602, 609, 616, 623, 630, 637, 644, 651, 658, 665, 672, 679, 685, 692, 698, 705, 711, 718, 724, 730, 737, 743, 749, 755, 761, 767, 773, 779, 784, 790, 796, 801, 807, 812, 818, 823, 828, 834, 839, 844, 849, 854, 859, 864, 868, 873, 878, 882, 887, 891, 896, 900, 904, 908, 912, 916, 920, 924, 928, 932, 935, 939, 943, 946, 949, 953, 956, 959, 962, 965, 968, 971, 974, 977, 979, 982, 984, 987, 989, 991, 994, 996, 998, 1000, 1002, 1003, 1005, 1007, 1008, 1010, 1011, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1022, 1023, 1023, 1023, 1024, 1024, 1024, 1024 };
 static const WORD gsin[GSTEPS + 1] = { 0, 9, 18, 27, 36, 45, 54, 63, 71, 80, 89, 98, 107, 116, 125, 134, 143, 151, 160, 169, 178, 187, 195, 204, 213, 222, 230, 239, 248, 256, 265, 274, 282, 291, 299, 308, 316, 325, 333, 342, 350, 359, 367, 375, 384, 392, 400, 408, 416, 425, 433, 441, 449, 457, 465, 473, 481, 489, 496, 504, 512, 520, 527, 535, 543, 550, 558, 565, 573, 580, 587, 595, 602, 609, 616, 623, 630, 637, 644, 651, 658, 665, 672, 679, 685, 692, 698, 705, 711, 718, 724, 730, 737, 743, 749, 755, 761, 767, 773, 779, 784, 790, 796, 801, 807, 812, 818, 823, 828, 834, 839, 844, 849, 854, 859, 864, 868, 873, 878, 882, 887, 891, 896, 900, 904, 908, 912, 916, 920, 924, 928, 932, 935, 939, 943, 946, 949, 953, 956, 959, 962, 965, 968, 971, 974, 977, 979, 982, 984, 987, 989, 991, 994, 996, 998, 1000, 1002, 1003, 1005, 1007, 1008, 1010, 1011, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1022, 1023, 1023, 1023, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1023, 1023, 1023, 1022, 1022, 1021, 1020, 1019, 1018, 1017, 1016, 1015, 1014, 1013, 1011, 1010, 1008, 1007, 1005, 1003, 1002, 1000, 998, 996, 994, 991, 989, 987, 984, 982, 979, 977, 974, 971, 968, 965, 962, 959, 956, 953, 949, 946, 943, 939, 935, 932, 928, 924, 920, 916, 912, 908, 904, 900, 896, 891, 887, 882, 878, 873, 868, 864, 859, 854, 849, 844, 839, 834, 828, 823, 818, 812, 807, 801, 796, 790, 784, 779, 773, 767, 761, 755, 749, 743, 737, 730, 724, 718, 711, 705, 698, 692, 685, 679, 672, 665, 658, 651, 644, 637, 630, 623, 616, 609, 602, 595, 587, 580, 573, 565, 558, 550, 543, 535, 527, 520, 512, 504, 496, 489, 481, 473, 465, 457, 449, 441, 433, 425, 416, 408, 400, 392, 384, 375, 367, 359, 350, 342, 333, 325, 316, 308, 299, 291, 282, 274, 265, 256, 248, 239, 230, 222, 213, 204, 195, 187, 178, 169, 160, 151, 143, 134, 125, 116, 107, 98, 89, 80, 71, 63, 54, 45, 36, 27, 18, 9, 0 };
 
-static UWORD pen(LONG p, UWORD dflt) { return p >= 0 ? (UWORD)p : dri->dri_Pens[dflt]; }
+/* the themes: the colours of a widget; ~0 is the Workbench's own pen */
+enum { TP_BG, TP_TEXT, TP_HI, TP_EDGE, TP_EDGE2, TP_TRACK, TP_OK, TP_WARN, TP_CRIT, TP_OK2, TP_WARN2, TP_CRIT2, TP_BLUE, TP_CLOUD, TP_DARK, TP_FACE, TP_TICK, TP_HAND, TP_SEC, TP_GHOST, NTP };
+#define NTHEME 6
+static const char *themename[NTHEME + 1] = { "Workbench", "Midnight", "Light", "Neon", "Phosphor", "Sunset", NULL };
+static const ULONG thrgb[NTHEME][NTP] = {
+    { 0xffffffffUL, 0xffffffffUL, 0xffffffffUL, 0xffffffffUL, 0xffffffffUL, 0x707078, 0x3cb04a, 0xf0a020, 0xe03030, 0x3a7044, 0x8a6c3a, 0x844044, 0x3078e0, 0xe8e8f0, 0x808490, 0xe8e8f0, 0xffffffffUL, 0xffffffffUL, 0xe03030, 0x9a9aa2 },
+    { 0x161c2c, 0xc8d2e6, 0xffffff, 0x323c58, 0x06080e, 0x2a3248, 0x4fd1c5, 0xf6c453, 0xff5d6c, 0x2e686c, 0x74633c, 0x783747, 0x5aa9ff, 0xd8deea, 0x7c88a0, 0x202a40, 0x8a96b0, 0xe6ecf8, 0xff5d6c, 0x222a3e },
+    { 0xeeeef2, 0x303036, 0x000000, 0xffffff, 0xa8a8b4, 0xd0d0d8, 0x2e9e4a, 0xe08a00, 0xd83030, 0x9dccab, 0xe8c48c, 0xe59ea1, 0x2a6ad8, 0x8c96a8, 0x6a7080, 0xffffff, 0x6a6a74, 0x202024, 0xd83030, 0xdcdce2 },
+    { 0x0e0618, 0xd8c8f8, 0xffffff, 0x4a2470, 0x000000, 0x2a1844, 0x00f0c8, 0xffd000, 0xff2a8a, 0x086862, 0x735b0e, 0x731548, 0x3ad0ff, 0xe0d8ff, 0x8070b0, 0x180c2a, 0xa088c8, 0x00f0c8, 0xff2a8a, 0x20102e },
+    { 0x031003, 0x3ce05a, 0x8cff9c, 0x145a1e, 0x000000, 0x0c2a10, 0x5cff7a, 0xd8ff40, 0xff7040, 0x287435, 0x5c741d, 0x6d381d, 0x40e0a0, 0x8cffa0, 0x2a8a3a, 0x062006, 0x2aa040, 0x8cff9c, 0xd8ff40, 0x0a200c },
+    { 0x2a1424, 0xf0d0c4, 0xfff4ea, 0x5a3048, 0x10040c, 0x4a2a3a, 0xffb347, 0xff7b54, 0xff3d6e, 0x835733, 0x833f38, 0x832543, 0xc878ff, 0xffd6c0, 0xb08090, 0x3a1c30, 0xd09a90, 0xffe8d6, 0xff3d6e, 0x3a1e32 }
+};
+static const UBYTE thdri[NTP] = { BACKGROUNDPEN, TEXTPEN, HIGHLIGHTTEXTPEN, SHINEPEN, SHADOWPEN, SHADOWPEN, FILLPEN, FILLPEN, SHADOWPEN, FILLPEN, FILLPEN, SHADOWPEN, FILLPEN, SHINEPEN, SHADOWPEN, SHINEPEN, SHADOWPEN, TEXTPEN, SHADOWPEN, BACKGROUNDPEN };
+static LONG tpen[NTHEME][NTP];
+static BOOL tgot[NTHEME];
+static UWORD tc[NTP];           /* the pens of the widget being drawn */
 
-/* green, amber, red by how full something is */
-static UWORD level_pen(ULONG pct)
+static void use_theme(int t)
 {
-    return pct < 70 ? pen(pgreen, FILLPEN) : pct < 90 ? pen(pamber, FILLPEN) : pen(pred, SHADOWPEN);
+    struct ColorMap *cm = scr->ViewPort.ColorMap;
+    int i;
+    if (t < 0 || t >= NTHEME)
+        t = 0;
+    if (!tgot[t]) {
+#define C32(c) ((ULONG)(c) * 0x01010101UL)
+        for (i = 0; i < NTP; i++) {
+            ULONG c = thrgb[t][i];
+            tpen[t][i] = c == 0xffffffffUL ? -1 :
+                ObtainBestPen(cm, C32(c >> 16 & 255), C32(c >> 8 & 255), C32(c & 255),
+                              OBP_Precision, PRECISION_EXACT, TAG_DONE);
+        }
+        tgot[t] = TRUE;
+    }
+    for (i = 0; i < NTP; i++)
+        tc[i] = tpen[t][i] >= 0 ? (UWORD)tpen[t][i] : dri->dri_Pens[thdri[i]];
 }
 
 static void get_pens(void)
 {
-    struct ColorMap *cm = scr->ViewPort.ColorMap;
-#define C32(c) ((ULONG)(c) * 0x01010101UL)
-    pgreen = ObtainBestPen(cm, C32(0x3c), C32(0xb0), C32(0x4a), OBP_Precision, PRECISION_GUI, TAG_DONE);
-    pamber = ObtainBestPen(cm, C32(0xf0), C32(0xa0), C32(0x20), OBP_Precision, PRECISION_GUI, TAG_DONE);
-    pred   = ObtainBestPen(cm, C32(0xe0), C32(0x30), C32(0x30), OBP_Precision, PRECISION_GUI, TAG_DONE);
-    ptrack = ObtainBestPen(cm, C32(0x70), C32(0x70), C32(0x78), OBP_Precision, PRECISION_GUI, TAG_DONE);
-    pblue  = ObtainBestPen(cm, C32(0x30), C32(0x78), C32(0xe0), OBP_Precision, PRECISION_GUI, TAG_DONE);
-    pcloud = ObtainBestPen(cm, C32(0xe8), C32(0xe8), C32(0xf0), OBP_Precision, PRECISION_GUI, TAG_DONE);
-    pdark  = ObtainBestPen(cm, C32(0x80), C32(0x84), C32(0x90), OBP_Precision, PRECISION_GUI, TAG_DONE);
-    pgreen2 = ObtainBestPen(cm, C32(0x3a), C32(0x70), C32(0x44), OBP_Precision, PRECISION_GUI, TAG_DONE);
-    pamber2 = ObtainBestPen(cm, C32(0x8a), C32(0x6c), C32(0x3a), OBP_Precision, PRECISION_GUI, TAG_DONE);
-    pred2   = ObtainBestPen(cm, C32(0x84), C32(0x40), C32(0x44), OBP_Precision, PRECISION_GUI, TAG_DONE);
+    use_theme(0);
 }
 
 static void free_pens(void)
 {
     struct ColorMap *cm = scr->ViewPort.ColorMap;
-    if (pgreen >= 0) ReleasePen(cm, pgreen);
-    if (pamber >= 0) ReleasePen(cm, pamber);
-    if (pred >= 0) ReleasePen(cm, pred);
-    if (ptrack >= 0) ReleasePen(cm, ptrack);
-    if (pblue >= 0) ReleasePen(cm, pblue);
-    if (pcloud >= 0) ReleasePen(cm, pcloud);
-    if (pdark >= 0) ReleasePen(cm, pdark);
-    if (pgreen2 >= 0) ReleasePen(cm, pgreen2);
-    if (pamber2 >= 0) ReleasePen(cm, pamber2);
-    if (pred2 >= 0) ReleasePen(cm, pred2);
+    int t, i;
+    for (t = 0; t < NTHEME; t++)
+        if (tgot[t]) {
+            for (i = 0; i < NTP; i++)
+                if (tpen[t][i] >= 0)
+                    ReleasePen(cm, tpen[t][i]);
+            tgot[t] = FALSE;
+        }
+}
+
+/* green, amber, red by how full something is */
+static UWORD level_pen(ULONG pct)
+{
+    return pct < 70 ? tc[TP_OK] : pct < 90 ? tc[TP_WARN] : tc[TP_CRIT];
 }
 
 /* short sizes for a slim bar: 980K 9.9M 257M 1.9G 120G */
@@ -1027,9 +1053,9 @@ static void trunc_to(struct RastPort *rp, char *s, WORD maxw)
 
 static void bevel(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h)
 {
-    SetAPen(rp, dri->dri_Pens[SHADOWPEN]);
+    SetAPen(rp, tc[TP_EDGE2]);
     Move(rp, x, y + h - 1); Draw(rp, x, y); Draw(rp, x + w - 1, y);
-    SetAPen(rp, dri->dri_Pens[SHINEPEN]);
+    SetAPen(rp, tc[TP_EDGE]);
     Draw(rp, x + w - 1, y + h - 1); Draw(rp, x + 1, y + h - 1);
 }
 
@@ -1037,7 +1063,7 @@ static void bar(struct RastPort *rp, WORD y, ULONG part, ULONG whole, UWORD p)
 {
     WORD f, w = cw;
     bevel(rp, ox, y, w, BAR_H);
-    SetAPen(rp, pen(ptrack, BACKGROUNDPEN));
+    SetAPen(rp, tc[TP_TRACK]);
     RectFill(rp, ox + 1, y + 1, ox + w - 2, y + BAR_H - 2);
     f = whole ? (WORD)((double)part * (w - 2) / whole) : 0;
     if (f > w - 2) f = w - 2;
@@ -1057,7 +1083,7 @@ static WORD gauge_r(void)
 static void gauge(struct RastPort *rp, WORD y, ULONG part, ULONG whole, UWORD p)
 {
     WORD r = gauge_r(), t = r / 4 < 4 ? 4 : r / 4, cx = ox + cw / 2, cy = y + r, i, at;
-    UWORD tp = pen(ptrack, SHADOWPEN);
+    UWORD tp = tc[TP_TRACK];
     at = whole ? (WORD)((double)(part > whole ? whole : part) * GSTEPS / whole) : 0;
     for (i = 0; i <= GSTEPS; i++) {
         SetAPen(rp, i <= at && part ? p : tp);
@@ -1065,12 +1091,12 @@ static void gauge(struct RastPort *rp, WORD y, ULONG part, ULONG whole, UWORD p)
         Draw(rp, cx + gcos[i] * r / 1024, cy - gsin[i] * r / 1024);
     }
     /* ticks at a quarter, a half, three quarters */
-    SetAPen(rp, dri->dri_Pens[BACKGROUNDPEN]);
+    SetAPen(rp, tc[TP_BG]);
     for (i = GSTEPS / 4; i < GSTEPS; i += GSTEPS / 4) {
         Move(rp, cx + gcos[i] * (r - t) / 1024, cy - gsin[i] * (r - t) / 1024);
         Draw(rp, cx + gcos[i] * r / 1024, cy - gsin[i] * r / 1024);
     }
-    SetAPen(rp, dri->dri_Pens[TEXTPEN]);
+    SetAPen(rp, tc[TP_TEXT]);
     Move(rp, cx, cy);
     Draw(rp, cx + gcos[at] * (r - 2) / 1024, cy - gsin[at] * (r - 2) / 1024);
     RectFill(rp, cx - 1, cy - 1, cx + 1, cy);
@@ -1103,7 +1129,7 @@ static WORD ring_r(void)
 static void ring(struct RastPort *rp, WORD y, ULONG part, ULONG whole, UWORD p)
 {
     WORD r = ring_r(), t = r / 5 < 3 ? 3 : r / 5, cx = ox + cw / 2, cy = y + r, a, at, step = r >= 40 ? 1 : 2;
-    UWORD tp = pen(ptrack, SHADOWPEN), cur = 0xffff;
+    UWORD tp = tc[TP_TRACK], cur = 0xffff;
     at = whole ? (WORD)((double)(part > whole ? whole : part) * 720 / whole) : 0;
     if (part && !at)
         at = 1;
@@ -1126,9 +1152,9 @@ static WORD graph_h(void)
 /* the darker colour under a graph line */
 static UWORD dim_pen(UWORD p)
 {
-    if (pgreen >= 0 && p == (UWORD)pgreen) return pen(pgreen2, p);
-    if (pamber >= 0 && p == (UWORD)pamber) return pen(pamber2, p);
-    if (pred >= 0 && p == (UWORD)pred) return pen(pred2, p);
+    if (p == tc[TP_OK]) return tc[TP_OK2];
+    if (p == tc[TP_WARN]) return tc[TP_WARN2];
+    if (p == tc[TP_CRIT]) return tc[TP_CRIT2];
     return p;
 }
 
@@ -1137,7 +1163,7 @@ static void graph(struct RastPort *rp, WORD y, struct Hist *h, ULONG whole, UWOR
 {
     WORD gx, n, i0, w = cw, gh = graph_h(), prev = -1;
     bevel(rp, ox, y, w, gh);
-    SetAPen(rp, pen(ptrack, BACKGROUNDPEN));
+    SetAPen(rp, tc[TP_TRACK]);
     RectFill(rp, ox + 1, y + 1, ox + w - 2, y + gh - 2);
     n = w - 2 < (WORD)h->n ? w - 2 : (WORD)h->n;
     i0 = h->n - n;
@@ -1173,9 +1199,9 @@ static WORD meter_one(struct RastPort *rp, BOOL paint, WORD y, const char *label
         WORD r = ring_r();
         if (paint) {
             ring(rp, y, part, whole, p);
-            text_centre(rp, y + r - fh / 2, val, dri->dri_Pens[HIGHLIGHTTEXTPEN]);
+            text_centre(rp, y + r - fh / 2, val, tc[TP_HI]);
             trunc_to(rp, l, cw);
-            text_centre(rp, y + 2 * r + 2, l, dri->dri_Pens[TEXTPEN]);
+            text_centre(rp, y + 2 * r + 2, l, tc[TP_TEXT]);
         }
         return 2 * r + 2 + fh + 4;
     }
@@ -1186,14 +1212,14 @@ static WORD meter_one(struct RastPort *rp, BOOL paint, WORD y, const char *label
             gauge(rp, y, part, whole, p);
             trunc_to(rp, l, cw - vw - TextLength(rp, (STRPTR)" ", 1));
             snprintf(t, sizeof(t), "%s %s", l, val);
-            text_centre(rp, y + r + 2, t, dri->dri_Pens[TEXTPEN]);
+            text_centre(rp, y + r + 2, t, tc[TP_TEXT]);
         }
         return r + 2 + fh + 3;
     }
     if (paint) {
         trunc_to(rp, l, cw - vw - 3);
-        text(rp, ox, y, l, dri->dri_Pens[TEXTPEN]);
-        text_right(rp, ox + cw, y, val, dri->dri_Pens[TEXTPEN]);
+        text(rp, ox, y, l, tc[TP_TEXT]);
+        text_right(rp, ox + cw, y, val, tc[TP_TEXT]);
     }
     if (istyle == STYLE_GRAPHS && h) {
         if (paint)
@@ -1245,7 +1271,7 @@ static WORD line(struct RastPort *rp, BOOL paint, WORD y, const char *s, const c
         trunc_to(rp, l, cw - rw);
         text(rp, ox, y, l, p);
         if (r)
-            text_right(rp, ox + cw, y, r, dri->dri_Pens[TEXTPEN]);
+            text_right(rp, ox + cw, y, r, tc[TP_TEXT]);
     }
     return fl + fh + 1;
 }
@@ -1259,7 +1285,7 @@ static void signal_bars(struct RastPort *rp, WORD y, LONG dbm)
     if (bars > 4) bars = 4;
     for (k = 0; k < 4; k++) {
         WORD bh = 3 + k * (fh - 4) / 3;
-        SetAPen(rp, k < bars ? pen(pgreen, FILLPEN) : pen(ptrack, SHADOWPEN));
+        SetAPen(rp, k < bars ? tc[TP_OK] : tc[TP_TRACK]);
         RectFill(rp, bx + k * 4, y + fh - 1 - bh, bx + k * 4 + 2, y + fh - 1);
     }
 }
@@ -1296,9 +1322,46 @@ static WORD clock_r(void)
     return r > 60 ? 60 : r;
 }
 
+/* seven segment digits: a b c d e f g */
+static const UBYTE segs[10] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };
+
+static void digit(struct RastPort *rp, WORD x, WORD y, WORD dw, WORD dh, WORD t, int n)
+{
+    WORD ym = y + dh / 2, k;
+    UBYTE m = n >= 0 ? segs[n] : 0;
+    for (k = 0; k < 7; k++) {
+        WORD x0, y0, x1, y1;
+        switch (k) {
+        case 0: x0 = x + t; x1 = x + dw - 1 - t; y0 = y; y1 = y + t - 1; break;
+        case 1: x0 = x + dw - t; x1 = x + dw - 1; y0 = y + t; y1 = ym - (t + 1) / 2 - 1; break;
+        case 2: x0 = x + dw - t; x1 = x + dw - 1; y0 = ym + t / 2 + 1; y1 = y + dh - 1 - t; break;
+        case 3: x0 = x + t; x1 = x + dw - 1 - t; y0 = y + dh - t; y1 = y + dh - 1; break;
+        case 4: x0 = x; x1 = x + t - 1; y0 = ym + t / 2 + 1; y1 = y + dh - 1 - t; break;
+        case 5: x0 = x; x1 = x + t - 1; y0 = y + t; y1 = ym - (t + 1) / 2 - 1; break;
+        default: x0 = x + t; x1 = x + dw - 1 - t; y0 = ym - t / 2; y1 = ym - t / 2 + t - 1; break;
+        }
+        if (k == 0 || k == 3 || k == 6) {
+            x0++;
+            x1--;
+        }
+        SetAPen(rp, m & (1 << k) ? tc[TP_HI] : tc[TP_GHOST]);
+        if (x1 >= x0 && y1 >= y0)
+            RectFill(rp, x0, y0, x1, y1);
+    }
+}
+
+/* the size of the big clock's digits */
+static void big_size(WORD *dw, WORD *dh, WORD *t)
+{
+    *dw = cw * 5 / 26;
+    if (*dw > 30)
+        *dw = 30;
+    *dh = *dw * 7 / 4;
+    *t = *dw / 6 < 2 ? 2 : *dw / 6;
+}
+
 static WORD draw_clock(struct RastPort *rp, BOOL paint, WORD y)
 {
-    UWORD *pens = dri->dri_Pens;
     struct DateTime dt;
     char day[12], date[16], tm[12], a[32];
     DateStamp(&dt.dat_Stamp);
@@ -1311,32 +1374,53 @@ static WORD draw_clock(struct RastPort *rp, BOOL paint, WORD y)
     day[3] = 0;
     date[6] = 0;                    /* 22-Dec */
     snprintf(a, sizeof(a), "%s %s", day, date);
+    if (W->style[IT_CLOCK] == 2) {
+        WORD dw, dh, t, g, x;
+        big_size(&dw, &dh, &t);
+        g = dw / 5 < 2 ? 2 : dw / 5;
+        if (paint) {
+            LONG m = dt.dat_Stamp.ds_Minute, sec = dt.dat_Stamp.ds_Tick / TICKS_PER_SECOND;
+            WORD hh = (WORD)(m / 60 % 24), mm = (WORD)(m % 60), cwd = t + 2 * g;
+            x = ox + (cw - (4 * dw + 2 * g + cwd)) / 2;
+            digit(rp, x, y + 2, dw, dh, t, hh >= 10 ? hh / 10 : -1);
+            digit(rp, x + dw + g, y + 2, dw, dh, t, hh % 10);
+            x += 2 * dw + g;
+            SetAPen(rp, sec & 1 ? tc[TP_GHOST] : tc[TP_HI]);
+            RectFill(rp, x + g, y + 2 + dh / 3 - t / 2, x + g + t - 1, y + 2 + dh / 3 - t / 2 + t - 1);
+            RectFill(rp, x + g, y + 2 + dh * 2 / 3 - t / 2, x + g + t - 1, y + 2 + dh * 2 / 3 - t / 2 + t - 1);
+            x += cwd;
+            digit(rp, x, y + 2, dw, dh, t, mm / 10);
+            digit(rp, x + dw + g, y + 2, dw, dh, t, mm % 10);
+            text_centre(rp, y + 2 + dh + 4, a, tc[TP_TEXT]);
+        }
+        return 2 + dh + 4 + fh + 5;
+    }
     if (W->style[IT_CLOCK] == 1) {
         WORD r = clock_r(), cx = ox + cw / 2, cy = y + r + 1, k;
         if (paint) {
             LONG m = dt.dat_Stamp.ds_Minute, sec = dt.dat_Stamp.ds_Tick / TICKS_PER_SECOND;
-            SetAPen(rp, pen(pcloud, SHINEPEN));
+            SetAPen(rp, tc[TP_FACE]);
             fcircle(rp, cx, cy, r);
-            SetAPen(rp, pens[SHADOWPEN]);
+            SetAPen(rp, tc[TP_TICK]);
             DrawEllipse(rp, cx, cy, r, r);
             for (k = 0; k < 60; k += 5) {
                 WORD in = k % 15 ? r - r / 8 - 1 : r - r / 5 - 1;
                 Move(rp, cx + csin[k] * in / 1024, cy - ccos[k] * in / 1024);
                 Draw(rp, cx + csin[k] * (r - 1) / 1024, cy - ccos[k] * (r - 1) / 1024);
             }
-            SetAPen(rp, pens[TEXTPEN]);
+            SetAPen(rp, tc[TP_HAND]);
             hand(rp, cx, cy, (int)((m / 60 % 12) * 5 + (m % 60) / 12), r * 5 / 10, 1);
             hand(rp, cx, cy, (int)(m % 60), r * 8 / 10, 1);
-            SetAPen(rp, pen(pred, SHADOWPEN));
+            SetAPen(rp, tc[TP_SEC]);
             hand(rp, cx, cy, (int)(sec % 60), r * 9 / 10, 0);
             RectFill(rp, cx - 1, cy - 1, cx + 1, cy + 1);
-            text_centre(rp, cy + r + 3, a, pens[TEXTPEN]);
+            text_centre(rp, cy + r + 3, a, tc[TP_TEXT]);
         }
         return 2 * r + 3 + fh + 5;
     }
     if (paint) {
-        text_centre(rp, y, tm, pens[HIGHLIGHTTEXTPEN]);
-        text_centre(rp, y + fh + 1, a, pens[TEXTPEN]);
+        text_centre(rp, y, tm, tc[TP_HI]);
+        text_centre(rp, y + fh + 1, a, tc[TP_TEXT]);
     }
     return 2 * (fh + 1) + 4;
 }
@@ -1355,7 +1439,7 @@ static void cloud(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h, UWORD p)
 static void wicon(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h, int ic, BOOL night)
 {
     WORD k;
-    UWORD sun = pen(pamber, FILLPEN), cl = pen(pcloud, SHINEPEN), dk = pen(pdark, SHADOWPEN);
+    UWORD sun = tc[TP_WARN], cl = tc[TP_CLOUD], dk = tc[TP_DARK];
     if (ic == WI_SUN || ic == WI_PART) {
         WORD r = ic == WI_SUN ? h / 3 - 1 : h / 4;
         WORD cx = ic == WI_SUN ? x + w / 2 : x + w / 2 + r / 2;
@@ -1363,9 +1447,9 @@ static void wicon(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h, int ic, B
         if (night) {
             /* a crescent moon */
             r = r + 2;
-            SetAPen(rp, pen(pcloud, SHINEPEN));
+            SetAPen(rp, tc[TP_CLOUD]);
             fcircle(rp, cx, cy, r);
-            SetAPen(rp, dri->dri_Pens[BACKGROUNDPEN]);
+            SetAPen(rp, tc[TP_BG]);
             fcircle(rp, cx + r / 2 + 1, cy - r / 3, r - 1);
             if (ic == WI_PART)
                 cloud(rp, x, y + h / 3, w * 3 / 4, h * 2 / 3, cl);
@@ -1390,7 +1474,7 @@ static void wicon(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h, int ic, B
     }
     cloud(rp, x, y, w, h * 2 / 3, ic == WI_CLOUD ? cl : dk);
     if (ic == WI_RAIN) {
-        SetAPen(rp, pen(pblue, FILLPEN));
+        SetAPen(rp, tc[TP_BLUE]);
         for (k = x + 3; k < x + w - 2; k += 4) {
             Move(rp, k + 1, y + h * 2 / 3 + 1);
             Draw(rp, k - 1, y + h - 1);
@@ -1412,17 +1496,16 @@ static void wicon(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h, int ic, B
 
 static WORD draw_weather(struct RastPort *rp, BOOL paint, WORD y)
 {
-    UWORD *pens = dri->dri_Pens;
     WORD y0 = y;
     char a[32], b[24];
     if (!cfg.place[0]) {
-        y += line(rp, paint, y, "Weather:", NULL, pens[TEXTPEN]);
-        y += line(rp, paint, y, "Settings...", NULL, pens[TEXTPEN]);
+        y += line(rp, paint, y, "Weather:", NULL, tc[TP_TEXT]);
+        y += line(rp, paint, y, "Settings...", NULL, tc[TP_TEXT]);
         return y - y0 + 4;
     }
     if (!wx.ok) {
-        y += line(rp, paint, y, cfg.place, NULL, pens[TEXTPEN]);
-        y += line(rp, paint, y, wproc || !wx.err[0] ? "Weather..." : wx.err, NULL, pens[TEXTPEN]);
+        y += line(rp, paint, y, cfg.place, NULL, tc[TP_TEXT]);
+        y += line(rp, paint, y, wproc || !wx.err[0] ? "Weather..." : wx.err, NULL, tc[TP_TEXT]);
         return y - y0 + 4;
     }
     {
@@ -1433,14 +1516,14 @@ static WORD draw_weather(struct RastPort *rp, BOOL paint, WORD y)
         if (paint) {
             wicon(rp, ox, y, iw, ih, ic, wx.night);
             snprintf(a, sizeof(a), "%ld\xb0%c", (long)deg, wx.fahrenheit ? 'F' : 'C');
-            text_right(rp, ox + cw, y + (ih - fh) / 2, a, pens[HIGHLIGHTTEXTPEN]);
+            text_right(rp, ox + cw, y + (ih - fh) / 2, a, tc[TP_HI]);
         }
         y += ih + 2;
-        y += line(rp, paint, y, t, NULL, pens[TEXTPEN]);
+        y += line(rp, paint, y, t, NULL, tc[TP_TEXT]);
         snprintf(a, sizeof(a), "%ld %s", (long)wx.wind, wx.fahrenheit ? "mph" : "km/h");
         snprintf(b, sizeof(b), "%ld%%", (long)wx.hum);
-        y += line(rp, paint, y, a, b, pens[TEXTPEN]);
-        y += line(rp, paint, y, wx.name, NULL, pens[TEXTPEN]);
+        y += line(rp, paint, y, a, b, tc[TP_TEXT]);
+        y += line(rp, paint, y, wx.name, NULL, tc[TP_TEXT]);
     }
     return y - y0 + 4;
 }
@@ -1448,7 +1531,6 @@ static WORD draw_weather(struct RastPort *rp, BOOL paint, WORD y)
 /* draws the meters (paint) or only measures them; the height */
 static WORD render(struct RastPort *rp, BOOL paint)
 {
-    UWORD *pens = dri->dri_Pens;
     WORD y = oy;
     char a[48];
     int i, k;
@@ -1507,24 +1589,24 @@ static WORD render(struct RastPort *rp, BOOL paint)
             break;
         case IT_NET:
             if (!nifs)
-                y += line(rp, paint, y, netmsg[0] ? netmsg : "Network...", NULL, pens[TEXTPEN]);
+                y += line(rp, paint, y, netmsg[0] ? netmsg : "Network...", NULL, tc[TP_TEXT]);
             for (i = 0; i < nifs; i++) {
                 struct NetIf *f = &ifs[i];
                 BOOL up = f->state == SM_Up || f->state == SM_Online;
                 if (paint && f->wireless && f->signal && up)
                     signal_bars(rp, y, f->signal);
-                y += line(rp, paint, y, f->name, NULL, up ? pens[HIGHLIGHTTEXTPEN] : pens[TEXTPEN]);
+                y += line(rp, paint, y, f->name, NULL, up ? tc[TP_HI] : tc[TP_TEXT]);
                 if (f->wireless && f->ssid[0] && up)
-                    y += line(rp, paint, y, f->ssid, NULL, pens[TEXTPEN]);
+                    y += line(rp, paint, y, f->ssid, NULL, tc[TP_TEXT]);
                 y += line(rp, paint, y, up ? (f->addr[0] ? f->addr : "no address") : "offline", NULL,
-                          pens[TEXTPEN]);
+                          tc[TP_TEXT]);
                 if (up && f->havebytes) {
                     ULONG peak = hpeak(&f->hin, 1024);
                     char o[16];
                     fmt_rate(a, sizeof(a), f->ratein);
-                    y += meter(rp, paint, y, "In", a, f->ratein, peak, &f->hin, peak, pen(pgreen, FILLPEN));
+                    y += meter(rp, paint, y, "In", a, f->ratein, peak, &f->hin, peak, tc[TP_OK]);
                     fmt_rate(o, sizeof(o), f->rateout);
-                    y += line(rp, paint, y, "Out", o, pens[TEXTPEN]);
+                    y += line(rp, paint, y, "Out", o, tc[TP_TEXT]);
                 }
                 y += 2;
             }
@@ -1533,7 +1615,7 @@ static WORD render(struct RastPort *rp, BOOL paint)
     }
     y += tile_flush();
     if (y == oy)
-        y += line(rp, paint, y, "ZorroMeter", NULL, pens[TEXTPEN]);
+        y += line(rp, paint, y, "ZorroMeter", NULL, tc[TP_TEXT]);
     return y - oy;
 }
 
@@ -1575,19 +1657,65 @@ static BOOL back_buffer(WORD w, WORD h)
     return TRUE;
 }
 
+/* round corners: how far in each of the first rows starts */
+#define CR 6
+static const UBYTE cins[CR] = { 4, 2, 1, 1, 0, 0 };
+static BOOL rleft, rright;
+
+static WORD inset(WORD y, WORD h, BOOL side)
+{
+    if (!side)
+        return 0;
+    if (y < CR)
+        return cins[y];
+    if (y >= h - CR)
+        return cins[h - 1 - y];
+    return 0;
+}
+
+/* the edge of the widget, round or square */
+static void frame(struct RastPort *rp, WORD w, WORD h)
+{
+    WORD y;
+    for (y = 0; y < h; y++) {
+        WORD l = inset(y, h, rleft), r = w - 1 - inset(y, h, rright), le = l, re = r;
+        if (y == 0 || y == h - 1) {
+            SetAPen(rp, y ? tc[TP_EDGE2] : tc[TP_EDGE]);
+            Move(rp, l, y);
+            Draw(rp, r, y);
+            continue;
+        }
+        /* the curve: from this row's start to the next one's */
+        if (y < CR) {
+            le = inset(y - 1, h, rleft) - 1;
+            re = w - inset(y - 1, h, rright);
+        } else if (y >= h - CR) {
+            le = inset(y + 1, h, rleft) - 1;
+            re = w - inset(y + 1, h, rright);
+        }
+        if (le < l) le = l;
+        if (re > r) re = r;
+        SetAPen(rp, y >= h - CR && rleft ? tc[TP_EDGE2] : tc[TP_EDGE]);
+        Move(rp, l, y);
+        Draw(rp, le, y);
+        SetAPen(rp, y < CR && rright ? tc[TP_EDGE] : tc[TP_EDGE2]);
+        Move(rp, re, y);
+        Draw(rp, r, y);
+    }
+}
+
 static void draw(void)
 {
     struct RastPort *rp;
-    UWORD *pens;
     WORD fw, need;
 
     if (!win)
         return;
-    pens = dri->dri_Pens;
+    use_theme(W->theme);
     if (widget && win->Width <= HANDLE_W + 1) {
         /* Auto-Hide: only the edge of the bar */
         rp = win->RPort;
-        SetAPen(rp, pen(ptrack, FILLPEN));
+        SetAPen(rp, tc[TP_TRACK]);
         RectFill(rp, 0, 0, win->Width - 1, win->Height - 1);
         bevel(rp, 0, 0, win->Width, win->Height);
         return;
@@ -1603,18 +1731,28 @@ static void draw(void)
     cw = W->width - 2 * PAD;
     ox = widget ? PAD : win->BorderLeft + PAD;
     oy = widget ? PAD : win->BorderTop + 2;
-    SetAPen(rp, pens[BACKGROUNDPEN]);
+    SetAPen(rp, tc[TP_BG]);
     RectFill(rp, 0, 0, fw - 1, need - 1);
     render(rp, TRUE);
     if (widget) {
-        /* a frame around the bar */
-        SetAPen(rp, pens[SHINEPEN]);
-        Move(rp, 0, win->Height - 1); Draw(rp, 0, 0); Draw(rp, fw - 1, 0);
-        SetAPen(rp, pens[SHADOWPEN]);
-        Draw(rp, fw - 1, win->Height - 1); Draw(rp, 0, win->Height - 1);
-        /* while it slides, the right part of it */
-        BltBitMapRastPort(bb, fw - win->Width > 0 ? fw - win->Width : 0, 0, win->RPort, 0, 0,
-                          win->Width < fw ? win->Width : fw, win->Height, 0xc0);
+        WORD h = win->Height, y;
+        BOOL round = W->round && !W->autohide && h > 2 * CR + 2 && win->Width == fw;
+        rleft = round && win->LeftEdge > 0;
+        rright = round && win->LeftEdge + win->Width < scr->Width;
+        frame(rp, fw, h);
+        if (!rleft && !rright)
+            /* while it slides, the right part of it */
+            BltBitMapRastPort(bb, fw - win->Width > 0 ? fw - win->Width : 0, 0, win->RPort, 0, 0,
+                              win->Width < fw ? win->Width : fw, h, 0xc0);
+        else {
+            /* the corners stay as they were: what is under the widget */
+            BltBitMapRastPort(bb, 0, CR, win->RPort, 0, CR, fw, h - 2 * CR, 0xc0);
+            for (y = 0; y < CR; y++) {
+                WORD l = inset(y, h, rleft), r = fw - inset(y, h, rright);
+                BltBitMapRastPort(bb, l, y, win->RPort, l, y, r - l, 1, 0xc0);
+                BltBitMapRastPort(bb, l, h - 1 - y, win->RPort, l, h - 1 - y, r - l, 1, 0xc0);
+            }
+        }
     } else
         BltBitMapRastPort(bb, win->BorderLeft, win->BorderTop, win->RPort, win->BorderLeft, win->BorderTop,
                           win->Width - win->BorderLeft - win->BorderRight,
@@ -1793,6 +1931,7 @@ static BOOL open_win(void)
             WA_Borderless, TRUE,
             WA_Backdrop, TRUE,
             WA_SmartRefresh, TRUE,
+            WA_BackFill, (ULONG)LAYERS_NOBACKFILL,
             WA_ReportMouse, TRUE,
             WA_NewLookMenus, TRUE,
             WA_ScreenTitle, (ULONG)"ZorroMeter " VERSION,
@@ -1835,6 +1974,9 @@ static void fit(void)
         WORD ww = widget ? (collapsed ? HANDLE_W : W->width) : W->width + win->BorderLeft + win->BorderRight;
         if (want == win->Height && ww == win->Width)
             return;
+        /* the corners would carry what was under them before */
+        if (widget && W->round && !W->autohide && (ww != win->Width || want < win->Height))
+            W->reshape = 3;
         if (top + want > scr->Height)
             top = scr->Height - want;
         if (top < scr->BarHeight + 1)
@@ -1999,7 +2141,7 @@ static void about(void)
  * show at once; Cancel puts back what was there. */
 
 enum { SG_LIST = 1, SG_UP, SG_DOWN, SG_SHOW, SG_LOOK, SG_WIDTH, SG_PLACE, SG_FAHR,
-       SG_AUTOHIDE, SG_SAVE, SG_CANCEL };
+       SG_AUTOHIDE, SG_SAVE, SG_CANCEL, SG_THEME, SG_ROUND };
 
 static struct Gadget *sglist, *g_list, *g_place, *g_look, *g_ah;
 static APTR vi;
@@ -2013,7 +2155,7 @@ static BOOL sbfahr;
 static char stitle[40];
 
 static const char *lk_meter[] = { "Bars", "Gauges", "Graphs", "Rings", NULL };
-static const char *lk_clock[] = { "Digital", "Analog", NULL };
+static const char *lk_clock[] = { "Digital", "Analog", "Big", NULL };
 static const char *lk_weather[] = { "Card", NULL };
 
 static const char **look_labels(int it)
@@ -2177,6 +2319,16 @@ static void open_settings(void)
     g = g_ah = CreateGadget(CHECKBOX_KIND, g, &ng, GTCB_Checked, W->autohide, GTCB_Scaled, TRUE, TAG_DONE);
     ng.ng_TopEdge += bh + 4;
     ng.ng_Width = iw - lw;
+    ng.ng_GadgetText = (UBYTE *)"Theme";
+    ng.ng_GadgetID = SG_THEME;
+    g = CreateGadget(CYCLE_KIND, g, &ng, GTCY_Labels, (ULONG)themename, GTCY_Active, W->theme, TAG_DONE);
+    ng.ng_TopEdge += bh + 4;
+    ng.ng_Width = bh;
+    ng.ng_GadgetText = (UBYTE *)"Round corners";
+    ng.ng_GadgetID = SG_ROUND;
+    g = CreateGadget(CHECKBOX_KIND, g, &ng, GTCB_Checked, W->round, GTCB_Scaled, TRUE, TAG_DONE);
+    ng.ng_TopEdge += bh + 4;
+    ng.ng_Width = iw - lw;
     ng.ng_GadgetText = (UBYTE *)"Weather place";
     ng.ng_GadgetID = SG_PLACE;
     g = g_place = CreateGadget(STRING_KIND, g, &ng, GTST_String, (ULONG)cfg.place, GTST_MaxChars, 47, TAG_DONE);
@@ -2236,7 +2388,10 @@ static void s_cancel(void)
     BOOL c = W->w_collapsed;
     int width = W->width;
     WORD x = W->w_x, y = W->w_y;
+    BOOL wasround = W->round;
     *W = sback;
+    if (W->round && !wasround)
+        W->reshape = 2;
     W->w_win = w;
     W->w_collapsed = c;
     W->w_x = x;
@@ -2310,6 +2465,16 @@ static BOOL settings_msg(struct IntuiMessage *m)
         case SG_WIDTH:
             set_width(code);
             break;
+        case SG_THEME:
+            W->theme = code;
+            draw();
+            break;
+        case SG_ROUND:
+            W->round = (g->Flags & GFLG_SELECTED) != 0;
+            if (W->round)
+                W->reshape = 2;
+            draw();
+            break;
         case SG_PLACE:
             strncpy(cfg.place, (char *)((struct StringInfo *)g->SpecialInfo)->Buffer, sizeof(cfg.place) - 1);
             if (cfg.place[0] && !anyshow(IT_WEATHER))
@@ -2364,7 +2529,15 @@ static void apply_tt(const char *k, const char *v)
                        !Stricmp((STRPTR)v, (STRPTR)"RINGS") ? STYLE_RINGS : STYLE_BARS);
     else if (!Stricmp((STRPTR)k, (STRPTR)"AUTOHIDE")) W->autohide = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"ORDER")) parse_order(v);
-    else if (!Stricmp((STRPTR)k, (STRPTR)"CLOCK")) W->style[IT_CLOCK] = !Stricmp((STRPTR)v, (STRPTR)"ANALOG");
+    else if (!Stricmp((STRPTR)k, (STRPTR)"CLOCK"))
+        W->style[IT_CLOCK] = !Stricmp((STRPTR)v, (STRPTR)"ANALOG") ? 1 : !Stricmp((STRPTR)v, (STRPTR)"BIG") ? 2 : 0;
+    else if (!Stricmp((STRPTR)k, (STRPTR)"CORNERS")) W->round = Stricmp((STRPTR)v, (STRPTR)"SQUARE") != 0;
+    else if (!Stricmp((STRPTR)k, (STRPTR)"THEME")) {
+        int t;
+        for (t = 0; t < NTHEME; t++)
+            if (!Stricmp((STRPTR)v, (STRPTR)themename[t]))
+                W->theme = t;
+    }
     else if (!Stricmp((STRPTR)k, (STRPTR)"TEMP")) cfg.fahrenheit = !Stricmp((STRPTR)v, (STRPTR)"F");
     else if (!Stricmp((STRPTR)k, (STRPTR)"WEATHER")) {
         strncpy(cfg.place, v, sizeof(cfg.place) - 1);
@@ -2404,22 +2577,22 @@ static void read_tooltypes(struct WBStartup *wbs)
 
 static void read_args(void)
 {
-    static LONG a[15];
+    static LONG a[17];
     struct RDArgs *rd = ReadArgs((STRPTR)"CPU/K,NET/K,DISKS/K,WIDTH/K,MODE/K,NETUP/K,NETDOWN/K,LEFT/K,TOP/K,"
-                                 "STYLE/K,AUTOHIDE/K,ORDER/K,CLOCK/K,WEATHER/K,TEMP/K", a, NULL);
+                                 "STYLE/K,AUTOHIDE/K,ORDER/K,CLOCK/K,WEATHER/K,TEMP/K,THEME/K,CORNERS/K", a, NULL);
     static const char *k[] = { "CPU", "NET", "DISKS", "WIDTH", "MODE", "NETUP", "NETDOWN", "LEFT", "TOP",
-                               "STYLE", "AUTOHIDE", "ORDER", "CLOCK", "WEATHER", "TEMP" };
+                               "STYLE", "AUTOHIDE", "ORDER", "CLOCK", "WEATHER", "TEMP", "THEME", "CORNERS" };
     int i;
     if (!rd)
         return;
-    for (i = 0; i < 15; i++)
+    for (i = 0; i < 17; i++)
         if (a[i])
             apply_tt(k[i], (char *)a[i]);
     FreeArgs(rd);
 }
 
 /* the settings, kept in ENVARC:ZorroMeter.prefs:
- * "4 fahrenheit widgets |place|x y width autohide ORDER STYLES;..."
+ * "5 fahrenheit widgets |place|x y width autohide ORDER STYLES theme round;..."
  * (STYLES: a digit for each meter, in KWCHFDN order); what is set from
  * ZorroMeter itself wins over the tool types */
 static void load_pos(void)
@@ -2430,7 +2603,7 @@ static void load_pos(void)
         sscanf(buf, "%ld", &v) != 1)
         return;
     W = &wgs[0];
-    if (v == 4) {
+    if (v == 4 || v == 5) {
         long fa, n;
         char *p1 = strchr(buf, '|'), *p2 = p1 ? strchr(p1 + 1, '|') : NULL, *p;
         int l;
@@ -2442,10 +2615,10 @@ static void load_pos(void)
         cfg.place[l] = 0;
         nwg = 0;
         for (p = p2 + 1; p && *p && nwg < MAXWG; ) {
-            long x, y, w, ah;
+            long x, y, w, ah, th = 0, rd = 1;
             char o[16], st[16];
             int k;
-            if (sscanf(p, "%ld %ld %ld %ld %15s %15s", &x, &y, &w, &ah, o, st) != 6)
+            if (sscanf(p, "%ld %ld %ld %ld %15s %15s %ld %ld", &x, &y, &w, &ah, o, st, &th, &rd) < 6)
                 break;
             W = &wgs[nwg];
             init_widget(W);
@@ -2454,6 +2627,8 @@ static void load_pos(void)
             if (w >= 70 && w <= 240)
                 W->width = w;
             W->autohide = ah != 0;
+            W->theme = th >= 0 && th < NTHEME ? th : 0;
+            W->round = rd != 0;
             parse_order(o);
             for (k = 0; k < NIT && st[k]; k++)
                 if (st[k] >= '0' && st[k] <= '3')
@@ -2502,7 +2677,7 @@ static void save_pos(void)
     int i, k, n;
     if (!scr)
         return;
-    n = snprintf(buf, sizeof(buf), "4 %ld %ld |%s|", (long)cfg.fahrenheit, (long)nwg, cfg.place);
+    n = snprintf(buf, sizeof(buf), "5 %ld %ld |%s|", (long)cfg.fahrenheit, (long)nwg, cfg.place);
     for (i = 0; i < nwg && n < (int)sizeof(buf) - 60; i++) {
         long x, y;
         W = &wgs[i];
@@ -2512,8 +2687,8 @@ static void save_pos(void)
         st[NIT] = 0;
         x = win ? (collapsed ? scr->Width - W->width : win->LeftEdge) : savex;
         y = win ? win->TopEdge : savey;
-        n += snprintf(buf + n, sizeof(buf) - n, "%s%ld %ld %ld %ld %s %s", i ? ";" : "", x, y,
-                      (long)W->width, (long)W->autohide, o, st);
+        n += snprintf(buf + n, sizeof(buf) - n, "%s%ld %ld %ld %ld %s %s %ld %ld", i ? ";" : "", x, y,
+                      (long)W->width, (long)W->autohide, o, st, (long)W->theme, (long)W->round);
     }
     W = sv;
     SetVar((STRPTR)"ZorroMeter.prefs", (STRPTR)buf, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
@@ -2672,6 +2847,8 @@ int main(int argc, char **argv)
                         close_all();
                         if (!open_all())
                             break;
+                        for (i = 0; i < nwg; i++)
+                            wgs[i].reshape = 5;     /* when the desktop has drawn itself */
                     }
                     for (i = 0; i < nwg; i++) {
                         W = &wgs[i];
@@ -2688,6 +2865,13 @@ int main(int argc, char **argv)
                     W = &wgs[i];
                     if (win && widget && W->autohide && !W->dragging)
                         hover();
+                    /* round corners: closed for a moment, so that what is under
+                     * them is drawn, and opened again over it */
+                    if (win && W->reshape > 0 && !W->dragging && --W->reshape == 0 && widget) {
+                        close_win();
+                        Delay(12);
+                        open_win();
+                    }
                 }
                 treq->tr_node.io_Command = TR_ADDREQUEST;
                 treq->tr_time.tv_secs = 0;
@@ -2724,6 +2908,8 @@ int main(int argc, char **argv)
                     case IDCMP_MOUSEBUTTONS:
                         if (widget && code == SELECTDOWN) {
                             W->dragging = TRUE;
+                            W->mx0 = win->LeftEdge;
+                            W->my0 = win->TopEdge;
                             W->dx = mx;
                             W->dy = my;
                         } else if (code == SELECTUP && W->dragging) {
@@ -2732,6 +2918,8 @@ int main(int argc, char **argv)
                             if (win->LeftEdge + win->Width > scr->Width - 16 &&
                                 win->LeftEdge + win->Width != scr->Width)
                                 MoveWindow(win, scr->Width - win->Width - win->LeftEdge, 0);
+                            if (W->round && !W->autohide && (W->mx0 != win->LeftEdge || W->my0 != win->TopEdge))
+                                W->reshape = 2;
                             save_pos();
                         } else if (!widget && code == SELECTUP)
                             save_pos();

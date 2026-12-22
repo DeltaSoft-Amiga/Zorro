@@ -300,10 +300,11 @@ When the Zorro desktop runs, ZorroMeter sits on it without borders; drag it up o
                         slides out when the pointer comes to it
   Settings...           which meters this widget shows and in which order
                         (Up, Down, Show/Hide), the look of each one (a
-                        clock can be digital or analog), the width (70 to
-                        240 pixels), Auto-Hide, and the place for the
-                        weather (a town, or "latitude,longitude") with
-                        Fahrenheit; changes show at once, Cancel undoes them
+                        clock can be digital, analog or big), the width
+                        (70 to 240 pixels), Auto-Hide, the theme, round
+                        corners, and the place for the weather (a town,
+                        or "latitude,longitude") with Fahrenheit; changes
+                        show at once, Cancel undoes them
   Add Widget            a copy of this widget, or one meter on its own
                         (a clock, the weather, the CPU ...); place each
                         one where you like, up to 8 widgets
@@ -311,6 +312,8 @@ When the Zorro desktop runs, ZorroMeter sits on it without borders; drag it up o
   Network Online/Offline, About, Quit
 
 The weather comes from open-meteo.com (free, no key needed) every 20 minutes: a picture, the temperature, the sky, the wind and the humidity.
+
+Each widget has a theme of its own: Workbench (the colours of your Workbench), Midnight, Light, Neon, Phosphor or Sunset. With round corners, what is under the widget shows at its corners; when you drop a widget somewhere else it closes for a moment and opens again, so that its corners match the new place. A widget at the edge of the screen keeps square corners on that side, and so does one with Auto-Hide.
 
 When a widget is wide enough, rings and gauges go side by side. The meters turn amber from 70% and red from 90%. Your choices and the place of the bar are kept.
 
@@ -324,7 +327,9 @@ Tool types (or Shell arguments):
   STYLE=BARS|GAUGES|GRAPHS|RINGS how the meters look
   ORDER=KWCHFDN            the meters in order: Clock Weather CPU cHip
                            Fast Disks Network; a small letter hides one
-  CLOCK=DIGITAL|ANALOG     the clock
+  CLOCK=DIGITAL|ANALOG|BIG the clock
+  THEME=Midnight           Workbench, Midnight, Light, Neon, Phosphor, Sunset
+  CORNERS=ROUND|SQUARE     the corners of the widget
   WEATHER=Athens           the place for the weather
   TEMP=C|F                 Celsius or Fahrenheit
   AUTOHIDE=YES             hide at the edge until the pointer comes
@@ -355,7 +360,8 @@ next (not released yet)
     signal and name on wireless SANA-II devices) in a slim bar at the right
     edge, as bars, gauges or graphs, with Auto-Hide; weather, an analog
     clock, and Settings for the order, the meters shown and the width;
-    rings, several widgets, one meter on its own
+    rings, several widgets, one meter on its own; themes, round corners
+    and a big clock
   - the desktop no longer covers backdrop windows of other programs
 
 0.9 (22.12.2026)
