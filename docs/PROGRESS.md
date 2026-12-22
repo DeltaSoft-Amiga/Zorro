@@ -212,3 +212,13 @@
 - **Καιρός**: open-meteo, με απλό HTTP/1.0 (χωρίς chunked) από δικό του process με δική του `bsdsocket.library` (τοπικό `SocketBase`, που το χρησιμοποιούν οι inline μακροεντολές). Timeouts 15 s, και το CTRL-C διακόπτει το `recv` στο κλείσιμο. Geocoding για την πόλη (ή "lat,lon" απευθείας), μετά current: θερμοκρασία, κωδικός WMO, άνεμος, υγρασία, is_day. Εικονίδια ήλιος/φεγγάρι/σύννεφα/βροχή/χιόνι/ομίχλη/καταιγίδα με απλά σχήματα. Ανανέωση κάθε 20 λεπτά, και κάθε 2 λεπτά όταν υπάρχει σφάλμα.
 - Ρυθμίσεις `3 x y style autohide width clock fahr ORDER |place`. Το παλιό format 2 διαβάζεται ακόμα.
 - Στο Zorro-Test ο DNS ήταν 127.0.0.1. Προστέθηκε `NAMESERVER 10.0.2.3` (ο DNS του slirp) στο `DEVS:Internet/name_resolution` της μηχανής δοκιμών.
+
+## ZorroMeter 0.4: πολλά widgets, στυλ ανά ένδειξη, Rings (22.12.2026)
+
+Αυτό είναι το βήμα 1 του σχεδίου «DeskMeter για Amiga». Το DeskMeter είναι το Linux έργο του χρήστη, DeltaSoft-Amiga/deskmeter.
+- `struct Widget`: παράθυρο, θέση, πλάτος, Auto-Hide, σειρά/εμφάνιση και στυλ για κάθε ένδειξη. Έως 8 widgets. Ο κώδικας δουλεύει στο τρέχον `W`, και οι παλιές καθολικές μεταβλητές (`win`, `collapsed`, `order`, `shown`, `savex/savey`) είναι πλέον macros προς πεδία του `W`, με πρόθεμα `w_`, ώστε να μη συγκρούονται.
+- Στυλ ανά ένδειξη: Bars, Gauges, Graphs, Rings, και για το ρολόι Digital/Analog. Τα rings και τα gauges μπαίνουν σε tiles δίπλα-δίπλα όταν το πλάτος χωράει (ελάχιστο 64 px το tile, `tile_flush()` πριν από κάθε άλλη γραμμή).
+- Ring: 720 βήματα από τις 12, με την τιμή στη μέση και την ετικέτα από κάτω. Τα γραφήματα έγιναν γραμμή με σκούρο γέμισμα (μισοσκότεινα pens) και ύψος που ακολουθεί το πλάτος.
+- Μενού: All Bars/Gauges/Graphs/Rings, Auto-Hide (το κοινό menu strip δείχνει την κατάσταση του ενεργού widget, με `IDCMP_ACTIVEWINDOW`), Settings… (για το widget από το οποίο άνοιξε), **Add Widget »** (αντίγραφο ή **μία ένδειξη μόνη της**, όπως ζήτησε ο χρήστης· μπαίνει αριστερά από όλα τα άλλα), Remove Widget.
+- Ρυθμίσεις v4: `4 fahr n |place|x y w ah ORDER STYLES;...`. Τα v2 και v3 διαβάζονται ακόμα.
+- Δοκιμάστηκαν στο Zorro-Test: tiles, rings, δεύτερο widget με δικές του ρυθμίσεις, Save και επανεκκίνηση, Remove, τρία widgets με μία ένδειξη, σύρσιμο. Η μνήμη επιστρέφει ακριβώς στο ίδιο νούμερο μετά τον τερματισμό.

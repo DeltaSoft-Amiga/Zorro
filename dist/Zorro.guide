@@ -292,20 +292,27 @@ ZorroMeter is a small companion program: a clock, the CPU load, free Chip and Fa
 
 When the Zorro desktop runs, ZorroMeter sits on it without borders; drag it up or down with the left button (let it go near the edge and it docks there again). Otherwise it opens in a small window of its own. Its menu (right button while it is active):
 
-  Bars, Gauges, Graphs  how the meters look: thin bars, dials with a
-                        needle, or the last minute and a half as a graph
+  All Bars, All Gauges, All Graphs, All Rings
+                        one look for all the meters of this widget:
+                        thin bars, dials with a needle, graphs of the
+                        last minute and a half, or rings
   Auto-Hide             only a thin strip stays at the edge; the bar
                         slides out when the pointer comes to it
-  Settings...           which meters show and in which order (Up, Down,
-                        Show/Hide), the look, a digital or analog clock,
-                        the width (70 to 240 pixels), the place for the
-                        weather (a town, or "latitude,longitude") and
+  Settings...           which meters this widget shows and in which order
+                        (Up, Down, Show/Hide), the look of each one (a
+                        clock can be digital or analog), the width (70 to
+                        240 pixels), Auto-Hide, and the place for the
+                        weather (a town, or "latitude,longitude") with
                         Fahrenheit; changes show at once, Cancel undoes them
+  Add Widget            a copy of this widget, or one meter on its own
+                        (a clock, the weather, the CPU ...); place each
+                        one where you like, up to 8 widgets
+  Remove Widget         closes this widget
   Network Online/Offline, About, Quit
 
 The weather comes from open-meteo.com (free, no key needed) every 20 minutes: a picture, the temperature, the sky, the wind and the humidity.
 
-The meters turn amber from 70% and red from 90%. Your choices and the place of the bar are kept.
+When a widget is wide enough, rings and gauges go side by side. The meters turn amber from 70% and red from 90%. Your choices and the place of the bar are kept.
 
 The network part works with any TCP/IP stack. With Roadshow it shows each interface, whatever the card: A2065, X-Surf, Plipbox, PPP, or genet.device and wifipi.device on a PiStorm with Emu68, with its address, whether it is online, and the traffic in and out. With other stacks it shows the address of the machine. A wireless device (wifipi.device, prism2.device and others that support the SANA-II wireless commands) also shows the network name and the signal, with bars.
 
@@ -314,7 +321,7 @@ Network Online and Network Offline run Roadshow's ConfigureNetInterface for each
 Tool types (or Shell arguments):
   MODE=AUTO|WINDOW|WIDGET  widget on the Zorro desktop (AUTO), or always a
                            window, or always a widget
-  STYLE=BARS|GAUGES|GRAPHS how the meters look
+  STYLE=BARS|GAUGES|GRAPHS|RINGS how the meters look
   ORDER=KWCHFDN            the meters in order: Clock Weather CPU cHip
                            Fast Disks Network; a small letter hides one
   CLOCK=DIGITAL|ANALOG     the clock
@@ -347,7 +354,8 @@ next (not released yet)
   - ZorroMeter: clock, CPU, memory, disks and network (any card, Wi-Fi
     signal and name on wireless SANA-II devices) in a slim bar at the right
     edge, as bars, gauges or graphs, with Auto-Hide; weather, an analog
-    clock, and Settings for the order, the meters shown and the width
+    clock, and Settings for the order, the meters shown and the width;
+    rings, several widgets, one meter on its own
   - the desktop no longer covers backdrop windows of other programs
 
 0.9 (22.12.2026)
