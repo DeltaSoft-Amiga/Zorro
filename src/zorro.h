@@ -226,9 +226,17 @@ typedef struct ZPrefs {
     int  view[ZPANES], sort[ZPANES];
     BOOL rev[ZPANES];
     char path[ZPANES][ZPATH_MAX];
+    BOOL session;               /* reopen the windows at start (session.c) */
     char theme[32];             /* icon theme, "" = Amiga icons */
 } ZPrefs;
 extern ZPrefs zprefs;
+/* session.c: the windows open again at the next start */
+void session_save(void);
+void session_tick(void);        /* every 5 s */
+void session_enable(BOOL on);
+int  session_restore(void);     /* how many windows it opened */
+extern BOOL gui_exact_box;      /* gui_new_window: no cascade */
+BOOL zpicture_ok(const char *path);     /* preview.c: a DataTypes picture */
 void prefs_load(void);
 void prefs_save(void);
 void gui_save_state(void);

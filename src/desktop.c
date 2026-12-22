@@ -109,6 +109,7 @@ enum {
     DM_NONE, DM_OPEN, DM_INFO, DM_SNAPSHOT, DM_SNAPALL, DM_CLEANUP,
     DM_PUTAWAY, DM_SELALL, DM_BROWSER, DM_EXECUTE, DM_REDRAW, DM_UPDATE,
     DM_ABOUT, DM_QUIT, DM_FORMAT, DM_EMPTYTRASH, DM_SHELL,
+    DM_WALLPAPER, DM_SETWALL,
     DM_APPBASE = 1000           /* + index in toolserial[]: a Tools menu item */
 };
 
@@ -123,6 +124,8 @@ static struct NewMenu dnewmenu[] = {
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Redraw All",           0, 0, 0, (APTR)DM_REDRAW },
     {  NM_ITEM, (STRPTR)"Update All",           0, 0, 0, (APTR)DM_UPDATE },
+    {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Change Wallpaper...",  0, 0, 0, (APTR)DM_WALLPAPER },
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"About Zorro...",       0, 0, 0, (APTR)DM_ABOUT },
     {  NM_ITEM, (STRPTR)"Quit Desktop...",      (STRPTR)"Q", 0, 0, (APTR)DM_QUIT },
@@ -1048,6 +1051,14 @@ static BOOL menu_pick(ULONG id)
         break;
     case DM_BROWSER:  gui_show(NULL); break;
     case DM_EXECUTE:  execute_command(); break;
+    case DM_WALLPAPER: wallpaper_pick(zdesk); break;
+    case DM_SETWALL:
+        for (i = 0; i < nic; i++)
+            if (ic[i].sel) {
+                wallpaper_set(ic[i].path);
+                break;
+            }
+        break;
     case DM_REDRAW:   repaint_all(); break;
     case DM_UPDATE:   reload(TRUE); break;
     case DM_ABOUT:
@@ -1102,6 +1113,7 @@ static BOOL desk_menu(void)
     ADD("Snapshot All", DM_SNAPALL, 0);
     ADD("Update", DM_UPDATE, 0);
     ADD("", 0, CTX_SEP);
+    ADD("Change Wallpaper...", DM_WALLPAPER, 0);
     ADD("About Zorro...", DM_ABOUT, 0);
 #undef ADD
     cmd = ctxmenu_run(zdesk, zscr->MouseX, zscr->MouseY, it, n);
@@ -1136,6 +1148,8 @@ static BOOL icon_menu(WORD x, WORD y)
     file = !d->vol && !d->app;
 #define ADD(l, c, f) do { it[n].label = (l); it[n].key = NULL; it[n].cmd = (c); it[n].flags = (f); n++; } while (0)
     ADD("Open", DM_OPEN, 0);
+    if (file && d->kind == KIND_IMAGE)
+        ADD("Set as Wallpaper", DM_SETWALL, 0);
     if (!d->app) {
         ADD("", 0, CTX_SEP);
         ADD("Information...", DM_INFO, 0);

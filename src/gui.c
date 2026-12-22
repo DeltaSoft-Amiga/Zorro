@@ -156,6 +156,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Open Location...", (STRPTR)"L", 0, 0, (APTR)CMD_LOCATION },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Edit Open With Rules...", 0, 0, 0, (APTR)CMD_EDITOPENWITH },
+    {  NM_ITEM, (STRPTR)"Reopen Windows at Start", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_SESSION },
     {  NM_ITEM, (STRPTR)"Manual...  Help",    0, 0, 0, (APTR)CMD_HELP },
     {  NM_ITEM, (STRPTR)"Requirements...",    0, 0, 0, (APTR)CMD_REQS },
     {  NM_ITEM, (STRPTR)"About Zorro...",    0, 0, 0, (APTR)CMD_ABOUT },
@@ -872,11 +873,13 @@ static int nwindows(void)
 
 /* a new file manager window, which becomes the current one. path NULL:
  * where the user left off */
+BOOL gui_exact_box;
 BOOL gui_new_window(const char *path, BOOL split)
 {
     ZWinCtx *c, **tail;
     ULONG w, h;
     WORD x, y, off;
+    static WORD extra;                  /* see below */
     int i;
 
     if (nwindows() >= 8) {
@@ -889,7 +892,7 @@ BOOL gui_new_window(const char *path, BOOL split)
         FreeVec(c);
         return FALSE;
     }
-    off = nwindows() * 24;              /* cascade */
+    off = gui_exact_box ? 0 : nwindows() * 24;  /* cascade */
     for (i = 0; i < ZPANES; i++) {
         Pane *p = &c->pane[i];
         pane_init(p, i);
@@ -960,7 +963,7 @@ BOOL gui_new_window(const char *path, BOOL split)
         zprefs.w ? WA_Left : TAG_IGNORE, x,
         zprefs.w ? WA_Top : TAG_IGNORE, y,
         zprefs.w ? WA_Width : WA_InnerWidth, zprefs.w ? zprefs.w : w,
-        zprefs.w ? WA_Height : WA_InnerHeight, zprefs.w ? zprefs.h : h,
+        zprefs.w ? WA_Height : WA_InnerHeight, zprefs.w ? zprefs.h - extra : h,
         WA_DragBar, TRUE,
         WA_DepthGadget, TRUE,
         WA_SizeGadget, TRUE,
@@ -1045,6 +1048,15 @@ BOOL gui_new_window(const char *path, BOOL split)
     if (!zwinobj || !(zwin = RA_OpenWindow(zwinobj))) {
         gui_close_window(c);
         return FALSE;
+    }
+    /* window.class opens it some lines higher than asked (9 on 3.2), so it
+     * would grow each time it is opened where it was: put it right, and ask
+     * for that much less from now on */
+    if (zprefs.w && zwin->Height != zprefs.h) {
+        WORD d = zwin->Height - zprefs.h;
+        if (d > 0 && d < 40)
+            extra += d;
+        ChangeWindowBox(zwin, x, y, zprefs.w, zprefs.h);
     }
     SetAttrs(G->tbbtn[7], GA_Disabled, TRUE, TAG_DONE);
     fit_columns();
@@ -1451,6 +1463,26 @@ BOOL gui_command(ULONG cmd)
     case CMD_FIND:       filter_open(p); break;
     case CMD_OPENWITH:   openwith_pick(p); break;
     case CMD_EDITOPENWITH: openwith_edit(); break;
+    case CMD_SESSION: {
+        ZWinCtx *cur = zcur, *c;
+        session_enable(!zprefs.session);
+        prefs_save();
+        FOR_WINDOWS(c) {
+            zcur = c;
+            menu_check(CMD_SESSION, zprefs.session);
+        }
+        zcur = cur;
+        break;
+    }
+    case CMD_WALLPAPER: {
+        ZEntry *v[1];
+        char f[ZPATH_MAX];
+        if (pane_selected_entries(p, v, 1) == 1 && !p->rem && !p->arc) {
+            pane_entry_path(p, v[0], f, sizeof(f));
+            wallpaper_set(f);
+        }
+        break;
+    }
     case CMD_NEXTTAB:    tab_cycle(p, 1); break;
     case CMD_PREVTAB:    tab_cycle(p, -1); break;
     case CMD_SELALL:     pane_select_all(p, TRUE); gui_update_status(); break;
@@ -1983,6 +2015,8 @@ static void context_menu(Pane *p)
                         p->rem || p->arc || p->virt == VIRT_DEVICES ? CTX_OFF : 0);
             }
         }
+        if (e->kind == KIND_IMAGE)
+            ADD("Set as Wallpaper", NULL, CMD_WALLPAPER, nsel == 1 && !p->rem && !p->arc ? 0 : CTX_OFF);
         SEP();
         ADD("Cut", "Ctrl+X", CMD_CUT, p->virt || p->arc ? CTX_OFF : 0);
         ADD("Copy", "Ctrl+C", CMD_COPY, p->virt == VIRT_DEVICES ? CTX_OFF : 0);
@@ -2772,6 +2806,7 @@ void gui_apply_prefs(void)
             rebuild = TRUE;
         }
     menu_check(CMD_TOGGLEINFO, zpane[0].showinfo);
+    menu_check(CMD_SESSION, zprefs.session);
     if (zprefs.split == SPLIT_VERT || zprefs.split == SPLIT_HORIZ)
         gui_set_split(zprefs.split);
     else if (rebuild)

@@ -72,6 +72,22 @@ static void drop_content(void)
     PV->textok = FALSE;
 }
 
+/* is there a picture DataType for this file? (without decoding it) */
+BOOL zpicture_ok(const char *path)
+{
+    BPTR lock = Lock((STRPTR)path, SHARED_LOCK);
+    struct DataType *dt;
+    BOOL ok = FALSE;
+    if (!lock)
+        return FALSE;
+    if ((dt = ObtainDataType(DTST_FILE, (APTR)lock, TAG_DONE))) {
+        ok = dt->dtn_Header->dth_GroupID == GID_PICTURE;
+        ReleaseDataType(dt);
+    }
+    UnLock(lock);
+    return ok;
+}
+
 static void load_picture(const char *path, WORD maxw, WORD maxh)
 {
     struct BitMapHeader *bmh = NULL;
