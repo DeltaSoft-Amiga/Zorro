@@ -23,7 +23,7 @@
  *
  * Tool types / arguments: CPU=NO, NET=NO, DISKS=NO, WIDTH=<pixels>,
  * MODE=AUTO|WINDOW|WIDGET, STYLE=BARS|GAUGES|GRAPHS, AUTOHIDE=YES,
- * ORDER=KWCHFDNS (Clock Weather CPU cHip Fast Disks Network System; a small
+ * ORDER=KWCHFDNSM (Clock Weather CPU cHip Fast Disks Network System Music; a small
  * letter hides it), CLOCK=DIGITAL|ANALOG, WEATHER=<town or lat,lon>,
  * FORECAST=NO, ALERTS=NO, TEMP=C|F, NETUP="command", NETDOWN="command" (%i = the
  * interface; defaults are Roadshow's ConfigureNetInterface).
@@ -61,11 +61,14 @@
 #include <dos/datetime.h>
 #include <graphics/gfxbase.h>
 #include <exec/resident.h>
+#include <rexx/storage.h>
+#include <rexx/rxslib.h>
+#include <proto/rexxsyslib.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VERSION "0.7"
+#define VERSION "0.8"
 #ifdef ZDEBUG
 static void tr(const char *m)
 {
@@ -133,10 +136,10 @@ static struct {
           0, FALSE, 0, "", FALSE };
 
 /* the meters, in the order they are shown; each can be hidden */
-enum { IT_CLOCK, IT_WEATHER, IT_CPU, IT_CHIP, IT_FAST, IT_DISKS, IT_NET, IT_SYSTEM, NIT };
-static const char itemkey[NIT + 1] = "KWCHFDNS";
+enum { IT_CLOCK, IT_WEATHER, IT_CPU, IT_CHIP, IT_FAST, IT_DISKS, IT_NET, IT_SYSTEM, IT_MUSIC, NIT };
+static const char itemkey[NIT + 1] = "KWCHFDNSM";
 static const char *itemname[NIT] = { "Clock", "Weather", "CPU", "Chip memory", "Fast memory",
-                                     "Disks", "Network", "System" };
+                                     "Disks", "Network", "System", "Now playing" };
 #define STYLE_RINGS  3
 
 /* a widget: a bar of meters of its own; there can be a few */
@@ -153,11 +156,12 @@ struct Widget {
     BOOL w_shown[NIT];
     UBYTE style[NIT];           /* by meter: STYLE_...; the clock 0 digital, 1 analog, 2 big;
                                  * the weather 0 with the next days, 1 without;
-                                 * the system 0 all of it, 1 in short */
+                                 * the system and the music 0 all of it, 1 in short */
     UBYTE theme;                /* its colours: TH_... */
     BOOL round;                 /* round corners */
     BYTE reshape;               /* ticks until it opens again, for its corners */
     WORD mx0, my0;              /* where a drag began */
+    WORD btx, bty, btw, bth;    /* the music buttons: the first one; btw 0 = none */
 };
 static struct Widget wgs[MAXWG];
 static int nwg = 1;
@@ -171,7 +175,7 @@ static struct Widget *W = &wgs[0];     /* the one being worked on */
 
 static void init_widget(struct Widget *w)
 {
-    static const BOOL dshown[NIT] = { TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE };
+    static const BOOL dshown[NIT] = { TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, FALSE };
     int i;
     memset(w, 0, sizeof(*w));
     w->width = 100;
@@ -197,11 +201,11 @@ static void set_all_styles(int st)
 {
     int i;
     for (i = 0; i < NIT; i++)
-        if (i != IT_CLOCK && i != IT_WEATHER && i != IT_SYSTEM)
+        if (i != IT_CLOCK && i != IT_WEATHER && i != IT_SYSTEM && i != IT_MUSIC)
             W->style[i] = st;
 }
 
-/* ORDER=KWCHFDNS: the letters in order, a small letter is hidden */
+/* ORDER=KWCHFDNSM: the letters in order, a small letter is hidden */
 static void parse_order(const char *o)
 {
     UBYTE n = 0, i, k;
@@ -1782,6 +1786,255 @@ static WORD draw_system(struct RastPort *rp, BOOL paint, WORD y)
     return y - y0 + 3;
 }
 
+/* ------------------------------------------------------------------ */
+/* now playing: AmigaAMP, asked through its ARexx port. It does not
+ * answer while it has a requester open, so we never wait for it: the
+ * questions go out together, and the next ones only when all of these
+ * have come back */
+
+#define AMPPORT "AMIGAAMP"
+enum { MQ_STATUS, MQ_TIME, MQ_TITLE, MQ_ARTIST, MQ_FILE, NMQ, MQ_CMD = NMQ };
+static const char *mquest[NMQ] = { "STATUS", "GETTIME", "GETTITLE", "GETARTIST", "GETFILENAME" };
+
+static struct MsgPort *mport;
+static int mout;                /* messages not back yet */
+static ULONG mcmds;             /* buttons pressed while it was busy: bits */
+static struct Music {
+    BOOL there;                 /* the player runs */
+    char state;                 /* 'P'lay, p'A'use, 'S'top */
+    LONG total, pos;            /* seconds */
+    char title[80], artist[60];
+} mu, munew;
+
+static BOOL music_send(const char *cmd, int what)
+{
+    struct RexxMsg *rm;
+    struct MsgPort *p;
+    if (!(rm = CreateRexxMsg(mport, NULL, NULL)))
+        return FALSE;
+    if (!(rm->rm_Args[0] = (STRPTR)CreateArgstring((STRPTR)cmd, strlen(cmd)))) {
+        DeleteRexxMsg(rm);
+        return FALSE;
+    }
+    rm->rm_Action = RXCOMM | (what < NMQ ? RXFF_RESULT : 0);
+    rm->rm_Args[15] = (STRPTR)(LONG)what;       /* ours: which question */
+    Forbid();
+    if ((p = FindPort((STRPTR)AMPPORT)))
+        PutMsg(p, (struct Message *)rm);
+    Permit();
+    if (!p) {
+        DeleteArgstring((UBYTE *)rm->rm_Args[0]);
+        DeleteRexxMsg(rm);
+        return FALSE;
+    }
+    mout++;
+    return TRUE;
+}
+
+/* once a second, and after a button */
+static void music_ask(void)
+{
+    static const char *cmds[3] = { "PREVIOUS", "PAUSE", "NEXT" };
+    int i;
+    if (mout)
+        return;                 /* it is busy: what we know stays */
+    if (!RexxSysBase && !(RexxSysBase = (struct RxsLib *)OpenLibrary((STRPTR)"rexxsyslib.library", 36)))
+        return;
+    if (!mport && !(mport = CreateMsgPort()))
+        return;
+    for (i = 0; i < 3; i++)
+        if (mcmds & (1 << i))
+            music_send(i == 1 && mu.state == 'S' ? "PLAY" : cmds[i], MQ_CMD);
+    mcmds = 0;
+    memset(&munew, 0, sizeof(munew));
+    for (i = 0; i < NMQ; i++)
+        if (!music_send(mquest[i], i))
+            break;
+    if (!mout)
+        memset(&mu, 0, sizeof(mu));     /* not running */
+}
+
+/* the answers; TRUE when they have all come */
+static BOOL music_answers(void)
+{
+    struct RexxMsg *rm;
+    BOOL any = FALSE;
+    while (mport && (rm = (struct RexxMsg *)GetMsg(mport))) {
+        LONG what = (LONG)rm->rm_Args[15];
+        const char *r = what < NMQ && rm->rm_Result1 == 0 ? (const char *)rm->rm_Result2 : NULL;
+        any = TRUE;
+        mout--;
+        rm->rm_Args[15] = NULL;
+        if (r) {
+            switch (what) {
+            case MQ_STATUS:
+                munew.there = TRUE;
+                munew.state = r[0] == 'P' && r[1] == 'L' ? 'P' : r[0] == 'P' ? 'A' : 'S';
+                break;
+            case MQ_TIME: {
+                long t = 0, p = 0;
+                sscanf(r, "%ld %ld", &t, &p);
+                munew.total = t;
+                munew.pos = p;
+                break;
+            }
+            case MQ_TITLE:
+                strncpy(munew.title, r, sizeof(munew.title) - 1);
+                break;
+            case MQ_ARTIST:
+                strncpy(munew.artist, r, sizeof(munew.artist) - 1);
+                break;
+            case MQ_FILE:
+                if (!munew.title[0]) {  /* no tag: the file's name, without .mp3 */
+                    char *dot;
+                    strncpy(munew.title, (char *)FilePart((STRPTR)r), sizeof(munew.title) - 1);
+                    if ((dot = strrchr(munew.title, '.')) && dot != munew.title && strlen(dot) <= 5)
+                        *dot = 0;
+                }
+                break;
+            }
+            DeleteArgstring((UBYTE *)r);
+        }
+        DeleteArgstring((UBYTE *)rm->rm_Args[0]);
+        rm->rm_Args[0] = NULL;
+        DeleteRexxMsg(rm);
+    }
+    if (!any || mout)
+        return FALSE;
+    mu = munew;
+    return TRUE;
+}
+
+static void music_stop(void)
+{
+    int i;
+    for (i = 0; mout && i < 40; i++) {
+        music_answers();
+        if (mout)
+            Delay(5);
+    }
+    if (mout) {
+        /* it still holds our messages: leave them and the port to it,
+         * and signal nobody when they come back */
+        Forbid();
+        mport->mp_Flags = PA_IGNORE;
+        mport->mp_SigTask = NULL;
+        Permit();
+        return;
+    }
+    if (mport)
+        DeleteMsgPort(mport);
+    mport = NULL;
+    if (RexxSysBase)
+        CloseLibrary((struct Library *)RexxSysBase);
+    RexxSysBase = NULL;
+}
+
+/* how many characters of s fit in the width, whole words if possible */
+static int fit_words(struct RastPort *rp, const char *s)
+{
+    int n = strlen(s), k;
+    while (n > 1 && TextLength(rp, (STRPTR)s, n) > cw)
+        n--;
+    if (s[n]) {
+        for (k = n; k > 0 && s[k] != ' '; k--)
+            ;
+        if (k > n / 3)
+            n = k;
+    }
+    return n;
+}
+
+/* a triangle that points to the right (d 1) or to the left (d -1) */
+static void arrow(struct RastPort *rp, WORD x, WORD y, WORD h, WORD d)
+{
+    WORD i;
+    for (i = 0; i <= h / 2; i++) {
+        Move(rp, x + d * i, y + i);
+        Draw(rp, x + d * i, y + h - 1 - i);
+    }
+}
+
+static WORD draw_music(struct RastPort *rp, BOOL paint, WORD y)
+{
+    WORD y0 = y, i, h, bw;
+    char t[80], a[24];
+    const char *s = mu.title;
+    if (!mu.there || !s[0])
+        y += line(rp, paint, y, mu.there ? "Nothing playing" : "No player", NULL, tc[TP_TEXT]);
+    else {
+        /* the title, on two lines when it is long */
+        for (i = 0; i < 2 && *s; i++) {
+            int n = i == 0 ? fit_words(rp, s) : (int)strlen(s);
+            memcpy(t, s, n);
+            t[n] = 0;
+            y += line(rp, paint, y, t, NULL, tc[TP_HI]);
+            for (s += n; *s == ' '; s++)
+                ;
+        }
+        if (mu.artist[0])
+            y += line(rp, paint, y, mu.artist, NULL, tc[TP_TEXT]);
+        if (W->style[IT_MUSIC] == 0 && mu.total > 0) {
+            snprintf(a, sizeof(a), "%ld:%02ld", (long)(mu.pos / 60), (long)(mu.pos % 60));
+            snprintf(t, sizeof(t), "%ld:%02ld", (long)(mu.total / 60), (long)(mu.total % 60));
+            y += line(rp, paint, y, a, t, tc[TP_TEXT]);
+            if (paint)
+                bar(rp, y, mu.pos > mu.total ? mu.total : mu.pos, mu.total, tc[TP_OK]);
+            y += BAR_H + 3;
+        }
+    }
+    if (mu.there) {
+        /* previous, play or pause, next */
+        h = fh + 6;
+        bw = (cw - 4) / 3;
+        if (bw > 40)
+            bw = 40;
+        if (paint) {
+            WORD bx = ox + (cw - 3 * bw - 4) / 2, ih = (h - 6) | 1, iy = y + (h - ih) / 2, iw = ih / 2;
+            W->btx = bx;
+            W->bty = y;
+            W->btw = bw;
+            W->bth = h;
+            for (i = 0; i < 3; i++) {
+                WORD x = bx + i * (bw + 2), cx = x + bw / 2;
+                SetAPen(rp, tc[TP_TRACK]);
+                RectFill(rp, x, y, x + bw - 1, y + h - 1);
+                SetAPen(rp, tc[TP_HI]);
+                if (i == 0) {
+                    arrow(rp, cx + iw / 2, iy, ih, -1);
+                    RectFill(rp, cx - iw / 2 - 2, iy, cx - iw / 2 - 1, iy + ih - 1);
+                } else if (i == 2) {
+                    arrow(rp, cx - iw / 2, iy, ih, 1);
+                    RectFill(rp, cx + iw / 2 + 1, iy, cx + iw / 2 + 2, iy + ih - 1);
+                } else if (mu.state == 'P') {
+                    RectFill(rp, cx - 3, iy, cx - 2, iy + ih - 1);
+                    RectFill(rp, cx + 1, iy, cx + 2, iy + ih - 1);
+                } else
+                    arrow(rp, cx - iw / 2, iy, ih, 1);
+            }
+        }
+        y += h + 2;
+    }
+    return y - y0 + 3;
+}
+
+/* a click on a music button? */
+static BOOL music_click(WORD x, WORD y)
+{
+    int i;
+    if (!W->btw || collapsed || y < W->bty || y >= W->bty + W->bth)
+        return FALSE;
+    for (i = 0; i < 3; i++) {
+        WORD bx = W->btx + i * (W->btw + 2);
+        if (x >= bx && x < bx + W->btw) {
+            mcmds |= 1 << i;
+            music_ask();
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /* draws the meters (paint) or only measures them; the height */
 static WORD render(struct RastPort *rp, BOOL paint)
 {
@@ -1789,6 +2042,8 @@ static WORD render(struct RastPort *rp, BOOL paint)
     char a[48];
     int i, k;
 
+    if (paint)
+        W->btw = 0;
     SetFont(rp, font);
     SetDrMd(rp, JAM1);
     tcol = 0;
@@ -1808,6 +2063,10 @@ static WORD render(struct RastPort *rp, BOOL paint)
         case IT_WEATHER:
             y += tile_flush();
             y += draw_weather(rp, paint, y);
+            break;
+        case IT_MUSIC:
+            y += tile_flush();
+            y += draw_music(rp, paint, y);
             break;
         case IT_SYSTEM:
             y += tile_flush();
@@ -2420,7 +2679,7 @@ static const char *lk_system[] = { "All", "Short", NULL };
 
 static const char **look_labels(int it)
 {
-    return it == IT_SYSTEM ? lk_system : it == IT_CLOCK ? lk_clock : it == IT_WEATHER ? lk_weather : lk_meter;
+    return it == IT_SYSTEM || it == IT_MUSIC ? lk_system : it == IT_CLOCK ? lk_clock : it == IT_WEATHER ? lk_weather : lk_meter;
 }
 
 static void set_width(int w);
@@ -2874,6 +3133,8 @@ static void s_apply(void)
         read_disks();
     if (anyshow(IT_NET) && !nifs && !netmsg[0])
         read_net(0, TRUE);
+    if (anyshow(IT_MUSIC))
+        music_ask();
     if (need(IT_WEATHER) && cfg.place[0] &&
         (strcmp(wx.forplace, cfg.place) || wx.fahrenheit != cfg.fahrenheit || (!wx.ok && !wproc)))
         weather_fetch();
@@ -3270,7 +3531,7 @@ static void read_args(void)
 
 /* the settings, kept in ENVARC:ZorroMeter.prefs:
  * "5 fahrenheit widgets memory limit disk limit net rain limit |place|x y width autohide ORDER STYLES theme round;..."
- * (STYLES: a digit for each meter, in KWCHFDNS order); what is set from
+ * (STYLES: a digit for each meter, in KWCHFDNSM order); what is set from
  * ZorroMeter itself wins over the tool types */
 static void load_pos(void)
 {
@@ -3320,7 +3581,7 @@ static void load_pos(void)
             W->round = rd != 0;
             parse_order(o);
             for (k = 0; k < NIT && st[k]; k++)
-                if (st[k] >= '0' && st[k] <= (k == IT_WEATHER || k == IT_SYSTEM ? '1' : k == IT_CLOCK ? '2' : '3'))
+                if (st[k] >= '0' && st[k] <= (k == IT_WEATHER || k == IT_SYSTEM || k == IT_MUSIC ? '1' : k == IT_CLOCK ? '2' : '3'))
                     W->style[k] = st[k] - '0';
             nwg++;
             if ((p = strchr(p, ';')))
@@ -3477,6 +3738,8 @@ int main(int argc, char **argv)
                     mask |= 1UL << wgs[i].w_win->UserPort->mp_SigBit;
             if (awin)
                 mask |= 1UL << awin->UserPort->mp_SigBit;
+            if (mport)
+                mask |= 1UL << mport->mp_SigBit;
             if (alwin)
                 mask |= 1UL << alwin->UserPort->mp_SigBit;
             sig = Wait(mask);
@@ -3507,6 +3770,18 @@ int main(int argc, char **argv)
                 GT_ReplyIMsg(m);
                 if (cp.Class != IDCMP_REFRESHWINDOW && !alerts_msg(&cp))
                     close_alerts();
+            }
+            if (mport && (sig & (1UL << mport->mp_SigBit)) && music_answers()) {
+                if (mcmds)
+                    music_ask();
+                for (i = 0; i < nwg; i++) {
+                    W = &wgs[i];
+                    if (shown[IT_MUSIC] && win) {
+                        fit();
+                        if (!collapsed)
+                            draw();
+                    }
+                }
             }
             if (wsig >= 0 && (sig & (1UL << wsig))) {
                 weather_done();
@@ -3564,6 +3839,8 @@ int main(int argc, char **argv)
                         if (ct) hpush(&hchip, (ULONG)((double)(ct - cf) * 100 / ct));
                         if (ft) hpush(&hfast, (ULONG)((double)(ft - ff) * 100 / ft));
                     }
+                    if (anyshow(IT_MUSIC))
+                        music_ask();
                     if (need(IT_DISKS) && ticks % 10 == 0) {
                         read_disks();
                         if (al[AL_DISK].on)
@@ -3642,7 +3919,9 @@ int main(int argc, char **argv)
                         draw();
                         break;
                     case IDCMP_MOUSEBUTTONS:
-                        if (widget && code == SELECTDOWN) {
+                        if (code == SELECTDOWN && music_click(mx, my))
+                            ;
+                        else if (widget && code == SELECTDOWN) {
                             W->dragging = TRUE;
                             W->mx0 = win->LeftEdge;
                             W->my0 = win->TopEdge;
@@ -3727,6 +4006,7 @@ int main(int argc, char **argv)
         close_msgs();
         save_pos();
         close_all();
+        music_stop();
         cpu_stop();
         weather_stop();
         if (wsig >= 0)

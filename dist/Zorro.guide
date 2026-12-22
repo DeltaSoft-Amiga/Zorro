@@ -316,6 +316,8 @@ The weather comes from open-meteo.com (free, no key needed) every 20 minutes: a 
 
 The System meter (hidden at first, turn it on in Settings) shows the version of AmigaOS and of the ROM, the CPU and FPU, the custom chips, Emu68 or UAE when the Amiga runs on one of them, the number of tasks and the time since the start. Its look Short keeps the system, the CPU and the time.
 
+The Now playing meter (hidden at first too) shows what AmigaAMP plays: title, artist and time, with buttons for the previous track, play or pause, and the next one. Without a title in the file it shows the file's name. Its look Short leaves out the time. AmigaAMP 3 is on Aminet (mus/play/AmigaAMP3-68k) and needs AHI; nothing has to be set in it.
+
 Alerts: a small message opens at the top right when Chip or Fast memory or a disk is fuller than the limit you set, when a network interface that was online goes away (while the Network meter is shown, with Roadshow), or when rain is likely within three hours (off at first; needs the weather place). It never takes the keyboard, goes away by itself after 20 seconds or with a click, and does not repeat until things have got better. Meters turn red at the same limits. The RAM disk, write-protected volumes and floppies give no alerts.
 
 Each widget has a theme of its own: Workbench (the colours of your Workbench), Midnight, Light, Neon, Phosphor or Sunset. With round corners, what is under the widget shows at its corners; when you drop a widget somewhere else it closes for a moment and opens again, so that its corners match the new place. A widget at the edge of the screen keeps square corners on that side, and so does one with Auto-Hide.
@@ -330,8 +332,9 @@ Tool types (or Shell arguments):
   MODE=AUTO|WINDOW|WIDGET  widget on the Zorro desktop (AUTO), or always a
                            window, or always a widget
   STYLE=BARS|GAUGES|GRAPHS|RINGS how the meters look
-  ORDER=KWCHFDNS           the meters in order: Clock Weather CPU cHip
-                           Fast Disks Network System; a small letter hides one
+  ORDER=KWCHFDNSM          the meters in order: Clock Weather CPU cHip
+                           Fast Disks Network System Music; a small
+                           letter hides one
   CLOCK=DIGITAL|ANALOG|BIG the clock
   THEME=Midnight           Workbench, Midnight, Light, Neon, Phosphor, Sunset
   CORNERS=ROUND|SQUARE     the corners of the widget
@@ -369,7 +372,8 @@ next (not released yet)
     clock, and Settings for the order, the meters shown and the width;
     rings, several widgets, one meter on its own; themes, round corners
     and a big clock; the weather of the next three days;
-    system information, and alerts for memory, disks, network and rain
+    system information, and alerts for memory, disks, network and rain;
+    what AmigaAMP plays, with buttons
   - the desktop no longer covers backdrop windows of other programs
   - an icon moved on the desktop no longer stays drawn in its old place
 
