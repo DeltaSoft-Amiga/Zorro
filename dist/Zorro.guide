@@ -288,18 +288,28 @@ Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
 @node ZorroMeter "ZorroMeter"
 @{b}ZorroMeter@{ub}
 
-ZorroMeter is a small companion program: a clock, the CPU load with its last minutes as a graph, free Chip and Fast memory, the free space of each disk and the network. Start it from its icon, or put it in WBStartup.
+ZorroMeter is a small companion program: a clock, the CPU load, free Chip and Fast memory, the free space of each disk and the network, in a slim bar at the right edge of the screen. Start it from its icon, or put it in WBStartup.
 
-When the Zorro desktop runs, ZorroMeter sits on it as a widget without borders; drag it with the left button and it stays where you leave it. Otherwise it opens in a small window of its own. Its menu (right button while it is active): Network Online, Network Offline, About, Quit.
+When the Zorro desktop runs, ZorroMeter sits on it without borders; drag it up or down with the left button (let it go near the edge and it docks there again). Otherwise it opens in a small window of its own. Its menu (right button while it is active):
 
-The network part works with any TCP/IP stack. With Roadshow it shows each interface, whatever the card: A2065, X-Surf, Plipbox, PPP, or genet.device and wifipi.device on a PiStorm with Emu68, with its address, whether it is online, and the traffic in and out. With other stacks it shows the address of the machine. A wireless device (wifipi.device, prism2.device and others that support the SANA-II wireless commands) also shows the network name and the signal in dBm, with bars.
+  Bars, Gauges, Graphs  how the meters look: thin bars, dials with a
+                        needle, or the last minute and a half as a graph
+  Auto-Hide             only a thin strip stays at the edge; the bar
+                        slides out when the pointer comes to it
+  Network Online/Offline, About, Quit
+
+The meters turn amber from 70% and red from 90%. Your choices and the place of the bar are kept.
+
+The network part works with any TCP/IP stack. With Roadshow it shows each interface, whatever the card: A2065, X-Surf, Plipbox, PPP, or genet.device and wifipi.device on a PiStorm with Emu68, with its address, whether it is online, and the traffic in and out. With other stacks it shows the address of the machine. A wireless device (wifipi.device, prism2.device and others that support the SANA-II wireless commands) also shows the network name and the signal, with bars.
 
 Network Online and Network Offline run Roadshow's ConfigureNetInterface for each interface; with another stack, set your own commands.
 
 Tool types (or Shell arguments):
   MODE=AUTO|WINDOW|WIDGET  widget on the Zorro desktop (AUTO), or always a
                            window, or always a widget
-  WIDTH=210                width in pixels
+  STYLE=BARS|GAUGES|GRAPHS how the meters look
+  AUTOHIDE=YES             hide at the edge until the pointer comes
+  WIDTH=100                width in pixels
   CPU=NO                   no CPU meter (see below)
   NET=NO, DISKS=NO         leave those out
   NETUP="command"          Network Online, %i = the interface
@@ -323,8 +333,8 @@ next (not released yet)
     own items (Shell commands, ARexx scripts, Workbench programs) from
     ENVARC:Zorro/OpenWith, Open With... to pick a program; ARexx SELECTED
   - ZorroMeter: clock, CPU, memory, disks and network (any card, Wi-Fi
-    signal and name on wireless SANA-II devices), as a widget on the Zorro
-    desktop or in a window
+    signal and name on wireless SANA-II devices) in a slim bar at the right
+    edge, as bars, gauges or graphs, with Auto-Hide
   - the desktop no longer covers backdrop windows of other programs
 
 0.9 (22.12.2026)
