@@ -67,6 +67,7 @@ typedef struct DIcon {
     struct DiskObject *tdob;    /* the icon theme's image, drawn instead (not ours) */
     BOOL   owndob;              /* dob is the object's own .info (we free it) */
     WORD   x, y;                /* image top-left, window coordinates */
+    WORD   ox, oy;              /* where a drag took it from */
     WORD   iw, ih;              /* image size */
     WORD   lw;                  /* label width */
     UBYTE  kind;
@@ -1416,7 +1417,8 @@ static void mouse_up(void)
         for (i = 0; i < nic; i++) {
             if (!ic[i].sel)
                 continue;
-            repaint_icon(&ic[i]);       /* where it was */
+            ic[i].ox = ic[i].x;
+            ic[i].oy = ic[i].y;
             ic[i].x += dx;
             ic[i].y += dy;
             if (ic[i].x < 0) ic[i].x = 0;
@@ -1425,6 +1427,14 @@ static void mouse_up(void)
             if (ic[i].y > zdesk->Height - ic[i].ih - fonth - 2) ic[i].y = zdesk->Height - ic[i].ih - fonth - 2;
             ic[i].hasxy = TRUE;
         }
+        /* all have moved: now clear where they were, then show them */
+        for (i = 0; i < nic; i++)
+            if (ic[i].sel) {
+                struct Rectangle b;
+                WORD mx = ic[i].x - ic[i].ox, my = ic[i].y - ic[i].oy;
+                icon_box(&ic[i], &b);
+                repaint(b.MinX - mx, b.MinY - my, b.MaxX - mx, b.MaxY - my);
+            }
         for (i = 0; i < nic; i++)
             if (ic[i].sel)
                 repaint_icon(&ic[i]);
