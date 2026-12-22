@@ -239,6 +239,17 @@ ULONG pane_selected_count(Pane *p)
     return c;
 }
 
+/* the selected entries, in list order */
+ULONG pane_selected_entries(Pane *p, ZEntry **v, ULONG max)
+{
+    struct Node *n;
+    ULONG c = 0;
+    for (n = p->lbnodes.lh_Head; n->ln_Succ && c < max; n = n->ln_Succ)
+        if (node_selected(n) && (v[c] = node_entry(n)))
+            c++;
+    return c;
+}
+
 /* called after a mouse click in the listbrowser */
 void pane_clicked(Pane *p, BOOL shift)
 {

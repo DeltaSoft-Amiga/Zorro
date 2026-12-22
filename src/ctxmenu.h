@@ -4,7 +4,7 @@
 
 #include <exec/types.h>
 
-#define CTX_MAX 32
+#define CTX_MAX 48
 
 enum {
     CTX_SEP       = 1,          /* a separator line */

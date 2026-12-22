@@ -82,6 +82,26 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 @{b}Filter and search@{ub}: Ctrl+F (Edit > Find..., or Find... in the menu of empty pane space) shows a Filter field below the pane. While you type, only the names that contain the text stay in the list, without regard to case; with wildcards (* ? #? | and the other AmigaDOS patterns) the whole name has to match, so *.info shows only icons. The status bar counts what is shown. Esc or the X button ends the filter, and so does going to another folder.
 Search Subfolders, or Shift+Return in the field, looks for the text in the folder and all folders below it. The results fill a list while the search goes on (the nearest folders first); Zorro stays usable, and Esc stops the search and keeps what was found. Each result shows its path below the folder searched. Open them as usual; Open Containing Folder in the right-click menu shows a result in its own folder, and Parent goes back to the folder searched. F5 searches again. A search can also be typed in the location field as search://Work:?name, and it stops after 5000 results.
 
+@{b}Open With and your own menu items@{ub}: the right-click menu of a file offers the programs that suit it (View with MultiView for pictures, Edit with TextEdit for text and so on), and Open With... (also in the Project menu) to pick any program; it starts like a Workbench program with the selected files, as if they were dropped on its icon. Afterwards Zorro offers to add that program to the menu of all files with the same extension.
+The items come from rules in ENVARC:Zorro/OpenWith, a text file that Project > Edit Open With Rules opens in TextEdit. Zorro writes a first one with examples, and reads it again when it changes. Each group starts with a section line that says what its items are for, then one "Menu text = command" line per item:
+
+  [all] [files] [folders]  what is selected (every item must match)
+  [type:Image]             a type as in the Type column: Text, Image,
+                           Audio, Video, Archive, Program, Script ...
+  [#?.(lha|lzx)]           an AmigaDOS pattern for the name (* = #?)
+  [here]                   the menu of empty space in a folder
+
+In the command, %f stands for the selected files (full paths, quoted), %n for the name of the first one, %p for the folder shown and %% for a percent sign; without them the files go at the end. "WB program" starts a Workbench program with the files. A command that is a .rexx script, or starts with rx, runs through ARexx, and the script can ask Zorro for the selection (SELECTED) at the port ZORRO. Anything else runs as a Shell command in the folder shown, and its output, if any, shows in a window. Examples:
+
+  [type:Image]
+  View with MultiView = WB SYS:Utilities/MultiView
+  [#?.lha]
+  Test the archive = C:LhA t %f
+  [files]
+  Copy to RAM = C:Copy %f RAM:
+  [here]
+  Make a backup = rx Work:Backup.rexx %p
+
 @{b}Windows@{ub}: Project > New Window opens another window on the same folder; each window has its own panes, view and preview. Closing a window closes only it; Zorro ends with the last one (unless the desktop runs).
 
 @{b}Leave Out on Desktop@{ub} (Project menu) puts the selected files and drawers on the desktop, as Workbench's Leave Out does; Put Away on the desktop takes them back.
@@ -225,7 +245,8 @@ Port: ZORRO
                       FORWARD, PARENT, HOME, SWITCH, SELALL, SELNONE,
                       SORTNAME, SORTSIZE, SORTTYPE, SORTDATE, CONNECT,
                       OPENWB, TOGGLEINFO, LEAVEOUT, NEWWINDOW, NEWTAB,
-                      CLOSETAB, NEXTTAB, PREVTAB, FIND, TRASH,
+                      CLOSETAB, NEXTTAB, PREVTAB, FIND, OPENWITH,
+                      EDITOPENWITH, TRASH,
                       INFO, HELP, REQUIREMENTS,
                       THEME0..THEME8, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
@@ -239,6 +260,9 @@ Port: ZORRO
   SEARCH NAME/A,FOLDER
                       searches the folder (the pane's by default) and
                       its subfolders; BUSY is 1 while it runs
+  SELECTED INDEX/N,PANE/N
+                      returns how many are selected, or with INDEX
+                      the full path of that one (from 1)
 
 Commands work on the window used last.
   QUIT
@@ -271,6 +295,9 @@ next (not released yet)
   - search in subfolders, in the background, with the results in a list
     (search://folder?name); Open Containing Folder
   - ARexx: FILTER and SEARCH
+  - Open With: programs for each file type in the right-click menu, your
+    own items (Shell commands, ARexx scripts, Workbench programs) from
+    ENVARC:Zorro/OpenWith, Open With... to pick a program; ARexx SELECTED
 
 0.9 (22.12.2026)
   - right-click menus on files, folders, empty pane space and desktop

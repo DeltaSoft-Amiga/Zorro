@@ -368,6 +368,15 @@ void   pane_add_nodes(Pane *p, ULONG from);  /* entries from..count got added */
 BOOL   pane_reveal(Pane *p, const char *full);  /* its folder, with it selected */
 void   gui_filter_tick(void);
 
+/* openwith.c: Open With, and your own menu items (ENVARC:Zorro/OpenWith) */
+#define OPENWITH_MAX 12
+int    openwith_items(Pane *p, BOOL here, const char **labels, int max);
+BOOL   openwith_run(Pane *p, int i, BOOL here);   /* i: as openwith_items listed */
+BOOL   openwith_pick(Pane *p);                    /* Open With...: a program */
+void   openwith_edit(void);
+void   openwith_free(void);
+ULONG  pane_selected_entries(Pane *p, ZEntry **v, ULONG max);
+
 /* tabs.c */
 void   tabs_init(Pane *p);
 void   tabs_free(Pane *p);

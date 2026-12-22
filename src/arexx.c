@@ -46,7 +46,7 @@ static const char *cmd_names[CMD_COUNT] = {
     "TRASH", "INFO", "HELP", "REQUIREMENTS",
     "BOOKMARK",
     "NEWTAB", "CLOSETAB", "NEXTTAB", "PREVTAB",
-    "FIND"
+    "FIND", "OPENWITH", "EDITOPENWITH"
 };
 
 ULONG cmd_from_name(const char *name)
@@ -130,6 +130,26 @@ RXF(rx_search)
     zrexx_quiet = FALSE;
 }
 
+/* SELECTED [INDEX/N] [PANE/N]: how many are selected, or the full path
+ * of the INDEXth (from 1) */
+RXF(rx_selected)
+{
+    Pane *p = arg_pane((ULONG *)ac->ac_ArgList[1]);
+    ZEntry *v[512];
+    ULONG n = pane_selected_entries(p, v, 512);
+    ULONG *ix = (ULONG *)ac->ac_ArgList[0];
+    rxresult[0] = 0;
+    if (!ix)
+        snprintf(rxresult, sizeof(rxresult), "%lu", (unsigned long)n);
+    else if (*ix >= 1 && *ix <= n)
+        pane_entry_path(p, v[*ix - 1], rxresult, sizeof(rxresult));
+    else {
+        ac->ac_RC = 5;
+        return;
+    }
+    ac->ac_Result = rxresult;
+}
+
 RXF(rx_error)
 {
     xstrlcpy(rxresult, zlasterr, sizeof(rxresult));
@@ -210,6 +230,7 @@ static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"BUSY",   11, (APTR)rx_busy,  (STRPTR)"PANE/N",        0, NULL, 0, 0, NULL },
     { (STRPTR)"FILTER", 12, (APTR)rx_filter, (STRPTR)"TEXT,PANE/N",  0, NULL, 0, 0, NULL },
     { (STRPTR)"SEARCH", 13, (APTR)rx_search, (STRPTR)"NAME/A,FOLDER", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"SELECTED", 14, (APTR)rx_selected, (STRPTR)"INDEX/N,PANE/N", 0, NULL, 0, 0, NULL },
     { NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL }
 };
 
