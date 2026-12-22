@@ -380,6 +380,8 @@ next (not released yet)
     title bar
   - a new wallpaper or icon font (Prefs/WBPattern, Prefs/Font) shows on
     the desktop at once, without a restart
+  - no grey area is left on the desktop where a menu was, while a
+    requester is open
 
 0.9 (22.12.2026)
   - right-click menus on files, folders, empty pane space and desktop

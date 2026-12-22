@@ -1105,6 +1105,7 @@ static BOOL desk_menu(void)
     ADD("About Zorro...", DM_ABOUT, 0);
 #undef ADD
     cmd = ctxmenu_run(zdesk, zscr->MouseX, zscr->MouseY, it, n);
+    handle_refresh();                   /* where the menu was, before any requester */
     if (cmd == DM_SHELL) {
         BPTR nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
         if (SystemTags((STRPTR)"NewShell WINDOW \"CON:40/40/640/200/Zorro Shell/AUTO/CLOSE\"",
@@ -1150,6 +1151,7 @@ static BOOL icon_menu(WORD x, WORD y)
     }
 #undef ADD
     cmd = ctxmenu_run(zdesk, zscr->MouseX, zscr->MouseY, it, n);
+    handle_refresh();                   /* where the menu was, before any requester */
     if (!cmd || !zdesk)
         return TRUE;
     /* Format and Empty Trash act on the icon that was clicked */
