@@ -91,6 +91,14 @@ void tab_label(const char *path, char *out, ULONG len)
 {
     const char *f;
     int vk = virt_kind(path);
+    if (vk == VIRT_SEARCH) {
+        char root[ZPATH_MAX], pat[64];
+        if (search_parse(path, root, sizeof(root), pat, sizeof(pat)))
+            snprintf(out, len, "Search: %.12s", pat);
+        else
+            xstrlcpy(out, "Search", len);
+        return;
+    }
     if (vk) {
         xstrlcpy(out, vk == VIRT_DEVICES ? "Devices" : "Desktop", len);
         return;

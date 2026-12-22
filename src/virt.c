@@ -26,6 +26,8 @@ struct Vol {
 
 int virt_kind(const char *path)
 {
+    if (!Strnicmp((STRPTR)path, (STRPTR)VIRT_SEARCH_PREFIX, strlen(VIRT_SEARCH_PREFIX)))
+        return VIRT_SEARCH;
     if (!Stricmp((STRPTR)path, (STRPTR)VIRT_DEVICES_PATH) ||
         !Stricmp((STRPTR)path, (STRPTR)"devices:/") || !Stricmp((STRPTR)path, (STRPTR)"devices:"))
         return VIRT_DEVICES;
@@ -165,6 +167,8 @@ LONG virt_list(int kind, ZListing *l)
 
     if (!rem_listing_begin(l))
         return ERROR_NO_FREE_STORE;
+    if (kind == VIRT_SEARCH)
+        return 0;               /* search.c fills it */
     n = get_volumes(vols, MAX_VOLS);
     {
         /* the boot volume first, as on Workbench */

@@ -45,7 +45,8 @@ static const char *cmd_names[CMD_COUNT] = {
     "LEAVEOUT", "NEWWINDOW",
     "TRASH", "INFO", "HELP", "REQUIREMENTS",
     "BOOKMARK",
-    "NEWTAB", "CLOSETAB", "NEXTTAB", "PREVTAB"
+    "NEWTAB", "CLOSETAB", "NEXTTAB", "PREVTAB",
+    "FIND"
 };
 
 ULONG cmd_from_name(const char *name)
@@ -90,6 +91,45 @@ RXF(rx_cmd)
     ac->ac_RC = 0;
 }
 
+/* FILTER [TEXT]: show only the names that match, no text = all */
+RXF(rx_filter)
+{
+    Pane *p = arg_pane((ULONG *)ac->ac_ArgList[1]);
+    pane_set_filter(p, ac->ac_ArgList[0] ? (STRPTR)ac->ac_ArgList[0] : (STRPTR)"");
+    ac->ac_RC = 0;
+}
+
+/* SEARCH NAME/A [FOLDER]: files and folders below the folder (the pane's
+ * by default) whose names match */
+RXF(rx_search)
+{
+    Pane *p = &zpane[zactive];
+    char url[ZPATH_MAX];
+    const char *root = ac->ac_ArgList[1] ? (const char *)ac->ac_ArgList[1] : (const char *)p->path;
+    char r2[ZPATH_MAX], pat[64];
+    if (p->virt == VIRT_SEARCH && !ac->ac_ArgList[1] &&
+        search_parse(p->path, r2, sizeof(r2), pat, sizeof(pat)))
+        root = r2;
+    if (!zwin && !ac->ac_ArgList[1]) {
+        ac->ac_RC = 10;                 /* desktop only: no folder to search */
+        return;
+    }
+    search_url(url, sizeof(url), root, (STRPTR)ac->ac_ArgList[0]);
+    if (!zwin) {                        /* desktop only: a window for it */
+        ac->ac_RC = 10;
+        if (gui_new_window(url, FALSE)) {
+            gui_command(CMD_VIEW_LIST);
+            ac->ac_RC = 0;
+        }
+        return;
+    }
+    gui_command(CMD_VIEW_LIST);
+    zlasterr[0] = 0;
+    zrexx_quiet = TRUE;
+    ac->ac_RC = pane_go(p, url, TRUE) ? 0 : 10;
+    zrexx_quiet = FALSE;
+}
+
 RXF(rx_error)
 {
     xstrlcpy(rxresult, zlasterr, sizeof(rxresult));
@@ -101,7 +141,7 @@ RXF(rx_error)
 RXF(rx_busy)
 {
     Pane *p = arg_pane((ULONG *)ac->ac_ArgList[0]);
-    BOOL busy = !p->arc && !p->rem && p->sniffpos < p->lst.count;
+    BOOL busy = (!p->arc && !p->rem && p->sniffpos < p->lst.count) || search_running(p);
     xstrlcpy(rxresult, busy || grid_pending(p) ? "1" : "0", sizeof(rxresult));
     ac->ac_Result = rxresult;
 }
@@ -168,6 +208,8 @@ static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"QUIT",   8, (APTR)rx_quit,   NULL,                    0, NULL, 0, 0, NULL },
     { (STRPTR)"ERROR",  10, (APTR)rx_error, NULL,                    0, NULL, 0, 0, NULL },
     { (STRPTR)"BUSY",   11, (APTR)rx_busy,  (STRPTR)"PANE/N",        0, NULL, 0, 0, NULL },
+    { (STRPTR)"FILTER", 12, (APTR)rx_filter, (STRPTR)"TEXT,PANE/N",  0, NULL, 0, 0, NULL },
+    { (STRPTR)"SEARCH", 13, (APTR)rx_search, (STRPTR)"NAME/A,FOLDER", 0, NULL, 0, 0, NULL },
     { NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL }
 };
 

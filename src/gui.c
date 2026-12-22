@@ -28,6 +28,7 @@
 #include <proto/button.h>
 #include <proto/string.h>
 #include <proto/clicktab.h>
+#include <proto/input.h>
 #include <proto/scroller.h>
 #include <gadgets/scroller.h>
 #include <clib/alib_protos.h>
@@ -57,6 +58,7 @@ enum {
     GID_LB0 = 50, GID_LB1, GID_HDR0 = 60, GID_HDR1,
     GID_GRID0 = 70, GID_GRID1, GID_GSCR0 = 80, GID_GSCR1,
     GID_TAB0 = 90, GID_TAB1,
+    GID_FSTR0 = 110, GID_FSTR1, GID_FSRCH0, GID_FSRCH1, GID_FCLOSE0, GID_FCLOSE1,
     GID_PLACES = 100
 };
 
@@ -175,6 +177,8 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Select All",       (STRPTR)"A", 0, 0, (APTR)CMD_SELALL },
     {  NM_ITEM, (STRPTR)"Select None",       0, 0, 0, (APTR)CMD_SELNONE },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Find...  Ctrl+F",  (STRPTR)"F", 0, 0, (APTR)CMD_FIND },
     { NM_TITLE, (STRPTR)"View",              0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Reload",           (STRPTR)"R", 0, 0, (APTR)CMD_REFRESH },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
@@ -443,20 +447,53 @@ static Object *make_tabbar(int i)
     End;
 }
 
+/* the filter bar below a pane (Ctrl+F) */
+static Object *make_filterbar(int i)
+{
+    Pane *p = &zpane[i];
+    p->fstr = NULL;
+    if (!p->fshow)
+        return NULL;
+    return HLayoutObject,
+        LAYOUT_SpaceOuter, FALSE,
+        LAYOUT_AddChild, p->fstr = StringObject,
+            GA_ID, GID_FSTR0 + i,
+            GA_RelVerify, TRUE,
+            STRINGA_MaxChars, sizeof(p->filter) - 1,
+            STRINGA_TextVal, (ULONG)p->filter,
+        End,
+        CHILD_Label, LabelObject, LABEL_Text, (ULONG)"Filter", End,
+        LAYOUT_AddChild, ButtonObject,
+            GA_ID, GID_FSRCH0 + i,
+            GA_RelVerify, TRUE,
+            GA_Text, (ULONG)"Search Subfolders",
+        End,
+        CHILD_WeightedWidth, 0,
+        LAYOUT_AddChild, ButtonObject,
+            GA_ID, GID_FCLOSE0 + i,
+            GA_RelVerify, TRUE,
+            GA_Text, (ULONG)" X ",
+        End,
+        CHILD_WeightedWidth, 0,
+    End;
+}
+
 static Object *make_panegroup(int i)
 {
     Pane *p = &zpane[i];
-    Object *tb = make_tabbar(i);
+    Object *tb = make_tabbar(i), *fb = make_filterbar(i);
     if (zsplit == SPLIT_NONE) {
         p->header = NULL;
         p->tabgrp = NULL;
-        if (!tb)
+        if (!tb && !fb)
             return make_view(i);
         return p->tabgrp = VLayoutObject,
             LAYOUT_SpaceInner, FALSE,
-            LAYOUT_AddChild, tb,
-            CHILD_WeightedHeight, 0,
+            tb ? LAYOUT_AddChild : TAG_IGNORE, (ULONG)tb,
+            tb ? CHILD_WeightedHeight : TAG_IGNORE, 0,
             LAYOUT_AddChild, make_view(i),
+            fb ? LAYOUT_AddChild : TAG_IGNORE, (ULONG)fb,
+            fb ? CHILD_WeightedHeight : TAG_IGNORE, 0,
         End;
     }
     snprintf(G->hdrtxt[i], sizeof(G->hdrtxt[i]), "%s %s", i == zactive ? "\273" : " ", p->path);
@@ -476,6 +513,8 @@ static Object *make_panegroup(int i)
         tb ? LAYOUT_AddChild : TAG_IGNORE, (ULONG)tb,
         tb ? CHILD_WeightedHeight : TAG_IGNORE, 0,
         LAYOUT_AddChild, make_view(i),
+        fb ? LAYOUT_AddChild : TAG_IGNORE, (ULONG)fb,
+        fb ? CHILD_WeightedHeight : TAG_IGNORE, 0,
     End;
 }
 
@@ -489,6 +528,7 @@ static Object *make_panes(void)
         zpane[i].header = NULL;
         zpane[i].tabbar = NULL;
         zpane[i].tabgrp = NULL;
+        zpane[i].fstr = NULL;
     }
     if (zsplit == SPLIT_NONE)
         return G->panesgrp = VLayoutObject,
@@ -624,9 +664,27 @@ void gui_update_location(void)
     if (!zwin)
         return;
     {
+        /* a pane went to another folder: its filter bar closes */
+        BOOL rb = FALSE;
+        for (i = 0; i < ZPANES; i++)
+            if (zpane[i].fclose) {
+                zpane[i].fclose = FALSE;
+                if (zpane[i].fshow) {
+                    zpane[i].fshow = FALSE;
+                    rb = TRUE;
+                }
+            }
+        if (rb)
+            rebuild_panes();
+    }
+    {
         /* "Prefs - Zorro", or "WorkBenchP32 - Zorro" at a volume root */
         const char *f = path_file(p->path);
-        if (p->virt)
+        if (p->virt == VIRT_SEARCH) {
+            char t[40];
+            tab_label(p->path, t, sizeof(t));
+            snprintf(G->wintitle, sizeof(G->wintitle), "%s - Zorro", t);
+        } else if (p->virt)
             snprintf(G->wintitle, sizeof(G->wintitle), "%s - Zorro",
                      p->virt == VIRT_DEVICES ? "Devices" : "Desktop");
         else if (f[0])
@@ -1094,6 +1152,8 @@ static BOOL gui_hide(void)
     return zdesk != NULL || nwindows() > 1;
 }
 
+static struct IOStdReq ioreq;    /* input.device, see held_qualifiers */
+
 /* everything, at the end */
 void gui_close(void)
 {
@@ -1108,6 +1168,9 @@ void gui_close(void)
     if (tabclose)
         DisposeObject(tabclose);
     tabclose = NULL;
+    if (ioreq.io_Device)
+        CloseDevice((struct IORequest *)&ioreq);
+    ioreq.io_Device = NULL;
     if (vi) FreeVisualInfo(vi);
     vi = NULL;
     icons_free();
@@ -1234,6 +1297,90 @@ static void toggle_preview(void)
 }
 
 /* archives open in a pane are read-only */
+/* the qualifier keys held down now (input.device), for gadget messages
+ * that do not carry them */
+static UWORD held_qualifiers(void)
+{
+    static BOOL tried;
+    if (!tried) {
+        tried = TRUE;
+        if (OpenDevice((STRPTR)"input.device", 0, (struct IORequest *)&ioreq, 0))
+            ioreq.io_Device = NULL;
+    }
+    if (!ioreq.io_Device)
+        return 0;
+    {
+        struct Library *InputBase = (struct Library *)ioreq.io_Device;
+        return PeekQualifier();
+    }
+}
+
+/* Ctrl+F: the filter bar of the active pane, with the cursor in it */
+static void filter_open(Pane *p)
+{
+    if (!p->fshow) {
+        p->fshow = TRUE;
+        p->fclose = FALSE;
+        rebuild_panes();
+    }
+    if (p->fstr && zwin)
+        ActivateLayoutGadget((struct Gadget *)G->root, zwin, NULL, (ULONG)p->fstr);
+}
+
+static void filter_close(Pane *p)
+{
+    pane_set_filter(p, "");
+    if (p->fshow) {
+        p->fshow = FALSE;
+        rebuild_panes();
+    }
+    gui_update_status();
+}
+
+/* the text of the filter bar searches the folder and its subfolders */
+static void filter_search(Pane *p)
+{
+    STRPTR t = NULL;
+    char url[ZPATH_MAX], root[ZPATH_MAX], pat[64];
+    if (p->fstr)
+        GetAttr(STRINGA_TextVal, p->fstr, (ULONG *)&t);
+    if (!t || !t[0]) {
+        gui_flash("Type a name to search for");
+        return;
+    }
+    if (p->virt == VIRT_SEARCH && search_parse(p->path, root, sizeof(root), pat, sizeof(pat)))
+        ;                               /* a new search in the same folder */
+    else if (p->virt || p->rem || p->arc) {
+        gui_flash("Searching works in folders on disks");
+        return;
+    } else
+        xstrlcpy(root, p->path, sizeof(root));
+    xstrlcpy(pat, t, sizeof(pat));
+    search_url(url, sizeof(url), root, pat);
+    if (p->view != VIEW_LIST) {         /* results are paths: a list shows them */
+        p->view = VIEW_LIST;
+        rebuild_panes();
+    }
+    pane_go(p, url, TRUE);
+}
+
+/* from the timer: the filter follows what is typed in the bar */
+void gui_filter_tick(void)
+{
+    int i;
+    if (!zwin)
+        return;
+    for (i = 0; i < ZPANES; i++) {
+        Pane *p = &zpane[i];
+        STRPTR t = NULL;
+        if (!p->fstr || p->fclose)
+            continue;
+        GetAttr(STRINGA_TextVal, p->fstr, (ULONG *)&t);
+        if (t && strcmp(t, p->filter))
+            pane_set_filter(p, t);
+    }
+}
+
 static BOOL writable(Pane *p)
 {
     if (p->virt) {
@@ -1298,6 +1445,7 @@ BOOL gui_command(ULONG cmd)
         else
             return gui_hide();
         break;
+    case CMD_FIND:       filter_open(p); break;
     case CMD_NEXTTAB:    tab_cycle(p, 1); break;
     case CMD_PREVTAB:    tab_cycle(p, -1); break;
     case CMD_SELALL:     pane_select_all(p, TRUE); gui_update_status(); break;
@@ -1398,7 +1546,8 @@ BOOL gui_command(ULONG cmd)
             "Keys: Ctrl+L location, F5 reload, F3 split,\n"
             "Alt+Left/Right history, Backspace parent,\n"
             "Tab other pane, Ctrl+H icon files, Ctrl+Q quit,\n"
-            "Ctrl+T new tab, Ctrl+W close tab, Ctrl+Tab next tab");
+            "Ctrl+T new tab, Ctrl+W close tab, Ctrl+Tab next tab,\n"
+            "Ctrl+F filter and search");
         break;
     }
     return TRUE;
@@ -1540,6 +1689,15 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
     case K_ESC:
         G->tabuf[0] = 0;
         if (zjob) return gui_command(CMD_ABORT);
+        if (search_running(p)) {
+            search_stop(p);
+            gui_update_status();
+            return TRUE;
+        }
+        if (p->fshow || p->filter[0]) {
+            filter_close(p);
+            return TRUE;
+        }
         return gui_command(CMD_SELNONE);
     case K_DEL:   return gui_command(shift ? CMD_DELETE : CMD_TRASH);
     }
@@ -1563,6 +1721,7 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         case 'q': return gui_command(CMD_QUIT);
         case 'w': return gui_command(CMD_CLOSETAB);
         case 't': return gui_command(CMD_NEWTAB);
+        case 'f': return gui_command(CMD_FIND);
         case 'k': return gui_command(CMD_CONNECT);
         case '1': return gui_command(CMD_VIEW_LIST);
         case '2': return gui_command(CMD_VIEW_ICONS);
@@ -1738,7 +1897,7 @@ static void rmb_track(void)
     Permit();
 }
 
-enum { CX_NEWWIN = 0x7000, CX_OTHERPANE, CX_SHELL, CX_NEWTAB,
+enum { CX_NEWWIN = 0x7000, CX_OTHERPANE, CX_SHELL, CX_NEWTAB, CX_REVEAL,
        CX_PL_OPEN, CX_PL_PASTE, CX_PL_INFO, CX_PL_FORMAT,
        CX_PL_ADDBM, CX_PL_RMBM, CX_PL_UP, CX_PL_DOWN, CX_PL_RELOAD };
 
@@ -1796,6 +1955,8 @@ static void context_menu(Pane *p)
     if (e) {
         BOOL dir = e->dtype > 0 || e->kind == KIND_DIR || e->kind == KIND_LINKDIR || e->kind == KIND_VOLUME;
         ADD("Open", "Return", CMD_OPEN, 0);
+        if (p->virt == VIRT_SEARCH && e->target)
+            ADD("Open Containing Folder", NULL, CX_REVEAL, nsel == 1 ? 0 : CTX_OFF);
         if (dir) {
             ADD("Open in New Tab", "Middle click", CX_NEWTAB, nsel == 1 ? 0 : CTX_OFF);
             ADD("Open in New Window", NULL, CX_NEWWIN, nsel == 1 ? 0 : CTX_OFF);
@@ -1833,6 +1994,7 @@ static void context_menu(Pane *p)
         ADD("Paste", "Ctrl+V", CMD_PASTE, clip_count() && !p->virt && !p->arc ? 0 : CTX_OFF);
         SEP();
         ADD("Select All", "Ctrl+A", CMD_SELALL, 0);
+        ADD("Find...", "Ctrl+F", CMD_FIND, 0);
         ADD("Reload", "F5", CMD_REFRESH, 0);
         SEP();
         ADD("View as List", "Ctrl+1", CMD_VIEW_LIST, p->grid ? CTX_CHECKABLE : CTX_CHECKED);
@@ -1873,6 +2035,12 @@ static void context_menu(Pane *p)
     case CX_SHELL:
         open_shell(p->path);
         break;
+    case CX_REVEAL: {
+        char full[ZPATH_MAX];
+        xstrlcpy(full, e->target, sizeof(full));
+        pane_reveal(p, full);
+        break;
+    }
     default:
         gui_command(cmd);
         break;
@@ -2275,6 +2443,29 @@ BOOL gui_handle(ULONG result, UWORD code)
         case GID_HDR0:
         case GID_HDR1:
             gui_set_active(id - GID_HDR0);
+            break;
+        case GID_FSTR0:
+        case GID_FSTR1: {
+            /* Return in the filter: Shift+Return searches the subfolders */
+            Pane *fp = &zpane[id - GID_FSTR0];
+            ULONG qual = 0;
+            gui_set_active(fp->id);
+            qual = held_qualifiers();
+            if (qual & Q_SHIFT)
+                filter_search(fp);
+            else
+                gui_filter_tick();
+            break;
+        }
+        case GID_FSRCH0:
+        case GID_FSRCH1:
+            gui_set_active(id - GID_FSRCH0);
+            filter_search(&zpane[id - GID_FSRCH0]);
+            break;
+        case GID_FCLOSE0:
+        case GID_FCLOSE1:
+            gui_set_active(id - GID_FCLOSE0);
+            filter_close(&zpane[id - GID_FCLOSE0]);
             break;
         case GID_TAB0:
         case GID_TAB1: {
