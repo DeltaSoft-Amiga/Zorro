@@ -62,6 +62,7 @@ void pane_free(Pane *p)
 {
     int i;
     tabs_free(p);
+    search_free(p);
     pane_notify_stop(p);
     pane_detach(p);
     free_nodes(p);
@@ -82,6 +83,33 @@ void pane_free(Pane *p)
     p->hcount = p->hpos = 0;
 }
 
+static struct Node *make_node(ZEntry *e)
+{
+    return AllocListBrowserNode(NCOLS,
+            LBNA_UserData, (ULONG)e,
+            LBNA_Column, 0,
+                LBNCA_RenderHook, (ULONG)icon_hook(),
+                LBNCA_HookHeight, 16,
+            LBNA_Column, 1,
+                LBNCA_Text, (ULONG)e->name,
+            LBNA_Column, 2,
+                LBNCA_Text, (ULONG)e->sizetxt,
+                LBNCA_Justification, LCJ_RIGHT,
+            LBNA_Column, 3,
+                LBNCA_Text, (ULONG)kind_name(e->kind),
+            LBNA_Column, 4,
+                LBNCA_Text, (ULONG)e->datetxt,
+            TAG_DONE);
+}
+
+/* shown: not an icon file (unless they are wanted), and through the filter */
+static BOOL entry_shown(Pane *p, ZEntry *e)
+{
+    if (e->kind == KIND_INFO && !p->showinfo)
+        return FALSE;
+    return filter_match(p, e->name);
+}
+
 /* (re)create the listbrowser nodes from the sorted listing */
 static void build_nodes(Pane *p)
 {
@@ -92,28 +120,64 @@ static void build_nodes(Pane *p)
         ZEntry *e = p->lst.ent[i];
         struct Node *n;
         e->lbnode = NULL;
-        if (e->kind == KIND_INFO && !p->showinfo)
+        if (!entry_shown(p, e))
             continue;
-        n = AllocListBrowserNode(NCOLS,
-                LBNA_UserData, (ULONG)e,
-                LBNA_Column, 0,
-                    LBNCA_RenderHook, (ULONG)icon_hook(),
-                    LBNCA_HookHeight, 16,
-                LBNA_Column, 1,
-                    LBNCA_Text, (ULONG)e->name,
-                LBNA_Column, 2,
-                    LBNCA_Text, (ULONG)e->sizetxt,
-                    LBNCA_Justification, LCJ_RIGHT,
-                LBNA_Column, 3,
-                    LBNCA_Text, (ULONG)kind_name(e->kind),
-                LBNA_Column, 4,
-                    LBNCA_Text, (ULONG)e->datetxt,
-                TAG_DONE);
-        if (!n)
+        if (!(n = make_node(e)))
             break;
         AddTail(&p->lbnodes, n);
         e->lbnode = n;
     }
+}
+
+/* entries from..count were added to the listing (a search going on) */
+void pane_add_nodes(Pane *p, ULONG from)
+{
+    ULONG i, top = 0;
+    if (p->lb)
+        GetAttr(LISTBROWSER_Top, p->lb, &top);
+    pane_detach(p);
+    for (i = from; i < p->lst.count; i++) {
+        ZEntry *e = p->lst.ent[i];
+        struct Node *n;
+        /* a sort in between may have made its node already */
+        if (e->lbnode || !entry_shown(p, e) || !(n = make_node(e)))
+            continue;
+        AddTail(&p->lbnodes, n);
+        e->lbnode = n;
+    }
+    grid_reload(p, FALSE);
+    if (p->lb)
+        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
+                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
+                       LISTBROWSER_Top, top,
+                       TAG_DONE);
+}
+
+/* show only the names that match f ("" = all) */
+void pane_set_filter(Pane *p, const char *f)
+{
+    if (!strcmp(f, p->filter))
+        return;
+    xstrlcpy(p->filter, f, sizeof(p->filter));
+    filter_compile(p);
+    if (p->fstr && p->ctx->win) {
+        STRPTR t = NULL;
+        GetAttr(STRINGA_TextVal, p->fstr, (ULONG *)&t);
+        if (!t || strcmp(t, p->filter))     /* set from ARexx or Esc */
+            SetGadgetAttrs((struct Gadget *)p->fstr, p->ctx->win, NULL,
+                           STRINGA_TextVal, (ULONG)p->filter, TAG_DONE);
+    }
+    pane_detach(p);
+    build_nodes(p);
+    p->cursor = p->anchor = -1;
+    grid_reload(p, TRUE);
+    if (p->lb)
+        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
+                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
+                       LISTBROWSER_Top, 0,
+                       LISTBROWSER_Selected, -1,
+                       TAG_DONE);
+    gui_update_status();
 }
 
 static struct Node *node_at(Pane *p, LONG idx)
@@ -401,6 +465,21 @@ void pane_status(Pane *p, char *buf, ULONG len)
         return;
     }
     fmt_size(a, sizeof(a), total);
+    if (p->srch) {
+        char st[200];
+        search_status(p, nshown, st, sizeof(st));
+        if (nsel) {
+            fmt_size(b, sizeof(b), selsize);
+            snprintf(buf, len, "%u selected (%s)  |  %s", nsel, b, st);
+        } else
+            xstrlcpy(buf, st, len);
+        return;
+    }
+    if (p->filter[0] && !nsel) {
+        snprintf(buf, len, "%u of %u items match \"%s\"  |  %s",
+                 nshown, (ULONG)p->lst.count, p->filter, p->voltxt);
+        return;
+    }
     if (nsel) {
         fmt_size(b, sizeof(b), selsize);
         snprintf(buf, len, "%u selected (%s)  |  %u items  |  %s",
@@ -633,12 +712,33 @@ void pane_remote_path(Pane *p, const char *name, char *out, ULONG len)
 
 /* Go to a location: a folder, an archive file, a folder inside an
  * archive ("Work:x.lha/docs") or an FTP address. */
-static BOOL go_virtual(Pane *p, int kind, BOOL addhist)
+static BOOL go_virtual(Pane *p, int kind, BOOL addhist, const char *path)
 {
     ZListing nl;
+    char root[ZPATH_MAX], pat[64], url[ZPATH_MAX];
+    if (kind == VIRT_SEARCH) {
+        BPTR l;
+        if (!search_parse(path, root, sizeof(root), pat, sizeof(pat))) {
+            fail("Cannot search", path, "Give a folder and a name: search://Work:?name");
+            return FALSE;
+        }
+        if (!(l = Lock((STRPTR)root, SHARED_LOCK))) {
+            fail_dos("Cannot search", root, IoErr());
+            return FALSE;
+        }
+        if (!NameFromLock(l, root, sizeof(root))) {
+            UnLock(l);
+            return FALSE;
+        }
+        UnLock(l);
+        search_url(url, sizeof(url), root, pat);
+    }
     gui_busy(TRUE);
     listing_init(&nl);
-    virt_list(kind, &nl);
+    if (kind == VIRT_SEARCH)
+        rem_listing_begin(&nl);
+    else
+        virt_list(kind, &nl);
     pane_notify_stop(p);
     apply_listing(p, &nl);
     if (p->arc) {
@@ -651,7 +751,13 @@ static BOOL go_virtual(Pane *p, int kind, BOOL addhist)
     }
     p->virt = kind;
     p->inner[0] = 0;
-    xstrlcpy(p->path, kind == VIRT_DEVICES ? VIRT_DEVICES_PATH : VIRT_DESKTOP_PATH, sizeof(p->path));
+    xstrlcpy(p->path, kind == VIRT_SEARCH ? url : kind == VIRT_DEVICES ? VIRT_DEVICES_PATH : VIRT_DESKTOP_PATH,
+             sizeof(p->path));
+    if (kind == VIRT_SEARCH && !search_start(p, root, pat)) {
+        gui_busy(FALSE);
+        fail("Cannot search", root, "Not enough memory.");
+        return FALSE;
+    }
     if (addhist)
         hist_push(p, p->path);
     read_volume(p);
@@ -689,8 +795,16 @@ void entry_icon_path(Pane *p, ZEntry *e, char *out, ULONG len)
 BOOL pane_go(Pane *p, const char *path, BOOL addhist)
 {
     int vk = virt_kind(path);
+    /* another place: the filter ends (the bar closes, see gui.c) */
+    if ((p->filter[0] || p->fshow) && Stricmp((STRPTR)path, (STRPTR)p->path)) {
+        p->filter[0] = 0;
+        p->fwild = FALSE;
+        if (p->fshow)
+            p->fclose = TRUE;
+    }
+    search_free(p);
     if (vk)
-        return go_virtual(p, vk, addhist);
+        return go_virtual(p, vk, addhist, path);
     if (url_is_remote(path))
         return go_remote(p, path, addhist);
     if (p->rem) {
@@ -819,6 +933,12 @@ void pane_refresh(Pane *p, BOOL keepsel)
 
     if (!p->path[0])
         return;
+    if (p->virt == VIRT_SEARCH) {
+        char again[ZPATH_MAX];
+        xstrlcpy(again, p->path, sizeof(again));
+        pane_go(p, again, FALSE);
+        return;
+    }
     listing_init(&nl);
     if (reread(p, &nl) && nl.count == 0) {
         listing_free(&nl);
@@ -913,6 +1033,12 @@ void pane_parent(Pane *p)
 
     xstrlcpy(child, path_file(p->path), sizeof(child));
     up[0] = 0;
+    if (p->virt == VIRT_SEARCH) {
+        char root[ZPATH_MAX], pat[64];
+        if (search_parse(p->path, root, sizeof(root), pat, sizeof(pat)))
+            pane_go(p, root, TRUE);
+        return;
+    }
     if (p->virt)
         return;
     if (p->rem) {
@@ -972,6 +1098,18 @@ void pane_parent(Pane *p)
     }
     if (pane_go(p, up, TRUE) && child[0])
         select_name(p, child);
+}
+
+/* the folder of full, with full selected (search results) */
+BOOL pane_reveal(Pane *p, const char *full)
+{
+    char dir[ZPATH_MAX];
+    xstrlcpy(dir, full, sizeof(dir));
+    if (!path_parent(dir) || !pane_go(p, dir, TRUE))
+        return FALSE;
+    select_name(p, path_file(full));
+    gui_update_status();
+    return TRUE;
 }
 
 void pane_set_sort(Pane *p, int by)
@@ -1135,10 +1273,13 @@ void pane_open_selected(Pane *p)
 void pane_idle(Pane *p)
 {
     ZEntry *changed[64];
-    ULONG nchanged = 0, t0 = zmillis();
+    ULONG nchanged = 0, t0;
 
     if (p->arc || p->rem)
         return;
+    if (search_running(p))
+        search_step(p, IDLE_MS);
+    t0 = zmillis();
 
     while (p->sniffpos < p->lst.count && nchanged < 64 && zmillis() - t0 < IDLE_MS) {
         ZEntry *e = p->lst.ent[p->sniffpos++];

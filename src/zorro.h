@@ -157,10 +157,19 @@ typedef struct Pane {
     int      tlcur;
     Object  *tabbar;            /* clicktab gadget, only with 2+ tabs */
     Object  *tabgrp;            /* the layout it is in */
+    /* filter (search.c): only names that match are shown */
+    char     filter[64];
+    char     fpat[132];         /* parsed pattern, when it has wildcards */
+    BOOL     fwild;
+    BOOL     fshow;             /* the filter bar is shown */
+    BOOL     fclose;            /* left the folder: close the bar */
+    Object  *fstr;              /* its string gadget */
+    struct ZSearch *srch;       /* search:// view: the search running */
 } Pane;
 
 /* virtual views (virt.c) */
-enum { VIRT_NONE, VIRT_DEVICES, VIRT_DESKTOP };
+enum { VIRT_NONE, VIRT_DEVICES, VIRT_DESKTOP, VIRT_SEARCH };
+#define VIRT_SEARCH_PREFIX "search://"     /* search://<folder>?<name> */
 #define VIRT_DEVICES_PATH "devices://"
 #define VIRT_DESKTOP_PATH "desktop://"
 int  virt_kind(const char *path);
@@ -342,6 +351,22 @@ ULONG  pane_selected_count(Pane *p);
 BOOL   pane_row_selected(Pane *p, LONG idx);
 
 void   pane_poll(Pane *p);
+
+/* search.c: the filter of a pane and searching subfolders */
+BOOL   filter_match(Pane *p, const char *name);
+void   filter_compile(Pane *p);
+BOOL   search_parse(const char *path, char *root, ULONG rlen, char *pat, ULONG plen);
+void   search_url(char *out, ULONG len, const char *root, const char *pat);
+BOOL   search_start(Pane *p, const char *root, const char *pat);
+BOOL   search_step(Pane *p, ULONG ms);      /* TRUE while it goes on */
+void   search_stop(Pane *p);                /* stop scanning, keep results */
+void   search_free(Pane *p);
+BOOL   search_running(Pane *p);
+void   search_status(Pane *p, ULONG shown, char *buf, ULONG len);
+void   pane_set_filter(Pane *p, const char *f);
+void   pane_add_nodes(Pane *p, ULONG from);  /* entries from..count got added */
+BOOL   pane_reveal(Pane *p, const char *full);  /* its folder, with it selected */
+void   gui_filter_tick(void);
 
 /* tabs.c */
 void   tabs_init(Pane *p);

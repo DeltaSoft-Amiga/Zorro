@@ -105,7 +105,7 @@ static BOOL idle_all(void)
                 continue;
             pane_idle(p);
             grid_idle(p);
-            if ((!p->arc && !p->rem && p->sniffpos < p->lst.count) || grid_pending(p))
+            if ((!p->arc && !p->rem && p->sniffpos < p->lst.count) || grid_pending(p) || search_running(p))
                 more = TRUE;
         }
     }
@@ -126,6 +126,7 @@ static void tick(void)
     if (zjob)
         gui_job_progress();
     gui_flash_tick();
+    gui_filter_tick();
     preview_tick();
     for (i = 0; i < ZPANES; i++) {
         Pane *p = &zpane[i];
