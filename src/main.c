@@ -145,6 +145,8 @@ static void tick(void)
     zcur = cur;
     if ((zticks % 10) == 4)
         desktop_tick();
+    if ((zticks % 50) == 21)
+        session_tick();
     if ((zticks % 15) == 7) {
         ULONG h = places_volhash();
         if (volhash && h != volhash) {
@@ -329,7 +331,9 @@ int main(void)
     fileops_init();
     DBG("arexx ok");
 
-    if (!desk && !gui_new_window(path[0] ? path : NULL, split)) {
+    if (!(path[0] || split) && session_restore())
+        ;                       /* the windows of last time */
+    else if (!desk && !gui_new_window(path[0] ? path : NULL, split)) {
         rc = 20;
         goto out;
     }
@@ -400,6 +404,8 @@ int main(void)
 
 out:
     DBG("exit");
+    if (zwins)
+        session_save();
     if (fwdport) {
         RemPort(fwdport);
         handle_forward(TRUE);

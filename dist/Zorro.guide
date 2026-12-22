@@ -80,6 +80,10 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 
 @{b}Tabs@{ub}: each pane can hold several folders as tabs. Ctrl+T (Project > New Tab) opens the current folder in a new tab, the middle button opens the folder under the pointer in a new tab behind the current one, and so does Open in New Tab in a folder's right-click menu. Click a tab to show it; Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+PgDn / Ctrl+PgUp) go to the next and previous tab. The gadget on a tab, Ctrl+W or Project > Close Tab close it; Ctrl+W on the last tab closes the window. The tab bar shows only while a pane has more than one tab (up to 12). Each tab keeps its own history, view and sort order; a server tab keeps its connection, so going back to it needs no new login. A tab shows its folder read afresh.
 
+@{b}Reopen Windows at Start@{ub} (Project menu, off at first): the open windows, their panes, tabs, views and places on the screen are there again at the next start. They are noted a few seconds after you stop changing them, so you can just switch the Amiga off. Folders on a disk that is not in, servers and archives are left out.
+
+@{b}Wallpaper@{ub}: right-click a picture and pick Set as Wallpaper, or right-click the empty desktop and pick Change Wallpaper. It changes at once and stays after a restart; Workbench uses it too. Centred, tiled or scaled: Prefs/WBPattern. The picture's format needs a DataType.
+
 @{b}Filter and search@{ub}: Ctrl+F (Edit > Find..., or Find... in the menu of empty pane space) shows a Filter field below the pane. While you type, only the names that contain the text stay in the list, without regard to case; with wildcards (* ? #? | and the other AmigaDOS patterns) the whole name has to match, so *.info shows only icons. The status bar counts what is shown. Esc or the X button ends the filter, and so does going to another folder.
 Search Subfolders, or Shift+Return in the field, looks for the text in the folder and all folders below it. The results fill a list while the search goes on (the nearest folders first); Zorro stays usable, and Esc stops the search and keeps what was found. Each result shows its path below the folder searched. Open them as usual; Open Containing Folder in the right-click menu shows a result in its own folder, and Parent goes back to the folder searched. F5 searches again. A search can also be typed in the location field as search://Work:?name, and it stops after 5000 results.
 
@@ -196,7 +200,7 @@ Over empty space in a pane: Back, Forward, Parent Folder, New Tab, Close Tab, Ne
 
 Over Places: Open, Open in New Window or Other Pane, Paste Here, Open Shell Here, Information and Format Disk (drives), and Add to Bookmarks; on a bookmark Move Up, Move Down and Remove Bookmark. Below the places: Bookmark Current Folder and Reload Places.
 
-Over a desktop icon: Open, Information, Snapshot, Put Away, Format Disk and Empty Trash, as they apply. Over empty desktop space: File Manager, Open Shell, Execute Command, Select All Icons, Clean Up, Snapshot All, Update and About.
+Over a desktop icon: Open, Set as Wallpaper (pictures), Information, Snapshot, Put Away, Format Disk and Empty Trash, as they apply. Over empty desktop space: File Manager, Open Shell, Execute Command, Select All Icons, Clean Up, Snapshot All, Update, Change Wallpaper and About.
 
 Hold the button, move to an item and let go; or click and let go, then pick with either button or with the cursor keys and Return. Esc or a click elsewhere closes the menu. Over the toolbar and the screen's title bar the right button shows the menu bar as usual.
 
@@ -246,6 +250,7 @@ Port: ZORRO
                       FORWARD, PARENT, HOME, SWITCH, SELALL, SELNONE,
                       SORTNAME, SORTSIZE, SORTTYPE, SORTDATE, CONNECT,
                       OPENWB, TOGGLEINFO, LEAVEOUT, NEWWINDOW, NEWTAB,
+                      REOPENWINDOWS, WALLPAPER (the selected picture),
                       CLOSETAB, NEXTTAB, PREVTAB, FIND, OPENWITH,
                       EDITOPENWITH, TRASH,
                       INFO, HELP, REQUIREMENTS,
@@ -380,6 +385,9 @@ next (not released yet)
     title bar
   - a new wallpaper or icon font (Prefs/WBPattern, Prefs/Font) shows on
     the desktop at once, without a restart
+  - Set as Wallpaper for pictures, Change Wallpaper on the desktop
+  - Reopen Windows at Start: windows, panes and tabs of last time
+  - the window no longer gets a little higher each time it is opened
   - no grey area is left on the desktop where a menu was, while a
     requester is open
 

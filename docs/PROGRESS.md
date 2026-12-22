@@ -271,3 +271,9 @@
 ## Το wallpaper αλλάζει αμέσως (22.12.2026)
 
 Το `zdesk` διάβαζε τα `ENV:Sys/WBPattern.prefs` και `ENV:Sys/Font.prefs` μόνο στην εκκίνηση. Τώρα το `check_prefs` (από το `desktop_tick`, 1 φορά το δευτερόλεπτο) κοιτάζει την ημερομηνία τους και ξαναφορτώνει ό,τι άλλαξε. Δοκιμές: Center/Scale, αλλαγή χρώματος γραμμάτων, 10 αλλαγές με σταθερή μνήμη.
+
+## Wallpaper από το μενού και επαναφορά συνεδρίας (23.12.2026)
+
+- `src/wallpaper.c`: «Set as Wallpaper» σε εικόνες (παράθυρα και επιφάνεια), «Change Wallpaper…» στην επιφάνεια, ARexx `WALLPAPER FILE`. Γράφει μόνο το κομμάτι WBP_ROOT του WBPattern.prefs και κρατά τα υπόλοιπα. Ελέγχει πρώτα ότι υπάρχει picture DataType.
+- `src/session.c`: Project > Reopen Windows at Start (κλειστό στην αρχή). Γράφει το ENVARC:Zorro/Session 5-10 s αφού σταματήσουν οι αλλαγές, πρώτα σε Session.new και μετά μετονομασία. Δοκιμάστηκε με απότομο σβήσιμο, δίσκο που λείπει, split, καρτέλες, και στον απλό A1200 640×256.
+- Το window.class ανοίγει το παράθυρο 9 γραμμές ψηλότερο από το WA_Height, οπότε ψήλωνε σε κάθε άνοιγμα. Διορθώθηκε στο gui_new_window.
