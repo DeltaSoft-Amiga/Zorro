@@ -18,6 +18,7 @@
    @{" FTP, SFTP and SMB  " link Network}
    @{" ARexx              " link ARexx}
    @{" Settings           " link Settings}
+   @{" ZorroMeter         " link ZorroMeter}
    @{" History            " link History}
 @endnode
 
@@ -284,6 +285,29 @@ Zorro remembers its window, the split, the view of each pane, sorting, the previ
 Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP. The icon theme is kept as IconTheme.
 @endnode
 
+@node ZorroMeter "ZorroMeter"
+@{b}ZorroMeter@{ub}
+
+ZorroMeter is a small companion program: a clock, the CPU load with its last minutes as a graph, free Chip and Fast memory, the free space of each disk and the network. Start it from its icon, or put it in WBStartup.
+
+When the Zorro desktop runs, ZorroMeter sits on it as a widget without borders; drag it with the left button and it stays where you leave it. Otherwise it opens in a small window of its own. Its menu (right button while it is active): Network Online, Network Offline, About, Quit.
+
+The network part works with any TCP/IP stack. With Roadshow it shows each interface, whatever the card: A2065, X-Surf, Plipbox, PPP, or genet.device and wifipi.device on a PiStorm with Emu68, with its address, whether it is online, and the traffic in and out. With other stacks it shows the address of the machine. A wireless device (wifipi.device, prism2.device and others that support the SANA-II wireless commands) also shows the network name and the signal in dBm, with bars.
+
+Network Online and Network Offline run Roadshow's ConfigureNetInterface for each interface; with another stack, set your own commands.
+
+Tool types (or Shell arguments):
+  MODE=AUTO|WINDOW|WIDGET  widget on the Zorro desktop (AUTO), or always a
+                           window, or always a widget
+  WIDTH=210                width in pixels
+  CPU=NO                   no CPU meter (see below)
+  NET=NO, DISKS=NO         leave those out
+  NETUP="command"          Network Online, %i = the interface
+  NETDOWN="command"        Network Offline
+
+The CPU meter counts in a task at the lowest priority, as Amiga CPU meters do, so the processor never rests. On a real Amiga or a PiStorm that costs nothing, but an emulator set to sleep when the Amiga is idle (FS-UAE cpu_idle) then works harder; use CPU=NO there if that matters.
+@endnode
+
 @node History "History"
 @{b}History@{ub}
 
@@ -298,6 +322,10 @@ next (not released yet)
   - Open With: programs for each file type in the right-click menu, your
     own items (Shell commands, ARexx scripts, Workbench programs) from
     ENVARC:Zorro/OpenWith, Open With... to pick a program; ARexx SELECTED
+  - ZorroMeter: clock, CPU, memory, disks and network (any card, Wi-Fi
+    signal and name on wireless SANA-II devices), as a widget on the Zorro
+    desktop or in a window
+  - the desktop no longer covers backdrop windows of other programs
 
 0.9 (22.12.2026)
   - right-click menus on files, folders, empty pane space and desktop

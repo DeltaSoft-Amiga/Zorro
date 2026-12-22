@@ -13,7 +13,7 @@
 2. **Tabs** σε κάθε panel. ✅ Έγινε στις 22.12.2026 (βλ. PROGRESS.md). Μένουν: να θυμάται τις καρτέλες, drop σε συγκεκριμένη καρτέλα.
 3. **Αναζήτηση / φίλτρο** στον φάκελο. ✅ Έγινε στις 22.12.2026 (βλ. PROGRESS.md). Μένουν: αναζήτηση στο περιεχόμενο των αρχείων, σε servers και σε αρχεία συμπίεσης.
 4. **Open With / δικά σου context menus**: κανόνες ανά τύπο αρχείου και ARexx scripts. ✅ Έγινε στις 22.12.2026 (βλ. PROGRESS.md). Μένουν: υπομενού στο μενού δεξιού κλικ, δικά σου στοιχεία στη μπάρα μενού, κανόνες με βάση τον τύπο DataTypes.
-5. **ZorroMeter**: μετρητές τύπου Deskmeter (CPU, Chip/Fast RAM, δίσκοι, δίκτυο, ρολόι) και network manager. Ξεχωριστό μικρό πρόγραμμα στο πακέτο του Zorro, που γίνεται widget όταν τρέχει η επιφάνεια του Zorro.
+5. ✅ (πρώτη έκδοση 22.12.2026, βλ. PROGRESS.md) **ZorroMeter**: μετρητές τύπου Deskmeter (CPU, Chip/Fast RAM, δίσκοι, δίκτυο, ρολόι) και network manager. Ξεχωριστό μικρό πρόγραμμα στο πακέτο του Zorro, που γίνεται widget όταν τρέχει η επιφάνεια του Zorro.
    - Στόχος: PiStorm με Emu68 σε Pi 3 και Pi 4. Wi-Fi μέσω `wifipi.device` (μόνο WPA2 CCMP-AES), LAN μέσω `genet.device` (μόνο στο Pi 4).
    - Ανεξάρτητο από το TCP/IP stack (Roadshow, AmiTCP, Miami κ.ά.): τα βασικά από το `bsdsocket.library`, τα επιπλέον (κίνηση, interfaces) όπου τα δίνει το stack, και Connect/Disconnect με εντολές που ρυθμίζονται ανά stack.
 
