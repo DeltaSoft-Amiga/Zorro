@@ -25,7 +25,7 @@
  * MODE=AUTO|WINDOW|WIDGET, STYLE=BARS|GAUGES|GRAPHS, AUTOHIDE=YES,
  * ORDER=KWCHFDN (Clock Weather CPU cHip Fast Disks Network; a small
  * letter hides it), CLOCK=DIGITAL|ANALOG, WEATHER=<town or lat,lon>,
- * TEMP=C|F, NETUP="command", NETDOWN="command" (%i = the
+ * FORECAST=NO, TEMP=C|F, NETUP="command", NETDOWN="command" (%i = the
  * interface; defaults are Roadshow's ConfigureNetInterface).
  */
 #include <exec/memory.h>
@@ -64,7 +64,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VERSION "0.5"
+#define VERSION "0.6"
 #ifdef ZDEBUG
 static void tr(const char *m)
 {
@@ -150,7 +150,8 @@ struct Widget {
     BOOL autohide;
     UBYTE w_order[NIT];         /* the meters, top to bottom */
     BOOL w_shown[NIT];
-    UBYTE style[NIT];           /* by meter: STYLE_...; the clock 0 digital, 1 analog, 2 big */
+    UBYTE style[NIT];           /* by meter: STYLE_...; the clock 0 digital, 1 analog, 2 big;
+                                 * the weather 0 with the next days, 1 without */
     UBYTE theme;                /* its colours: TH_... */
     BOOL round;                 /* round corners */
     BYTE reshape;               /* ticks until it opens again, for its corners */
@@ -696,6 +697,12 @@ static void net_command(BOOL up)
 /* weather, from open-meteo.com (no key, plain HTTP), fetched by a
  * process of its own so that a slow network never stops the meters */
 
+#define NFDAY 3
+struct FDay {                   /* a day of the forecast */
+    UBYTE wday;                 /* 0 Sunday */
+    WORD code;
+    WORD hi, lo;                /* whole degrees */
+};
 struct Weather {
     BOOL ok;
     char err[32];
@@ -707,6 +714,8 @@ struct Weather {
     WORD wind, hum;
     BOOL fahrenheit;
     BOOL night;
+    WORD ndays;                 /* the next days, from tomorrow */
+    struct FDay day[NFDAY];
 };
 static struct Weather wx;       /* what is shown */
 static struct Weather wnew;     /* what the process fills in */
@@ -797,6 +806,65 @@ static WORD tenths(const char *p)
     return neg ? -v : v;
 }
 
+/* tenths to whole degrees */
+static WORD whole(WORD t)
+{
+    return (t + (t >= 0 ? 5 : -5)) / 10;
+}
+
+/* element n of the JSON array of plain values at p, or NULL */
+static const char *jitem(const char *p, int n)
+{
+    if (!p || *p != '[')
+        return NULL;
+    for (p++; n > 0; p++) {
+        if (!*p || *p == ']')
+            return NULL;
+        if (*p == ',')
+            n--;
+    }
+    return *p && *p != ']' && *p != 'n' ? p : NULL;    /* n: null */
+}
+
+/* the weekday of "2026-12-22": 0 is Sunday */
+static UBYTE weekday(int y, int m, int d)
+{
+    static const UBYTE t[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+    if (m < 3)
+        y--;
+    return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
+}
+
+/* the "daily" part of the answer; its first day is today */
+static void read_days(struct Weather *w, const char *b)
+{
+    const char *tm, *co, *hi, *lo;
+    int i;
+    w->ndays = 0;
+    if (!(b = strstr(b, "\"daily\":{")))
+        return;
+    for (i = 0; i < NFDAY; i++) {
+        struct FDay *d = &w->day[i];
+        char t[16];
+        int yy, mm, dd;
+        tm = jitem(jfind(b, "time"), i + 1);
+        co = jitem(jfind(b, "weather_code"), i + 1);
+        hi = jitem(jfind(b, "temperature_2m_max"), i + 1);
+        lo = jitem(jfind(b, "temperature_2m_min"), i + 1);
+        if (!tm || !co || !hi || !lo)
+            return;
+        jstr(tm, t, sizeof(t));
+        if (sscanf(t, "%d-%d-%d", &yy, &mm, &dd) != 3 || mm < 1 || mm > 12)
+            return;
+        d->wday = weekday(yy, mm, dd);
+        jnum(co, t, sizeof(t));
+        d->code = atoi(t);
+        d->hi = whole(tenths(hi));
+        d->lo = whole(tenths(lo));
+        w->ndays = i + 1;
+    }
+}
+
 static void url_encode(char *out, int len, const char *in)
 {
     static const char hex[] = "0123456789ABCDEF";
@@ -854,7 +922,9 @@ static void weather_entry(void)
         }
         if (w->lat[0]) {
             snprintf(path, sizeof(path), "/v1/forecast?latitude=%s&longitude=%s&current=temperature_2m,"
-                     "weather_code,wind_speed_10m,relative_humidity_2m,is_day%s", w->lat, w->lon,
+                     "weather_code,wind_speed_10m,relative_humidity_2m,is_day"
+                     "&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto"
+                     "&forecast_days=4%s", w->lat, w->lon,
                      wfahr ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "");
             if (!(b = http_get(SocketBase, "api.open-meteo.com", path, buf, sizeof(buf))))
                 strcpy(w->err, "No connection");
@@ -871,6 +941,7 @@ static void weather_entry(void)
                 w->hum = atoi(t);
                 jnum(jfind(b, "is_day"), t, sizeof(t));
                 w->night = t[0] == '0';
+                read_days(w, b);
                 w->fahrenheit = wfahr;
                 w->ok = TRUE;
             }
@@ -1494,6 +1565,61 @@ static void wicon(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h, int ic, B
     }
 }
 
+/* the next days: side by side where they fit, else a line for each */
+static WORD draw_days(struct RastPort *rp, BOOL paint, WORD y)
+{
+    static const char *dn[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+    WORD ih = fh + 4 < 14 ? 14 : fh + 4, iw = ih * 5 / 4;
+    WORD colw = cw / NFDAY, y0 = y;
+    BOOL cols = colw >= TextLength(rp, (STRPTR)"-10\xb0", 4) + 4 && colw >= iw + 4;
+    char h[12], l[12];
+    int i, ic;
+
+    if (paint) {                /* a thin line above */
+        SetAPen(rp, tc[TP_TRACK]);
+        Move(rp, ox, y + 1);
+        Draw(rp, ox + cw - 1, y + 1);
+    }
+    y += 5;
+    for (i = 0; i < wx.ndays; i++) {
+        struct FDay *d = &wx.day[i];
+        const char *n = dn[d->wday];
+        wmo_text(d->code, &ic);
+        if (cols) {
+            WORD mx = ox + i * colw + colw / 2;
+            if (paint) {
+                snprintf(h, sizeof(h), "%ld\xb0", (long)d->hi);
+                snprintf(l, sizeof(l), "%ld\xb0", (long)d->lo);
+                text(rp, mx - TextLength(rp, (STRPTR)n, 3) / 2, y, n, tc[TP_TEXT]);
+                wicon(rp, mx - iw / 2, y + fh + 2, iw, ih, ic, FALSE);
+                text(rp, mx - TextLength(rp, (STRPTR)h, strlen(h)) / 2, y + fh + ih + 5, h, tc[TP_HI]);
+                text(rp, mx - TextLength(rp, (STRPTR)l, strlen(l)) / 2, y + 2 * fh + ih + 6, l, tc[TP_TEXT]);
+            }
+        } else {
+            if (paint) {
+                WORD ty = y + (ih - fh) / 2, x = ox + TextLength(rp, (STRPTR)"Wed", 3) + 4, lw, hw;
+                snprintf(h, sizeof(h), "%ld", (long)d->hi);
+                snprintf(l, sizeof(l), "/%ld", (long)d->lo);
+                lw = TextLength(rp, (STRPTR)l, strlen(l));
+                hw = TextLength(rp, (STRPTR)h, strlen(h));
+                if (x + hw + lw > ox + cw) {    /* no room for both: the highest */
+                    strcpy(l, "\xb0");
+                    lw = TextLength(rp, (STRPTR)l, 1);
+                }
+                text(rp, ox, ty, n, tc[TP_TEXT]);
+                if (x + iw + 2 <= ox + cw - lw - hw)
+                    wicon(rp, x, y, iw, ih, ic, FALSE);
+                text(rp, ox + cw - lw - hw, ty, h, tc[TP_HI]);
+                text(rp, ox + cw - lw, ty, l, tc[TP_TEXT]);
+            }
+            y += ih + 2;
+        }
+    }
+    if (cols)
+        y += 3 * fh + ih + 7;
+    return y - y0;
+}
+
 static WORD draw_weather(struct RastPort *rp, BOOL paint, WORD y)
 {
     WORD y0 = y;
@@ -1512,7 +1638,7 @@ static WORD draw_weather(struct RastPort *rp, BOOL paint, WORD y)
         int ic;
         const char *t = wmo_text(wx.code, &ic);
         WORD ih = fh * 2, iw = ih * 5 / 4;
-        WORD deg = (wx.temp10 + (wx.temp10 >= 0 ? 5 : -5)) / 10;
+        WORD deg = whole(wx.temp10);
         if (paint) {
             wicon(rp, ox, y, iw, ih, ic, wx.night);
             snprintf(a, sizeof(a), "%ld\xb0%c", (long)deg, wx.fahrenheit ? 'F' : 'C');
@@ -1524,6 +1650,8 @@ static WORD draw_weather(struct RastPort *rp, BOOL paint, WORD y)
         snprintf(b, sizeof(b), "%ld%%", (long)wx.hum);
         y += line(rp, paint, y, a, b, tc[TP_TEXT]);
         y += line(rp, paint, y, wx.name, NULL, tc[TP_TEXT]);
+        if (W->style[IT_WEATHER] == 0 && wx.ndays)
+            y += draw_days(rp, paint, y);
     }
     return y - y0 + 4;
 }
@@ -1975,7 +2103,7 @@ static void fit(void)
         if (want == win->Height && ww == win->Width)
             return;
         /* the corners would carry what was under them before */
-        if (widget && W->round && !W->autohide && (ww != win->Width || want < win->Height))
+        if (widget && W->round && !W->autohide)
             W->reshape = 3;
         if (top + want > scr->Height)
             top = scr->Height - want;
@@ -2156,7 +2284,7 @@ static char stitle[40];
 
 static const char *lk_meter[] = { "Bars", "Gauges", "Graphs", "Rings", NULL };
 static const char *lk_clock[] = { "Digital", "Analog", "Big", NULL };
-static const char *lk_weather[] = { "Card", NULL };
+static const char *lk_weather[] = { "3 days", "Today", NULL };
 
 static const char **look_labels(int it)
 {
@@ -2178,11 +2306,8 @@ static void s_labels(void)
     NewList(&slist);
     for (k = 0; k < NIT; k++) {
         int it = order[k];
-        if (it == IT_WEATHER)
-            snprintf(snames[k], sizeof(snames[k]), "%s %s", shown[it] ? "[x]" : "[  ]", itemname[it]);
-        else
-            snprintf(snames[k], sizeof(snames[k]), "%s %s (%s)", shown[it] ? "[x]" : "[  ]", itemname[it],
-                     look_labels(it)[W->style[it]]);
+        snprintf(snames[k], sizeof(snames[k]), "%s %s (%s)", shown[it] ? "[x]" : "[  ]", itemname[it],
+                 look_labels(it)[W->style[it]]);
         snodes[k].ln_Name = snames[k];
         AddTail(&slist, &snodes[k]);
     }
@@ -2197,7 +2322,7 @@ static void s_look(void)
     int it = ssel >= 0 ? order[ssel] : IT_CPU;
     if (swin)
         GT_SetGadgetAttrs(g_look, swin, NULL, GTCY_Labels, (ULONG)look_labels(it), GTCY_Active, W->style[it],
-                          GA_Disabled, ssel < 0 || it == IT_WEATHER, TAG_DONE);
+                          GA_Disabled, ssel < 0, TAG_DONE);
 }
 
 static BOOL anyshow(int it);
@@ -2538,6 +2663,8 @@ static void apply_tt(const char *k, const char *v)
             if (!Stricmp((STRPTR)v, (STRPTR)themename[t]))
                 W->theme = t;
     }
+    else if (!Stricmp((STRPTR)k, (STRPTR)"FORECAST"))
+        W->style[IT_WEATHER] = !Stricmp((STRPTR)v, (STRPTR)"NO");
     else if (!Stricmp((STRPTR)k, (STRPTR)"TEMP")) cfg.fahrenheit = !Stricmp((STRPTR)v, (STRPTR)"F");
     else if (!Stricmp((STRPTR)k, (STRPTR)"WEATHER")) {
         strncpy(cfg.place, v, sizeof(cfg.place) - 1);
@@ -2577,15 +2704,15 @@ static void read_tooltypes(struct WBStartup *wbs)
 
 static void read_args(void)
 {
-    static LONG a[17];
+    static LONG a[18];
     struct RDArgs *rd = ReadArgs((STRPTR)"CPU/K,NET/K,DISKS/K,WIDTH/K,MODE/K,NETUP/K,NETDOWN/K,LEFT/K,TOP/K,"
-                                 "STYLE/K,AUTOHIDE/K,ORDER/K,CLOCK/K,WEATHER/K,TEMP/K,THEME/K,CORNERS/K", a, NULL);
+                                 "STYLE/K,AUTOHIDE/K,ORDER/K,CLOCK/K,WEATHER/K,TEMP/K,THEME/K,CORNERS/K,FORECAST/K", a, NULL);
     static const char *k[] = { "CPU", "NET", "DISKS", "WIDTH", "MODE", "NETUP", "NETDOWN", "LEFT", "TOP",
-                               "STYLE", "AUTOHIDE", "ORDER", "CLOCK", "WEATHER", "TEMP", "THEME", "CORNERS" };
+                               "STYLE", "AUTOHIDE", "ORDER", "CLOCK", "WEATHER", "TEMP", "THEME", "CORNERS", "FORECAST" };
     int i;
     if (!rd)
         return;
-    for (i = 0; i < 17; i++)
+    for (i = 0; i < 18; i++)
         if (a[i])
             apply_tt(k[i], (char *)a[i]);
     FreeArgs(rd);
@@ -2631,7 +2758,7 @@ static void load_pos(void)
             W->round = rd != 0;
             parse_order(o);
             for (k = 0; k < NIT && st[k]; k++)
-                if (st[k] >= '0' && st[k] <= '3')
+                if (st[k] >= '0' && st[k] <= (k == IT_WEATHER ? '1' : k == IT_CLOCK ? '2' : '3'))
                     W->style[k] = st[k] - '0';
             nwg++;
             if ((p = strchr(p, ';')))

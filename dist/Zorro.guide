@@ -311,7 +311,7 @@ When the Zorro desktop runs, ZorroMeter sits on it without borders; drag it up o
   Remove Widget         closes this widget
   Network Online/Offline, About, Quit
 
-The weather comes from open-meteo.com (free, no key needed) every 20 minutes: a picture, the temperature, the sky, the wind and the humidity.
+The weather comes from open-meteo.com (free, no key needed) every 20 minutes: a picture, the temperature, the sky, the wind and the humidity, and below them the next three days with their highest and lowest temperature. In a wide widget the days stand side by side, in a slim one each has a line. To see only the weather of now, set the look of Weather to Today in Settings.
 
 Each widget has a theme of its own: Workbench (the colours of your Workbench), Midnight, Light, Neon, Phosphor or Sunset. With round corners, what is under the widget shows at its corners; when you drop a widget somewhere else it closes for a moment and opens again, so that its corners match the new place. A widget at the edge of the screen keeps square corners on that side, and so does one with Auto-Hide.
 
@@ -331,6 +331,7 @@ Tool types (or Shell arguments):
   THEME=Midnight           Workbench, Midnight, Light, Neon, Phosphor, Sunset
   CORNERS=ROUND|SQUARE     the corners of the widget
   WEATHER=Athens           the place for the weather
+  FORECAST=NO              leaves out the next three days
   TEMP=C|F                 Celsius or Fahrenheit
   AUTOHIDE=YES             hide at the edge until the pointer comes
   WIDTH=100                width in pixels
@@ -361,7 +362,7 @@ next (not released yet)
     edge, as bars, gauges or graphs, with Auto-Hide; weather, an analog
     clock, and Settings for the order, the meters shown and the width;
     rings, several widgets, one meter on its own; themes, round corners
-    and a big clock
+    and a big clock; the weather of the next three days
   - the desktop no longer covers backdrop windows of other programs
 
 0.9 (22.12.2026)
