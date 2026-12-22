@@ -147,6 +147,13 @@ View > Icon Theme switches between the Amiga icons and icon themes made from Lin
   Mint-Y    the icons of Linux Mint (Cinnamon)
   Papirus   much used with XFCE and KDE
 
+@{b}More themes:@{ub} View > Icon Theme > Install... (or a double click) installs a .ztheme file, which holds a whole theme. You make one on a Linux computer from any KDE, GNOME, Cinnamon or XFCE icon theme, installed there or downloaded, with tools/mkztheme.py from Zorro's sources:
+
+  mkztheme.py Papirus-Dark
+  mkztheme.py downloaded-theme.tar.xz
+
+The menu shows up to 16 themes. To remove one, delete its drawer in Themes.
+
 A theme's images replace the default icons, and the icons of drawers, disks, the trashcan and documents, in the file manager (icons, list and places) and on the desktop. Programs keep the icons their authors drew.
 
 Themes are drawers of .info files in the "Themes" drawer next to Zorro, named after the freedesktop icon names (folder.info, drive-harddisk.info, text-x-generic.info...), so you can make or change them with any icon editor. tools/mktheme.py in Zorro's sources makes one from any Linux icon theme.
@@ -256,7 +263,7 @@ Port: ZORRO
                       CLOSETAB, NEXTTAB, PREVTAB, FIND, OPENWITH,
                       EDITOPENWITH, TRASH,
                       INFO, HELP, REQUIREMENTS,
-                      THEME0..THEME8, ABORT, ABOUT, CLOSE, QUIT
+                      THEME0..THEME16, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
   STATUS              returns the status bar text
   COUNT PANE/N        returns the number of entries
@@ -273,6 +280,7 @@ Port: ZORRO
                       the full path of that one (from 1)
   RENAMEALL NAME/A,FIND,REPLACE,START/N
                       renames the selected files (in quotes, write ** for *)
+  INSTALLTHEME FILE/A installs a .ztheme icon theme and uses it
   WALLPAPER FILE/A    uses a picture as the wallpaper
 
 Commands work on the window used last.
@@ -364,6 +372,10 @@ The CPU meter counts in a task at the lowest priority, as Amiga CPU meters do, s
 
 @node History "History"
 @{b}History@{ub}
+
+next (not released yet)
+  - Install... in View > Icon Theme: icon themes from KDE, GNOME, Cinnamon
+    and others as one .ztheme file; up to 16 themes; ARexx INSTALLTHEME
 
 1.0 (23.12.2026)
   - tabs in each pane: Ctrl+T, Ctrl+W, Ctrl+Tab, the middle button and

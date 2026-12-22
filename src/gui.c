@@ -17,6 +17,8 @@
 #include <reaction/reaction_macros.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
+#include <libraries/asl.h>
+#include <proto/asl.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
 #include <proto/gadtools.h>
@@ -210,6 +212,16 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME6 },
     {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME7 },
     {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME8 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME9 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME10 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME11 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME12 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME13 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME14 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME15 },
+    {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME16 },
+    {   NM_SUB, NM_BARLABEL,                 0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"Install...",        0, 0, 0, (APTR)CMD_INSTALLTHEME },
     { NM_TITLE, (STRPTR)"Go",                0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Back",              0, 0, 0, (APTR)CMD_BACK },
     {  NM_ITEM, (STRPTR)"Forward",           0, 0, 0, (APTR)CMD_FWD },
@@ -249,20 +261,20 @@ static void fix_mutex(void)
 }
 
 /* the Icon Theme sub-menu: Amiga Icons and the themes found */
-static char themenames[8][32];
+static char themenames[ZTHEMES][32];
 static int nthemes;
 
 static void fix_themes(void)
 {
     struct NewMenu *nm;
     int k = 0;
-    nthemes = theme_list(themenames, 8);
+    nthemes = theme_list(themenames, ZTHEMES);
     for (nm = newmenu; nm->nm_Type != NM_END; nm++) {
         ULONG c = (ULONG)nm->nm_UserData;
-        if (nm->nm_Type != NM_SUB || c < CMD_THEME0 || c > CMD_THEME8)
+        if (nm->nm_Type != NM_SUB || c < CMD_THEME0 || c > CMD_THEME0 + ZTHEMES)
             continue;
         k = c - CMD_THEME0;
-        nm->nm_MutualExclude = 0x1FF & ~(1 << k);
+        nm->nm_MutualExclude = ((1 << (ZTHEMES + 1)) - 1) & ~(1 << k);
         nm->nm_Flags = CHECKIT | ((k == 0 && !ztheme[0]) ||
                        (k > 0 && k <= nthemes && !Stricmp((STRPTR)ztheme, (STRPTR)themenames[k - 1])) ? CHECKED : 0);
         if (k > 0) {
@@ -1409,6 +1421,141 @@ static BOOL writable(Pane *p)
     return TRUE;
 }
 
+/* another icon theme (0 = Amiga icons), everywhere */
+static void use_theme(int k)
+{
+    int i;
+    if (k > nthemes)
+        return;
+    theme_set(k ? themenames[k - 1] : "");
+    {
+        ZWinCtx *cur = zcur, *c;
+        FOR_WINDOWS(c) {
+            zcur = c;
+            for (i = 0; i < ZPANES; i++)
+                if (zpane[i].grid)
+                    grid_redraw(&zpane[i]);
+                else if (zpane[i].lb && zwin)
+                    RefreshGList((struct Gadget *)zpane[i].lb, zwin, NULL, 1);
+            if (zplaces && zwin)
+                RefreshGList((struct Gadget *)zplaces, zwin, NULL, 1);
+            /* the check mark in every window's menu */
+            if (zwin)
+                ClearMenuStrip(zwin);
+            {
+                struct MenuItem *it;
+                int t;
+                for (t = 0; t <= ZTHEMES; t++)
+                    if ((it = find_item(CMD_THEME0 + t))) {
+                        if (t == k) it->Flags |= CHECKED; else it->Flags &= ~CHECKED;
+                    }
+            }
+            if (zwin)
+                ResetMenuStrip(zwin, G->menus);
+        }
+        zcur = cur;
+    }
+    desktop_retheme();
+    prefs_save();
+}
+
+/* a new theme: the menus of all windows are made again. Not at once: the
+ * menu that called may still be looked at (see gui_menus_tick) */
+static BOOL menus_stale;
+
+void gui_menus_tick(void)
+{
+    ZWinCtx *cur = zcur, *c;
+    if (!menus_stale)
+        return;
+    menus_stale = FALSE;
+    fix_themes();
+    FOR_WINDOWS(c) {
+        struct Menu *old, *m;
+        zcur = c;
+        if (!zwin || !(m = CreateMenus(newmenu, GTMN_FrontPen, 0, TAG_DONE)))
+            continue;
+        if (!LayoutMenus(m, vi, GTMN_NewLookMenus, TRUE, TAG_DONE)) {
+            FreeMenus(m);
+            continue;
+        }
+        old = G->menus;
+        ClearMenuStrip(zwin);
+        G->menus = m;
+        SetMenuStrip(zwin, m);
+        if (old)
+            FreeMenus(old);
+    }
+    zcur = cur;
+}
+
+/* put the theme in a .ztheme file into PROGDIR:Themes and use it */
+BOOL gui_install_theme(const char *file)
+{
+    char name[32];
+    static char err[160];
+    int i, n = theme_peek(file, name, err, sizeof(err));
+    if (n > 0 && !zrexx_quiet) {
+        struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)"Zorro - Install Icon Theme",
+                                 n == 2 ? (STRPTR)"The icon theme \"%s\" is installed already.\nReplace it?"
+                                        : (STRPTR)"Install the icon theme \"%s\"?",
+                                 n == 2 ? (STRPTR)"Replace|Cancel" : (STRPTR)"Install|Cancel" };
+        if (EasyRequest(zwin, &es, NULL, (ULONG)name) != 1)
+            return FALSE;
+    }
+    if (n > 0) {
+        gui_busy(TRUE);
+        if (n == 2 && !Stricmp((STRPTR)ztheme, (STRPTR)name))
+            theme_free();               /* its icons are read again */
+        n = theme_install(file, err, sizeof(err));
+        gui_busy(FALSE);
+    }
+    if (n <= 0) {
+        gui_message("Zorro - Install Icon Theme", err);
+        return FALSE;
+    }
+    fix_themes();
+    menus_stale = TRUE;
+    for (i = 0; i < nthemes; i++)
+        if (!Stricmp((STRPTR)themenames[i], (STRPTR)name)) {
+            use_theme(i + 1);
+            return TRUE;
+        }
+    gui_message("Zorro - Install Icon Theme", "The theme is installed, but the menu shows 16 themes only.\n"
+                "Take one you do not need out of the Themes drawer.");
+    return TRUE;
+}
+
+static void pick_theme(void)
+{
+    struct Library *AslBase;
+    struct FileRequester *fr;
+    static char path[ZPATH_MAX];
+    BOOL picked = FALSE;
+    if (!(AslBase = OpenLibrary((STRPTR)"asl.library", 39)))
+        return;
+    xstrlcpy(path, zwin && !zpane[zactive].rem && !zpane[zactive].arc && !zpane[zactive].virt ?
+             (char *)zpane[zactive].path : "SYS:", sizeof(path));
+    if ((fr = AllocAslRequestTags(ASL_FileRequest,
+                                  ASLFR_Screen, (ULONG)zscr,
+                                  ASLFR_TitleText, (ULONG)"Install Icon Theme: pick a .ztheme file",
+                                  ASLFR_InitialDrawer, (ULONG)path,
+                                  ASLFR_InitialPattern, (ULONG)"#?.ztheme",
+                                  ASLFR_DoPatterns, TRUE,
+                                  ASLFR_PositiveText, (ULONG)"Install",
+                                  ASLFR_RejectIcons, TRUE,
+                                  TAG_DONE))) {
+        if (AslRequestTags(fr, ASLFR_Window, (ULONG)zwin, TAG_DONE) && fr->fr_File[0]) {
+            xstrlcpy(path, (char *)fr->fr_Drawer, sizeof(path));
+            picked = AddPart((STRPTR)path, fr->fr_File, sizeof(path));
+        }
+        FreeAslRequest(fr);
+    }
+    CloseLibrary(AslBase);
+    if (picked)
+        gui_install_theme(path);
+}
+
 BOOL gui_command(ULONG cmd)
 {
     Pane *p = &zpane[zactive];
@@ -1492,43 +1639,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_UNSPLIT:    gui_set_split(SPLIT_NONE); break;
     case CMD_SPLITV:     gui_set_split(SPLIT_VERT); break;
     case CMD_SPLITH:     gui_set_split(SPLIT_HORIZ); break;
-    case CMD_THEME0: case CMD_THEME1: case CMD_THEME2: case CMD_THEME3: case CMD_THEME4:
-    case CMD_THEME5: case CMD_THEME6: case CMD_THEME7: case CMD_THEME8: {
-        int k = cmd - CMD_THEME0, i;
-        if (k > nthemes)
-            break;
-        theme_set(k ? themenames[k - 1] : "");
-        {
-            ZWinCtx *cur = zcur, *c;
-            FOR_WINDOWS(c) {
-                zcur = c;
-                for (i = 0; i < ZPANES; i++)
-                    if (zpane[i].grid)
-                        grid_redraw(&zpane[i]);
-                    else if (zpane[i].lb && zwin)
-                        RefreshGList((struct Gadget *)zpane[i].lb, zwin, NULL, 1);
-                if (zplaces && zwin)
-                    RefreshGList((struct Gadget *)zplaces, zwin, NULL, 1);
-                /* the check mark in every window's menu */
-                if (zwin)
-                    ClearMenuStrip(zwin);
-                {
-                    struct MenuItem *it;
-                    int t;
-                    for (t = 0; t <= 8; t++)
-                        if ((it = find_item(CMD_THEME0 + t))) {
-                            if (t == k) it->Flags |= CHECKED; else it->Flags &= ~CHECKED;
-                        }
-                }
-                if (zwin)
-                    ResetMenuStrip(zwin, G->menus);
-            }
-            zcur = cur;
-        }
-        desktop_retheme();
-        prefs_save();
-        break;
-    }
+    case CMD_INSTALLTHEME: pick_theme(); break;
     case CMD_VIEW_LIST:
     case CMD_VIEW_ICONS: {
         int v = cmd == CMD_VIEW_ICONS ? VIEW_ICONS : VIEW_LIST;

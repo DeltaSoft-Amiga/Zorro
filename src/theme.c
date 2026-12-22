@@ -197,7 +197,7 @@ int theme_list(char names[][32], int max)
         return 0;
     if (Examine(lk, &fib))
         while (n < max && ExNext(lk, &fib))
-            if (fib.fib_DirEntryType > 0)
+            if (fib.fib_DirEntryType > 0 && Strnicmp(fib.fib_FileName, (STRPTR)"zorro-theme.", 12))
                 xstrlcpy(names[n++], fib.fib_FileName, 32);
     UnLock(lk);
     {
@@ -212,4 +212,230 @@ int theme_list(char names[][32], int max)
             }
     }
     return n;
+}
+
+/* ---- installing a theme ----
+ * A .ztheme file (made by tools/mkztheme.py) holds a whole theme:
+ *   "ZTP1", name (length byte + text), licence (length long + text), then
+ *   sections: folder (length byte + text: "" or "16"), "ZTB1", number of
+ *   icons (long), and the icons as tools/mktheme.py describes them.
+ * It is written to a drawer of its own first and takes the place of an
+ * older one only when it is complete. */
+#define TNEW "PROGDIR:Themes/zorro-theme.new"
+#define TOLD "PROGDIR:Themes/zorro-theme.old"
+
+static BOOL rd(BPTR fh, void *buf, LONG n)
+{
+    return Read(fh, buf, n) == n;
+}
+
+/* a short text; FALSE: longer than it may be, or a sign no file name has */
+static BOOL rd_name(BPTR fh, char *out, ULONG len)
+{
+    UBYTE n;
+    ULONG i;
+    if (!rd(fh, &n, 1) || n >= len || (n && !rd(fh, out, n)))
+        return FALSE;
+    out[n] = 0;
+    for (i = 0; i < n; i++)
+        if (out[i] == '/' || out[i] == ':' || (UBYTE)out[i] < 32)
+            return FALSE;
+    return TRUE;
+}
+
+static BOOL exists(const char *path)
+{
+    BPTR lk = Lock((STRPTR)path, SHARED_LOCK);
+    if (lk)
+        UnLock(lk);
+    return lk != 0;
+}
+
+/* a theme's drawer with all in it (a theme is two levels deep) */
+static void drop(const char *dir, int depth)
+{
+    struct FileInfoBlock *fib;
+    char path[160];
+    BPTR lk;
+    if (depth > 3 || !(fib = AllocDosObject(DOS_FIB, NULL)))
+        return;
+    for (;;) {
+        /* from the start each time: ExNext and DeleteFile do not mix */
+        BOOL got = FALSE;
+        if (!(lk = Lock((STRPTR)dir, SHARED_LOCK)))
+            break;
+        if (Examine(lk, fib) && ExNext(lk, fib)) {
+            snprintf(path, sizeof(path), "%s/%s", dir, (char *)fib->fib_FileName);
+            got = TRUE;
+        }
+        UnLock(lk);
+        if (!got)
+            break;
+        if (fib->fib_DirEntryType > 0)
+            drop(path, depth + 1);
+        else {
+            SetProtection((STRPTR)path, 0);
+            DeleteFile((STRPTR)path);
+        }
+        if (exists(path))
+            break;                      /* in use or write protected */
+    }
+    FreeDosObject(DOS_FIB, fib);
+    DeleteFile((STRPTR)dir);
+}
+
+static BPTR open_theme(const char *file, char *name, char *err, ULONG errlen)
+{
+    UBYTE m[4];
+    BPTR fh = Open((STRPTR)file, MODE_OLDFILE);
+    if (!fh) {
+        snprintf(err, errlen, "\"%s\" could not be opened.", (char *)FilePart((STRPTR)file));
+        return 0;
+    }
+    if (!rd(fh, m, 4) || memcmp(m, "ZTP1", 4) || !rd_name(fh, name, 32) || !name[0]) {
+        snprintf(err, errlen, "\"%s\" is not a Zorro icon theme.", (char *)FilePart((STRPTR)file));
+        Close(fh);
+        return 0;
+    }
+    return fh;
+}
+
+int theme_peek(const char *file, char *name, char *err, ULONG errlen)
+{
+    char path[96];
+    BPTR fh = open_theme(file, name, err, errlen);
+    if (!fh)
+        return 0;
+    Close(fh);
+    snprintf(path, sizeof(path), "PROGDIR:Themes/%s", name);
+    return exists(path) ? 2 : 1;
+}
+
+/* one icon out of the file, written as dir/<name>.info */
+static BOOL one_icon(BPTR fh, const char *dir, BOOL *disk)
+{
+    char name[32], path[96];
+    UBYTE type;
+    UWORD whn[3];
+    ULONG n, size;
+    UBYTE *mem;
+    struct DiskObject *dob;
+    BOOL ok = FALSE;
+
+    if (!rd_name(fh, name, sizeof(name)) || !name[0] || !rd(fh, &type, 1) || !rd(fh, whn, 6))
+        return FALSE;
+    n = whn[2];
+    size = (ULONG)whn[0] * whn[1];
+    if (type < WBDISK || type > WBGARBAGE || !size || whn[0] > 256 || whn[1] > 256 || n < 2 || n > 256)
+        return FALSE;
+    if (!(mem = AllocVec(n * 6 + size, MEMF_ANY)))
+        return FALSE;
+    if (rd(fh, mem, n * 6 + size)) {
+        ULONG i;
+        for (i = 0; i < size && mem[n * 6 + i] < n; i++)
+            ;
+        if (i == size && (dob = GetIconTags(NULL, ICONGETA_GetDefaultType, type, TAG_DONE))) {
+            IconControl(dob,
+                        ICONCTRLA_SetWidth, whn[0],
+                        ICONCTRLA_SetHeight, whn[1],
+                        ICONCTRLA_SetPaletteSize1, n,
+                        ICONCTRLA_SetPalette1, (ULONG)mem,
+                        ICONCTRLA_SetImageData1, (ULONG)(mem + n * 6),
+                        ICONCTRLA_SetTransparentColor1, 0,
+                        ICONCTRLA_SetPaletteSize2, n,
+                        ICONCTRLA_SetPalette2, (ULONG)(mem + n * 3),
+                        ICONCTRLA_SetImageData2, (ULONG)(mem + n * 6),
+                        ICONCTRLA_SetTransparentColor2, 0,
+                        ICONCTRLA_SetFrameless, TRUE,
+                        TAG_DONE);
+            dob->do_CurrentX = dob->do_CurrentY = NO_ICON_POSITION;
+            snprintf(path, sizeof(path), "%s/%s", dir, name);
+            ok = PutIconTags((STRPTR)path, dob, ICONPUTA_NotifyWorkbench, FALSE,
+                             ICONPUTA_DropPlanarIconImage, TRUE, TAG_DONE);
+            if (!ok)
+                *disk = TRUE;
+            FreeDiskObject(dob);
+        }
+    }
+    FreeVec(mem);
+    return ok;
+}
+
+static BOOL mkdir1(const char *path)
+{
+    BPTR lk = CreateDir((STRPTR)path);
+    if (lk)
+        UnLock(lk);
+    return lk != 0;
+}
+
+BOOL theme_install(const char *file, char *err, ULONG errlen)
+{
+    char name[32], sub[16], dir[96], lic[96];
+    UBYTE nl, m[4];
+    ULONG len, count, made = 0;
+    UBYTE *text = NULL;
+    BOOL ok = TRUE, disk = FALSE;
+    BPTR fh = open_theme(file, name, err, errlen);
+
+    if (!fh)
+        return FALSE;
+    if (!exists("PROGDIR:Themes"))
+        mkdir1("PROGDIR:Themes");
+    if (exists(TNEW))
+        drop(TNEW, 0);                  /* of a try that was cut short */
+    if (!mkdir1(TNEW)) {
+        snprintf(err, errlen, "The drawer for the theme could not be made.\nIs the disk write protected or full?");
+        Close(fh);
+        return FALSE;
+    }
+    if (!rd(fh, &len, 4) || len > 200000 || (len && (!(text = AllocVec(len, MEMF_ANY)) || !rd(fh, text, len))))
+        ok = FALSE;
+    while (ok && Read(fh, &nl, 1) == 1) {
+        if (nl >= sizeof(sub) || (nl && !rd(fh, sub, nl))) {
+            ok = FALSE;
+            break;
+        }
+        sub[nl] = 0;
+        if ((nl && strcmp(sub, "16")) || !rd(fh, m, 4) || memcmp(m, "ZTB1", 4) || !rd(fh, &count, 4) || count > 200) {
+            ok = FALSE;
+            break;
+        }
+        snprintf(dir, sizeof(dir), nl ? TNEW "/%s" : TNEW, sub);
+        if (nl && !exists(dir) && !mkdir1(dir))
+            ok = FALSE, disk = TRUE;
+        for (; ok && count; count--, made++)
+            ok = one_icon(fh, dir, &disk);
+    }
+    Close(fh);
+    if (ok && made) {
+        BOOL had;
+        snprintf(dir, sizeof(dir), "PROGDIR:Themes/%s", name);
+        if (exists(TOLD))
+            drop(TOLD, 0);
+        had = exists(dir) && Rename((STRPTR)dir, (STRPTR)TOLD);
+        if (!Rename((STRPTR)TNEW, (STRPTR)dir)) {
+            if (had)
+                Rename((STRPTR)TOLD, (STRPTR)dir);
+            ok = FALSE;
+            disk = TRUE;
+        } else {
+            if (had)
+                drop(TOLD, 0);
+            snprintf(lic, sizeof(lic), "PROGDIR:Themes/%s.license", name);
+            if (len && (fh = Open((STRPTR)lic, MODE_NEWFILE))) {
+                Write(fh, text, len);
+                Close(fh);
+            }
+        }
+    } else
+        ok = FALSE;
+    if (text)
+        FreeVec(text);
+    if (!ok) {
+        drop(TNEW, 0);
+        snprintf(err, errlen, disk ? "The theme could not be written.\nIs the disk full or write protected?"
+                                   : "The theme file is damaged or incomplete.");
+    }
+    return ok;
 }

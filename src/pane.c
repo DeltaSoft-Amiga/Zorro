@@ -1232,6 +1232,10 @@ static void open_entry(Pane *p, ZEntry *e)
             return;
         }
     }
+    if (strlen(full) > 7 && !Stricmp((STRPTR)full + strlen(full) - 7, (STRPTR)".ztheme")) {
+        gui_install_theme(full);
+        return;
+    }
     /* exactly what a double-click on Workbench would do */
     if (!OpenWorkbenchObjectA(full, NULL)) {
         char msg[ZPATH_MAX + 64];

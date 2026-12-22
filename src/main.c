@@ -126,6 +126,7 @@ static void tick(void)
     if (zjob)
         gui_job_progress();
     gui_flash_tick();
+    gui_menus_tick();
     gui_filter_tick();
     preview_tick();
     for (i = 0; i < ZPANES; i++) {

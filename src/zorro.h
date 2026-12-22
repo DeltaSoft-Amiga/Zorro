@@ -294,6 +294,12 @@ const char *theme_volume_key(const char *vol);
 void   theme_set(const char *name);
 void   theme_free(void);
 int    theme_list(char names[][32], int max);
+#define ZTHEMES 16              /* in the menu: CMD_THEME1..16 */
+/* a .ztheme file: 0 = not one (err), 1 = new, 2 = installed already */
+int    theme_peek(const char *file, char *name, char *err, ULONG errlen);
+BOOL   theme_install(const char *file, char *err, ULONG errlen);
+BOOL   gui_install_theme(const char *file);
+void   gui_menus_tick(void);
 
 /* grid.c (icon view) */
 BOOL   grid_init(void);
