@@ -2,9 +2,12 @@
  * ZorroMeter - meters for the Workbench screen: clock, CPU, memory,
  * disks and network. Part of the Zorro package (AmigaOS 3.2+, 68020+).
  *
- * In a window of its own, or as a widget on the Zorro desktop: when the
- * Zorro desktop is open, ZorroMeter sits on it without borders (drag it
- * with the left button) and stays in front of it.
+ * A slim bar at the right edge of the screen: when the Zorro desktop is
+ * open, ZorroMeter sits on it without borders (drag it with the left
+ * button; near the edge it docks again) and stays in front of it; with
+ * Auto-Hide only a thin strip stays, and the bar slides out when the
+ * pointer comes to it. Without the Zorro desktop, a small window.
+ * The meters are drawn as bars, gauges or graphs (menu, or STYLE=).
  *
  * CPU: a task at the lowest priority counts while nothing else runs; the
  * load is what is missing from the most it can count (measured at the
@@ -19,7 +22,7 @@
  * and signal; it is asked only when it lists those commands.
  *
  * Tool types / arguments: CPU=NO, NET=NO, DISKS=NO, WIDTH=<pixels>,
- * MODE=AUTO|WINDOW|WIDGET, NETUP="command", NETDOWN="command" (%i = the
+ * MODE=AUTO|WINDOW|WIDGET, STYLE=BARS|GAUGES|GRAPHS, AUTOHIDE=YES, NETUP="command", NETDOWN="command" (%i = the
  * interface; defaults are Roadshow's ConfigureNetInterface).
  */
 #include <exec/memory.h>
@@ -55,7 +58,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VERSION "0.1"
+#define VERSION "0.2"
 #ifdef ZDEBUG
 static void tr(const char *m)
 {
@@ -68,6 +71,11 @@ static void tr(const char *m)
 #endif
 const char zm_version[] = "$VER: ZorroMeter " VERSION " (22.12.2026)";
 
+/* __stack alone does nothing with libnix: its swapstack module must be
+ * linked too, or we run on the 4 KB of a plain "Run" and overflow it
+ * (seen as random crashes and hangs) */
+extern void __stkinit(void);
+void *__stkinit_ref = __stkinit;
 unsigned long __stack = 16384;
 
 extern struct ExecBase *SysBase;
@@ -108,12 +116,40 @@ static struct {
     int  width;
     int  mode;                  /* 0 auto, 1 window, 2 widget */
     char netup[128], netdown[128];
-} cfg = { TRUE, TRUE, TRUE, 210, 0,
-          "C:ConfigureNetInterface %i ONLINE", "C:ConfigureNetInterface %i OFFLINE" };
+    int  style;                 /* STYLE_BARS ... */
+    BOOL autohide;
+} cfg = { TRUE, TRUE, TRUE, 100, 0,
+          "C:ConfigureNetInterface %i ONLINE", "C:ConfigureNetInterface %i OFFLINE",
+          0, FALSE };
+
+#define STYLE_BARS   0
+#define STYLE_GAUGES 1
+#define STYLE_GRAPHS 2
 
 #define MAXVOL  10
 #define MAXIF   6
-#define HIST    200
+#define HIST    96
+
+/* the last values, one a second, for the graphs */
+struct Hist { ULONG v[HIST]; UWORD n; };
+
+static void hpush(struct Hist *h, ULONG v)
+{
+    if (h->n < HIST)
+        h->v[h->n++] = v;
+    else {
+        memmove(h->v, h->v + 1, (HIST - 1) * sizeof(ULONG));
+        h->v[HIST - 1] = v;
+    }
+}
+
+static ULONG hpeak(struct Hist *h, ULONG least)
+{
+    UWORD i;
+    for (i = 0; i < h->n; i++)
+        if (h->v[i] > least) least = h->v[i];
+    return least;
+}
 
 static struct Screen *scr;
 static struct DrawInfo *dri;
@@ -129,8 +165,7 @@ static volatile ULONG idlecount;
 static volatile BOOL idlerun;
 static struct Task *idletask;
 static ULONG idlemax;           /* counts per second with nothing else running */
-static UBYTE hist[HIST];
-static int nhist;
+static struct Hist hcpu, hchip, hfast;
 static int cpuload = -1;
 
 /* disks */
@@ -150,6 +185,7 @@ struct NetIf {
     BOOL wchecked;
     LONG signal;                /* dBm, 0 = unknown */
     char ssid[34];
+    struct Hist hin;            /* bytes/s in */
 };
 static struct NetIf ifs[MAXIF];
 static int nifs;
@@ -158,16 +194,6 @@ static char netmsg[48];
 
 /* ------------------------------------------------------------------ */
 /* small helpers                                                       */
-
-static void fmt_size(char *b, ULONG len, ULONG kb)
-{
-    if (kb >= 1024 * 1024)
-        snprintf(b, len, "%ld.%ld GB", (long)(kb / (1024 * 1024)), (long)((kb % (1024 * 1024)) * 10 / (1024 * 1024)));
-    else if (kb >= 1024)
-        snprintf(b, len, "%ld.%ld MB", (long)(kb / 1024), (long)((kb % 1024) * 10 / 1024));
-    else
-        snprintf(b, len, "%ld KB", (long)kb);
-}
 
 static void fmt_rate(char *b, ULONG len, ULONG bps)
 {
@@ -260,12 +286,7 @@ static void cpu_sample(ULONG dt)
     if (load < 0) load = 0;
     if (load > 100) load = 100;
     cpuload = load;
-    if (nhist < HIST)
-        hist[nhist++] = load;
-    else {
-        memmove(hist, hist + 1, HIST - 1);
-        hist[HIST - 1] = load;
-    }
+    hpush(&hcpu, load);
 }
 
 /* ------------------------------------------------------------------ */
@@ -470,7 +491,7 @@ static void read_net(ULONG dt, BOOL slow)
     {
         struct List *l = ObtainInterfaceList();
         struct Node *n;
-        struct NetIf old[MAXIF];
+        static struct NetIf old[MAXIF];
         int nold = nifs, i;
         memcpy(old, ifs, sizeof(old));
         nifs = 0;
@@ -518,6 +539,7 @@ static void read_net(ULONG dt, BOOL slow)
                 if (f->havebytes && dt) {
                     f->ratein = (ULONG)((double)(in.sbq_Low - f->lastin) * 1000000.0 / dt);
                     f->rateout = (ULONG)((double)(out.sbq_Low - f->lastout) * 1000000.0 / dt);
+                    hpush(&f->hin, f->ratein);
                 }
                 f->lastin = in.sbq_Low;
                 f->lastout = out.sbq_Low;
@@ -571,76 +593,234 @@ static void net_command(BOOL up)
 /* drawing                                                             */
 
 #define PAD 4
+#define TICK_US 200000          /* the timer; the meters change once a second */
+#define HANDLE_W 4              /* what stays of the bar with Auto-Hide */
+#define GRAPH_H 16
+#define BAR_H 6
 
-static WORD left(void)  { return widget ? PAD : win->BorderLeft + PAD; }
-static WORD top(void)   { return widget ? PAD : win->BorderTop + 2; }
-static WORD inner(void) { return (widget ? win->Width : win->Width - win->BorderLeft - win->BorderRight) - 2 * PAD; }
+static WORD ox, oy, cw;         /* where the meters go, and their width */
+static BOOL collapsed;
+static LONG pgreen = -1, pamber = -1, pred = -1, ptrack = -1;
+static struct RastPort mrp;     /* to measure, without a window */
 
-static int rows_height(void)
+/* a half circle in 120 steps, from the left (0) to the right (120), x1024 */
+#define GSTEPS 120
+static const WORD gcos[GSTEPS + 1] = { -1024, -1024, -1023, -1021, -1018, -1015, -1011, -1007, -1002, -996, -989, -982, -974, -965, -956, -946, -935, -924, -912, -900, -887, -873, -859, -844, -828, -812, -796, -779, -761, -743, -724, -705, -685, -665, -644, -623, -602, -580, -558, -535, -512, -489, -465, -441, -416, -392, -367, -342, -316, -291, -265, -239, -213, -187, -160, -134, -107, -80, -54, -27, 0, 27, 54, 80, 107, 134, 160, 187, 213, 239, 265, 291, 316, 342, 367, 392, 416, 441, 465, 489, 512, 535, 558, 580, 602, 623, 644, 665, 685, 705, 724, 743, 761, 779, 796, 812, 828, 844, 859, 873, 887, 900, 912, 924, 935, 946, 956, 965, 974, 982, 989, 996, 1002, 1007, 1011, 1015, 1018, 1021, 1023, 1024, 1024 };
+static const WORD gsin[GSTEPS + 1] = { 0, 27, 54, 80, 107, 134, 160, 187, 213, 239, 265, 291, 316, 342, 367, 392, 416, 441, 465, 489, 512, 535, 558, 580, 602, 623, 644, 665, 685, 705, 724, 743, 761, 779, 796, 812, 828, 844, 859, 873, 887, 900, 912, 924, 935, 946, 956, 965, 974, 982, 989, 996, 1002, 1007, 1011, 1015, 1018, 1021, 1023, 1024, 1024, 1024, 1023, 1021, 1018, 1015, 1011, 1007, 1002, 996, 989, 982, 974, 965, 956, 946, 935, 924, 912, 900, 887, 873, 859, 844, 828, 812, 796, 779, 761, 743, 724, 705, 685, 665, 644, 623, 602, 580, 558, 535, 512, 489, 465, 441, 416, 392, 367, 342, 316, 291, 265, 239, 213, 187, 160, 134, 107, 80, 54, 27, 0 };
+
+static UWORD pen(LONG p, UWORD dflt) { return p >= 0 ? (UWORD)p : dri->dri_Pens[dflt]; }
+
+/* green, amber, red by how full something is */
+static UWORD level_pen(ULONG pct)
 {
-    int h = fh + 2;                             /* clock */
-    if (cfg.cpu) h += fh + 2 + 22 + 4;          /* CPU + graph */
-    h += 2 * (fh + 2) + 4;                      /* memory */
-    if (cfg.disks) h += nvols * (fh + 2) + 4;
-    if (cfg.net) h += (nifs ? nifs * 2 : 1) * (fh + 2) + 4;
-    return h;
+    return pct < 70 ? pen(pgreen, FILLPEN) : pct < 90 ? pen(pamber, FILLPEN) : pen(pred, SHADOWPEN);
 }
 
-static void text(struct RastPort *rp, WORD x, WORD y, const char *s, UWORD pen)
+static void get_pens(void)
 {
-    SetAPen(rp, pen);
+    struct ColorMap *cm = scr->ViewPort.ColorMap;
+#define C32(c) ((ULONG)(c) * 0x01010101UL)
+    pgreen = ObtainBestPen(cm, C32(0x3c), C32(0xb0), C32(0x4a), OBP_Precision, PRECISION_GUI, TAG_DONE);
+    pamber = ObtainBestPen(cm, C32(0xf0), C32(0xa0), C32(0x20), OBP_Precision, PRECISION_GUI, TAG_DONE);
+    pred   = ObtainBestPen(cm, C32(0xe0), C32(0x30), C32(0x30), OBP_Precision, PRECISION_GUI, TAG_DONE);
+    ptrack = ObtainBestPen(cm, C32(0x70), C32(0x70), C32(0x78), OBP_Precision, PRECISION_GUI, TAG_DONE);
+}
+
+static void free_pens(void)
+{
+    struct ColorMap *cm = scr->ViewPort.ColorMap;
+    if (pgreen >= 0) ReleasePen(cm, pgreen);
+    if (pamber >= 0) ReleasePen(cm, pamber);
+    if (pred >= 0) ReleasePen(cm, pred);
+    if (ptrack >= 0) ReleasePen(cm, ptrack);
+}
+
+/* short sizes for a slim bar: 980K 9.9M 257M 1.9G 120G */
+static void fmt_short(char *b, ULONG len, ULONG kb)
+{
+    if (kb < 1000)
+        snprintf(b, len, "%ldK", (long)kb);
+    else if (kb < 10 * 1024)
+        snprintf(b, len, "%ld.%ldM", (long)(kb / 1024), (long)((kb % 1024) * 10 / 1024));
+    else if (kb < 1000 * 1024)
+        snprintf(b, len, "%ldM", (long)(kb / 1024));
+    else if (kb < 10 * 1024 * 1024)
+        snprintf(b, len, "%ld.%ldG", (long)(kb >> 20), (long)((kb & 0xfffff) * 10 >> 20));
+    else
+        snprintf(b, len, "%ldG", (long)(kb >> 20));
+}
+
+static void text(struct RastPort *rp, WORD x, WORD y, const char *s, UWORD p)
+{
+    SetAPen(rp, p);
     Move(rp, x, y + fb);
     Text(rp, (STRPTR)s, strlen(s));
 }
 
-static void text_right(struct RastPort *rp, WORD x2, WORD y, const char *s, UWORD pen)
+static void text_right(struct RastPort *rp, WORD x2, WORD y, const char *s, UWORD p)
 {
-    WORD w = TextLength(rp, (STRPTR)s, strlen(s));
-    text(rp, x2 - w, y, s, pen);
+    text(rp, x2 - TextLength(rp, (STRPTR)s, strlen(s)), y, s, p);
 }
 
-/* a bar from x to x+w, filled by part/whole */
-static void bar(struct RastPort *rp, WORD x, WORD y, WORD w, ULONG part, ULONG whole, BOOL warn)
+static void text_centre(struct RastPort *rp, WORD y, const char *s, UWORD p)
 {
-    UWORD *pens = dri->dri_Pens;
-    WORD h = fh - 2, f;
-    if (w < 4) return;
-    SetAPen(rp, pens[SHADOWPEN]);
-    Move(rp, x, y + h); Draw(rp, x, y); Draw(rp, x + w, y);
-    SetAPen(rp, pens[SHINEPEN]);
-    Draw(rp, x + w, y + h); Draw(rp, x, y + h);
+    text(rp, ox + (cw - TextLength(rp, (STRPTR)s, strlen(s))) / 2, y, s, p);
+}
+
+/* cut s until it fits in maxw */
+static void trunc_to(struct RastPort *rp, char *s, WORD maxw)
+{
+    int k = strlen(s);
+    while (k > 1 && TextLength(rp, (STRPTR)s, k) > maxw)
+        s[--k] = 0;
+}
+
+static void bevel(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h)
+{
+    SetAPen(rp, dri->dri_Pens[SHADOWPEN]);
+    Move(rp, x, y + h - 1); Draw(rp, x, y); Draw(rp, x + w - 1, y);
+    SetAPen(rp, dri->dri_Pens[SHINEPEN]);
+    Draw(rp, x + w - 1, y + h - 1); Draw(rp, x + 1, y + h - 1);
+}
+
+static void bar(struct RastPort *rp, WORD y, ULONG part, ULONG whole, UWORD p)
+{
+    WORD f, w = cw;
+    bevel(rp, ox, y, w, BAR_H);
+    SetAPen(rp, pen(ptrack, BACKGROUNDPEN));
+    RectFill(rp, ox + 1, y + 1, ox + w - 2, y + BAR_H - 2);
     f = whole ? (WORD)((double)part * (w - 2) / whole) : 0;
     if (f > w - 2) f = w - 2;
-    SetAPen(rp, pens[BACKGROUNDPEN]);
-    RectFill(rp, x + 1, y + 1, x + w - 1, y + h - 1);
     if (f > 0) {
-        SetAPen(rp, warn ? pens[SHADOWPEN] : pens[FILLPEN]);
-        RectFill(rp, x + 1, y + 1, x + f, y + h - 1);
+        SetAPen(rp, p);
+        RectFill(rp, ox + 1, y + 1, ox + f, y + BAR_H - 2);
     }
 }
 
-static void draw(void)
+static void graph(struct RastPort *rp, WORD y, struct Hist *h, ULONG whole, UWORD p)
 {
-    struct RastPort *rp;
-    UWORD *pens;
-    WORD x, y, w, lw, vw;
-    char a[48], b[48];
+    WORD gx, n, i0, w = cw;
+    bevel(rp, ox, y, w, GRAPH_H);
+    SetAPen(rp, pen(ptrack, BACKGROUNDPEN));
+    RectFill(rp, ox + 1, y + 1, ox + w - 2, y + GRAPH_H - 2);
+    n = w - 2 < (WORD)h->n ? w - 2 : (WORD)h->n;
+    i0 = h->n - n;
+    SetAPen(rp, p);
+    for (gx = 0; gx < n; gx++) {
+        ULONG v = h->v[i0 + gx];
+        WORD t = whole ? (WORD)((double)(v > whole ? whole : v) * (GRAPH_H - 2) / whole) : 0;
+        if (v && !t) t = 1;
+        if (whole == 100)
+            SetAPen(rp, level_pen(v));      /* each second in its own colour */
+        if (t > 0)
+            RectFill(rp, ox + w - 1 - n + gx, y + GRAPH_H - 1 - t, ox + w - 1 - n + gx, y + GRAPH_H - 2);
+    }
+}
+
+static WORD gauge_r(void)
+{
+    WORD r = (cw - 2) / 2;
+    return r > 34 ? 34 : r;
+}
+
+/* a half circle dial with a needle */
+static void gauge(struct RastPort *rp, WORD y, ULONG part, ULONG whole, UWORD p)
+{
+    WORD r = gauge_r(), t = r / 4 < 4 ? 4 : r / 4, cx = ox + cw / 2, cy = y + r, i, at;
+    UWORD tp = pen(ptrack, SHADOWPEN);
+    at = whole ? (WORD)((double)(part > whole ? whole : part) * GSTEPS / whole) : 0;
+    for (i = 0; i <= GSTEPS; i++) {
+        SetAPen(rp, i <= at && part ? p : tp);
+        Move(rp, cx + gcos[i] * (r - t) / 1024, cy - gsin[i] * (r - t) / 1024);
+        Draw(rp, cx + gcos[i] * r / 1024, cy - gsin[i] * r / 1024);
+    }
+    /* ticks at a quarter, a half, three quarters */
+    SetAPen(rp, dri->dri_Pens[BACKGROUNDPEN]);
+    for (i = GSTEPS / 4; i < GSTEPS; i += GSTEPS / 4) {
+        Move(rp, cx + gcos[i] * (r - t) / 1024, cy - gsin[i] * (r - t) / 1024);
+        Draw(rp, cx + gcos[i] * r / 1024, cy - gsin[i] * r / 1024);
+    }
+    SetAPen(rp, dri->dri_Pens[TEXTPEN]);
+    Move(rp, cx, cy);
+    Draw(rp, cx + gcos[at] * (r - 2) / 1024, cy - gsin[at] * (r - 2) / 1024);
+    RectFill(rp, cx - 1, cy - 1, cx + 1, cy);
+}
+
+/* one meter: a label and a value, and the bar, gauge or graph;
+ * h = NULL: no history (disks), a bar in place of a graph */
+static WORD meter(struct RastPort *rp, BOOL paint, WORD y, const char *label, const char *val,
+                  ULONG part, ULONG whole, struct Hist *h, ULONG hwhole, UWORD p)
+{
+    char l[32];
+    WORD vw = TextLength(rp, (STRPTR)val, strlen(val));
+    strncpy(l, label, sizeof(l) - 1);
+    l[sizeof(l) - 1] = 0;
+    if (cfg.style == STYLE_GAUGES) {
+        WORD r = gauge_r();
+        char t[48];
+        if (paint) {
+            gauge(rp, y, part, whole, p);
+            trunc_to(rp, l, cw - vw - TextLength(rp, (STRPTR)" ", 1));
+            snprintf(t, sizeof(t), "%s %s", l, val);
+            text_centre(rp, y + r + 2, t, dri->dri_Pens[TEXTPEN]);
+        }
+        return r + 2 + fh + 3;
+    }
+    if (paint) {
+        trunc_to(rp, l, cw - vw - 3);
+        text(rp, ox, y, l, dri->dri_Pens[TEXTPEN]);
+        text_right(rp, ox + cw, y, val, dri->dri_Pens[TEXTPEN]);
+    }
+    if (cfg.style == STYLE_GRAPHS && h) {
+        if (paint)
+            graph(rp, y + fh + 1, h, hwhole, p);
+        return fh + 1 + GRAPH_H + 3;
+    }
+    if (paint)
+        bar(rp, y + fh + 1, part, whole, p);
+    return fh + 1 + BAR_H + 3;
+}
+
+/* a line of text: s at the left, r at the right */
+static WORD line(struct RastPort *rp, BOOL paint, WORD y, const char *s, const char *r, UWORD p)
+{
+    if (paint) {
+        char l[48];
+        WORD rw = r ? TextLength(rp, (STRPTR)r, strlen(r)) + 3 : 0;
+        strncpy(l, s, sizeof(l) - 1);
+        l[sizeof(l) - 1] = 0;
+        trunc_to(rp, l, cw - rw);
+        text(rp, ox, y, l, p);
+        if (r)
+            text_right(rp, ox + cw, y, r, dri->dri_Pens[TEXTPEN]);
+    }
+    return fh + 1;
+}
+
+static void signal_bars(struct RastPort *rp, WORD y, LONG dbm)
+{
+    /* -90 dBm = 0 bars, -50 dBm = 4 bars */
+    int bars = (dbm + 90) / 10, k;
+    WORD bx = ox + cw - 4 * 4;
+    if (bars < 0) bars = 0;
+    if (bars > 4) bars = 4;
+    for (k = 0; k < 4; k++) {
+        WORD bh = 3 + k * (fh - 4) / 3;
+        SetAPen(rp, k < bars ? pen(pgreen, FILLPEN) : pen(ptrack, SHADOWPEN));
+        RectFill(rp, bx + k * 4, y + fh - 1 - bh, bx + k * 4 + 2, y + fh - 1);
+    }
+}
+
+/* draws the meters (paint) or only measures them; the height */
+static WORD render(struct RastPort *rp, BOOL paint)
+{
+    UWORD *pens = dri->dri_Pens;
+    WORD y = oy;
+    char a[48];
     int i;
 
-    if (!win)
-        return;
-    rp = win->RPort;
-    pens = dri->dri_Pens;
     SetFont(rp, font);
     SetDrMd(rp, JAM1);
-    x = left(); y = top(); w = inner();
-    lw = TextLength(rp, (STRPTR)"Chip ", 5);
-    vw = TextLength(rp, (STRPTR)"999.9 MB", 8) + 4;
-
-    SetAPen(rp, pens[BACKGROUNDPEN]);
-    RectFill(rp, x - (widget ? PAD - 1 : PAD), y, x + w + (widget ? PAD - 1 : PAD - 1),
-             (widget ? win->Height - 2 : win->Height - win->BorderBottom - 1));
-
     /* clock */
     {
         struct DateTime dt;
@@ -653,127 +833,149 @@ static void draw(void)
         dt.dat_StrTime = (STRPTR)tm;
         DateToStr(&dt);
         day[3] = 0;
-        snprintf(a, sizeof(a), "%s %s", day, date);
-        text(rp, x, y, a, pens[TEXTPEN]);
-        text_right(rp, x + w, y, tm, pens[HIGHLIGHTTEXTPEN]);
-        y += fh + 2;
-    }
-    /* CPU */
-    if (cfg.cpu) {
-        text(rp, x, y, "CPU", pens[TEXTPEN]);
-        if (cpuload >= 0) {
-            snprintf(a, sizeof(a), "%d%%", cpuload);
-            bar(rp, x + lw, y + 1, w - lw - vw, cpuload, 100, FALSE);
-            text_right(rp, x + w, y, a, pens[TEXTPEN]);
+        date[6] = 0;                /* 22-Dec */
+        if (paint) {
+            text_centre(rp, y, tm, pens[HIGHLIGHTTEXTPEN]);
+            snprintf(a, sizeof(a), "%s %s", day, date);
+            text_centre(rp, y + fh + 1, a, pens[TEXTPEN]);
         }
-        y += fh + 2;
-        {
-            WORD gh = 22, gx, i0, n;
-            SetAPen(rp, pens[SHADOWPEN]);
-            Move(rp, x, y + gh); Draw(rp, x, y); Draw(rp, x + w, y);
-            SetAPen(rp, pens[SHINEPEN]);
-            Draw(rp, x + w, y + gh); Draw(rp, x, y + gh);
-            n = w - 2 < nhist ? w - 2 : nhist;
-            i0 = nhist - n;
-            SetAPen(rp, pens[FILLPEN]);
-            for (gx = 0; gx < n; gx++) {
-                WORD v = hist[i0 + gx] * (gh - 2) / 100;
-                if (v > 0)
-                    RectFill(rp, x + w - n + gx, y + gh - 1 - v, x + w - n + gx, y + gh - 1);
-            }
-            y += gh + 4;
-        }
+        y += 2 * (fh + 1) + 4;
     }
-    /* memory */
+    if (cfg.cpu && cpuload >= 0) {
+        snprintf(a, sizeof(a), "%d%%", cpuload);
+        y += meter(rp, paint, y, "CPU", a, cpuload, 100, &hcpu, 100, level_pen(cpuload));
+    }
     {
         ULONG cf = AvailMem(MEMF_CHIP) / 1024, ct = AvailMem(MEMF_CHIP | MEMF_TOTAL) / 1024;
         ULONG ff = AvailMem(MEMF_FAST) / 1024, ft = AvailMem(MEMF_FAST | MEMF_TOTAL) / 1024;
-        text(rp, x, y, "Chip", pens[TEXTPEN]);
-        bar(rp, x + lw, y + 1, w - lw - vw, ct - cf, ct, cf < ct / 10);
-        fmt_size(a, sizeof(a), cf);
-        text_right(rp, x + w, y, a, pens[TEXTPEN]);
-        y += fh + 2;
-        text(rp, x, y, "Fast", pens[TEXTPEN]);
+        if (ct) {
+            fmt_short(a, sizeof(a), cf);
+            y += meter(rp, paint, y, "Chip", a, ct - cf, ct, &hchip, 100, level_pen((ct - cf) * 100 / ct));
+        }
         if (ft) {
-            bar(rp, x + lw, y + 1, w - lw - vw, ft - ff, ft, ff < ft / 10);
-            fmt_size(a, sizeof(a), ff);
-        } else
-            strcpy(a, "none");
-        text_right(rp, x + w, y, a, pens[TEXTPEN]);
-        y += fh + 2 + 4;
+            fmt_short(a, sizeof(a), ff);
+            y += meter(rp, paint, y, "Fast", a, ft - ff, ft, &hfast, 100,
+                       level_pen((ULONG)((double)(ft - ff) * 100 / ft)));
+        }
     }
-    /* disks: name, bar of the used part, free */
     if (cfg.disks) {
-        WORD nw = TextLength(rp, (STRPTR)"WorkBench", 9) + 4;
+        y += 2;
         for (i = 0; i < nvols; i++) {
             struct Vol *v = &vols[i];
-            char nm[32];
-            int k = strlen(v->name);
-            strcpy(nm, v->name);
-            while (k > 1 && TextLength(rp, (STRPTR)nm, k) > nw - 4)
-                nm[--k] = 0;
-            text(rp, x, y, nm, pens[TEXTPEN]);
-            bar(rp, x + nw, y + 1, w - nw - vw, v->used, v->total, v->total - v->used < v->total / 20);
-            fmt_size(a, sizeof(a), v->total - v->used);
-            text_right(rp, x + w, y, a, pens[TEXTPEN]);
-            y += fh + 2;
+            ULONG pct = v->total ? (ULONG)((double)v->used * 100 / v->total) : 0;
+            fmt_short(a, sizeof(a), v->total - v->used);
+            y += meter(rp, paint, y, v->name, a, v->used, v->total, NULL, 0, level_pen(pct));
         }
-        y += 4;
     }
-    /* network */
     if (cfg.net) {
-        if (!nifs) {
-            text(rp, x, y, netmsg[0] ? netmsg : "Network ...", pens[TEXTPEN]);
-            y += fh + 2;
-        }
+        y += 2;
+        if (!nifs)
+            y += line(rp, paint, y, netmsg[0] ? netmsg : "Network...", NULL, pens[TEXTPEN]);
         for (i = 0; i < nifs; i++) {
             struct NetIf *f = &ifs[i];
             BOOL up = f->state == SM_Up || f->state == SM_Online;
-            /* line 1: name and address (or state) */
-            if (f->wireless && f->ssid[0])
-                snprintf(a, sizeof(a), "%s %s", f->name, f->ssid);
-            else
-                snprintf(a, sizeof(a), "%s", f->name);
-            text(rp, x, y, a, up ? pens[HIGHLIGHTTEXTPEN] : pens[TEXTPEN]);
-            text_right(rp, x + w, y, up ? (f->addr[0] ? f->addr : "no address") : "offline", pens[TEXTPEN]);
-            y += fh + 2;
-            /* line 2: traffic, and signal for wireless */
-            if (up) {
-                char r1[16], r2[16];
-                fmt_rate(r1, sizeof(r1), f->ratein);
-                fmt_rate(r2, sizeof(r2), f->rateout);
-                if (f->havebytes)
-                    snprintf(a, sizeof(a), "In %s/s  Out %s/s", r1, r2);
-                else
-                    a[0] = 0;
-                text(rp, x + 6, y, a, pens[TEXTPEN]);
-                if (f->wireless && f->signal) {
-                    /* -90 dBm = 0 bars, -50 dBm = 4 bars */
-                    int bars = (f->signal + 90) / 10, k;
-                    WORD bx;
-                    if (bars < 0) bars = 0;
-                    if (bars > 4) bars = 4;
-                    snprintf(b, sizeof(b), "%ld", (long)f->signal);
-                    bx = x + w - 4 * 4;
-                    for (k = 0; k < 4; k++) {
-                        WORD bh = 3 + k * (fh - 4) / 3;
-                        SetAPen(rp, k < bars ? pens[FILLPEN] : pens[SHADOWPEN]);
-                        RectFill(rp, bx + k * 4, y + fh - 1 - bh, bx + k * 4 + 2, y + fh - 1);
-                    }
-                    text_right(rp, bx - 3, y, b, pens[TEXTPEN]);
-                }
-            } else
-                text(rp, x + 6, y, f->dev, pens[TEXTPEN]);
-            y += fh + 2;
+            if (paint && f->wireless && f->signal && up)
+                signal_bars(rp, y, f->signal);
+            y += line(rp, paint, y, f->name, NULL, up ? pens[HIGHLIGHTTEXTPEN] : pens[TEXTPEN]);
+            if (f->wireless && f->ssid[0] && up)
+                y += line(rp, paint, y, f->ssid, NULL, pens[TEXTPEN]);
+            y += line(rp, paint, y, up ? (f->addr[0] ? f->addr : "no address") : "offline", NULL, pens[TEXTPEN]);
+            if (up && f->havebytes) {
+                ULONG peak = hpeak(&f->hin, 1024);
+                char o[16];
+                fmt_rate(a, sizeof(a), f->ratein);
+                y += meter(rp, paint, y, "In", a, f->ratein, peak, &f->hin, peak, pen(pgreen, FILLPEN));
+                fmt_rate(o, sizeof(o), f->rateout);
+                y += line(rp, paint, y, "Out", o, pens[TEXTPEN]);
+            }
+            y += 2;
         }
     }
-    if (widget) {
-        /* a frame around the widget */
-        SetAPen(rp, pens[SHINEPEN]);
-        Move(rp, 0, win->Height - 1); Draw(rp, 0, 0); Draw(rp, win->Width - 1, 0);
-        SetAPen(rp, pens[SHADOWPEN]);
-        Draw(rp, win->Width - 1, win->Height - 1); Draw(rp, 0, win->Height - 1);
+    return y - oy;
+}
+
+static int rows_height(void)
+{
+    WORD sox = ox, soy = oy, scw = cw, h;
+    ox = oy = 0;
+    cw = cfg.width - 2 * PAD;
+    h = render(&mrp, FALSE);
+    ox = sox; oy = soy; cw = scw;
+    return h;
+}
+
+/* drawn first in a bitmap of its own, then copied in one go: no flicker */
+static struct BitMap *bb;
+static struct RastPort brp;
+static WORD bbw, bbh;
+
+static BOOL back_buffer(WORD w, WORD h)
+{
+    if (bb && w <= bbw && h <= bbh)
+        return TRUE;
+    if (bb) {
+        WaitBlit();
+        FreeBitMap(bb);
     }
+    if (w < bbw) w = bbw;
+    if (h < bbh) h = bbh;
+    bb = AllocBitMap(w, h + 32, GetBitMapAttr(scr->RastPort.BitMap, BMA_DEPTH), BMF_MINPLANES,
+                     scr->RastPort.BitMap);
+    if (!bb) {
+        bbw = bbh = 0;
+        return FALSE;
+    }
+    bbw = w;
+    bbh = h + 32;
+    InitRastPort(&brp);
+    brp.BitMap = bb;
+    return TRUE;
+}
+
+static void draw(void)
+{
+    struct RastPort *rp;
+    UWORD *pens;
+    WORD fw, need;
+
+    if (!win)
+        return;
+    pens = dri->dri_Pens;
+    if (widget && win->Width <= HANDLE_W + 1) {
+        /* Auto-Hide: only the edge of the bar */
+        rp = win->RPort;
+        SetAPen(rp, pen(ptrack, FILLPEN));
+        RectFill(rp, 0, 0, win->Width - 1, win->Height - 1);
+        bevel(rp, 0, 0, win->Width, win->Height);
+        return;
+    }
+    /* the whole bar, as wide as it is when it is out */
+    fw = widget ? cfg.width : win->Width;
+    need = rows_height() + (widget ? 2 * PAD : win->BorderTop + win->BorderBottom + 4);
+    if (need < win->Height)
+        need = win->Height;
+    if (!back_buffer(fw, need))
+        return;
+    rp = &brp;
+    cw = cfg.width - 2 * PAD;
+    ox = widget ? PAD : win->BorderLeft + PAD;
+    oy = widget ? PAD : win->BorderTop + 2;
+    SetAPen(rp, pens[BACKGROUNDPEN]);
+    RectFill(rp, 0, 0, fw - 1, need - 1);
+    render(rp, TRUE);
+    if (widget) {
+        /* a frame around the bar */
+        SetAPen(rp, pens[SHINEPEN]);
+        Move(rp, 0, win->Height - 1); Draw(rp, 0, 0); Draw(rp, fw - 1, 0);
+        SetAPen(rp, pens[SHADOWPEN]);
+        Draw(rp, fw - 1, win->Height - 1); Draw(rp, 0, win->Height - 1);
+        /* while it slides, the right part of it */
+        BltBitMapRastPort(bb, fw - win->Width > 0 ? fw - win->Width : 0, 0, win->RPort, 0, 0,
+                          win->Width < fw ? win->Width : fw, win->Height, 0xc0);
+    } else
+        BltBitMapRastPort(bb, win->BorderLeft, win->BorderTop, win->RPort, win->BorderLeft, win->BorderTop,
+                          win->Width - win->BorderLeft - win->BorderRight,
+                          win->Height - win->BorderTop - win->BorderBottom, 0xc0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -781,8 +983,10 @@ static void draw(void)
 
 /* the menu, made with plain Intuition structures: GadTools'
  * GetVisualInfo() was seen to hang here while the Zorro desktop runs */
-#define NITEMS 4
-static const char *itemtext[NITEMS] = { "Network Online", "Network Offline", "About...", "Quit" };
+#define NITEMS 8
+enum { MI_BARS, MI_GAUGES, MI_GRAPHS, MI_AUTOHIDE, MI_ONLINE, MI_OFFLINE, MI_ABOUT, MI_QUIT };
+static const char *itemtext[NITEMS] = { "Bars", "Gauges", "Graphs", "Auto-Hide",
+                                        "Network Online", "Network Offline", "About...", "Quit" };
 static struct Menu menu0;
 static struct MenuItem items[NITEMS];
 static struct IntuiText itexts[NITEMS];
@@ -790,33 +994,46 @@ static struct IntuiText itexts[NITEMS];
 static struct Menu *make_menus(void)
 {
     struct RastPort rp;
-    WORD w = 0, h = scr->RastPort.TxHeight + 2, i;
+    WORD w = 0, h = scr->RastPort.TxHeight + 2, i, y = 0;
     WORD cmdw = scr->RastPort.TxHeight * 2 + 4;     /* room for Amiga-Q */
+    WORD chk = dri->dri_CheckMark ? dri->dri_CheckMark->Width + 2 : 18;
     InitRastPort(&rp);
     SetFont(&rp, font);
     for (i = 0; i < NITEMS; i++) {
         WORD l = TextLength(&rp, (STRPTR)itemtext[i], strlen(itemtext[i]));
         if (l > w) w = l;
     }
-    w += 8 + cmdw;
+    w += chk + 8 + cmdw;
     for (i = 0; i < NITEMS; i++) {
         struct IntuiText *t = &itexts[i];
         struct MenuItem *m = &items[i];
         t->FrontPen = dri->dri_Pens[BARDETAILPEN];
         t->BackPen = dri->dri_Pens[BARBLOCKPEN];
         t->DrawMode = JAM1;
-        t->LeftEdge = 4;
+        t->LeftEdge = chk;
         t->TopEdge = 1;
         t->ITextFont = scr->Font;
         t->IText = (UBYTE *)itemtext[i];
+        if (i == MI_AUTOHIDE || i == MI_ONLINE || i == MI_ABOUT)
+            y += 4;                                 /* gaps between the groups */
         m->NextItem = i < NITEMS - 1 ? &items[i + 1] : NULL;
         m->LeftEdge = 0;
-        m->TopEdge = i * h + (i >= 2 ? 4 : 0);      /* a gap before About */
+        m->TopEdge = y;
         m->Width = w;
         m->Height = h;
-        m->Flags = ITEMTEXT | ITEMENABLED | HIGHCOMP | (i == 3 ? COMMSEQ : 0);
+        m->Flags = ITEMTEXT | ITEMENABLED | HIGHCOMP;
+        if (i <= MI_GRAPHS) {
+            m->Flags |= CHECKIT | (i == cfg.style ? CHECKED : 0);
+            m->MutualExclude = 7 & ~(1 << i);
+        }
+        if (i == MI_AUTOHIDE)
+            m->Flags |= CHECKIT | MENUTOGGLE | (cfg.autohide ? CHECKED : 0);
+        if (i == MI_QUIT) {
+            m->Flags |= COMMSEQ;
+            m->Command = 'Q';
+        }
         m->ItemFill = t;
-        m->Command = i == 3 ? 'Q' : 0;
+        y += h;
     }
     menu0.NextMenu = NULL;
     menu0.LeftEdge = 4;
@@ -877,10 +1094,18 @@ static BOOL open_win(void)
     WORD h, wdt = cfg.width;
     widget = cfg.mode == 2 || (cfg.mode == 0 && zorro_desktop());
     h = rows_height() + (widget ? 2 * PAD : 0);
-    if (savex < 0) {
-        savex = scr->Width - wdt - (widget ? 8 : 0) - (widget ? 0 : 24);
-        savey = scr->BarHeight + 1 + (widget ? 6 : 0);
+    collapsed = FALSE;
+    if (savex < 0 || savey < 0) {
+        /* docked at the right edge, under the title bar */
+        savex = scr->Width - wdt - (widget ? 0 : 24);
+        savey = scr->BarHeight + 1;
     }
+    if (widget && cfg.autohide)
+        savex = scr->Width - wdt;
+    if (widget && savey + h > scr->Height)
+        savey = scr->Height - h;
+    if (savey < scr->BarHeight + 1)
+        savey = scr->BarHeight + 1;
     if (savex + wdt > scr->Width) savex = scr->Width - wdt;
     if (savex < 0) savex = 0;
     if (widget)
@@ -895,14 +1120,14 @@ static BOOL open_win(void)
             WA_NewLookMenus, TRUE,
             WA_ScreenTitle, (ULONG)"ZorroMeter " VERSION,
             WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_MENUPICK | IDCMP_REFRESHWINDOW |
-                      IDCMP_VANILLAKEY,
+                      IDCMP_VANILLAKEY | IDCMP_NEWSIZE,
             TAG_DONE);
     else
         win = OpenWindowTags(NULL,
             WA_PubScreen, (ULONG)scr,
             WA_Left, savex, WA_Top, savey,
-            WA_Width, wdt, WA_InnerHeight, h + 2,
-            WA_Title, (ULONG)"ZorroMeter",
+            WA_InnerWidth, wdt, WA_InnerHeight, h + 2,
+            WA_Title, (ULONG)"Meter",
             WA_ScreenTitle, (ULONG)"ZorroMeter " VERSION,
             WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE,
             WA_SmartRefresh, TRUE,
@@ -915,16 +1140,6 @@ static BOOL open_win(void)
     /* a backdrop window opens behind the others, the Zorro desktop too */
     if (widget)
         WindowToFront(win);
-#ifdef ZDEBUG
-    {
-        struct Window *d = zorro_desktop();
-        Printf("open: widget=%ld win=%lx at %ld,%ld %ldx%ld desk=%lx\n", (long)widget, (long)win,
-               (long)win->LeftEdge, (long)win->TopEdge, (long)win->Width, (long)win->Height, (long)d);
-        Delay(5);
-        Printf("hidden=%ld\n", (long)hidden_by_desktop());
-        Flush(Output());
-    }
-#endif
     if (menus)
         SetMenuStrip(win, menus);
     draw();
@@ -939,9 +1154,45 @@ static void fit(void)
         return;
     want = rows_height() + (widget ? 2 * PAD : win->BorderTop + win->BorderBottom + 2);
     if (want != win->Height) {
-        if (win->TopEdge + want > scr->Height)
-            MoveWindow(win, 0, scr->Height - want - win->TopEdge);
-        ChangeWindowBox(win, win->LeftEdge, win->TopEdge, win->Width, want);
+        WORD top = win->TopEdge;
+        if (top + want > scr->Height)
+            top = scr->Height - want;
+        if (top < scr->BarHeight + 1)
+            top = scr->BarHeight + 1;
+        ChangeWindowBox(win, win->LeftEdge, top, win->Width, want);
+    }
+}
+
+/* Auto-Hide: the bar slides out of the right edge, or back into it */
+static void slide(BOOL out)
+{
+    WORD from = win->Width, to = out ? cfg.width : HANDLE_W, s, top = win->TopEdge, h = win->Height;
+    for (s = 1; s <= 4; s++) {
+        WORD w = from + (to - from) * s / 4;
+        ChangeWindowBox(win, scr->Width - w, top, w, h);
+        Delay(1);
+        draw();
+    }
+    collapsed = !out;
+}
+
+/* called five times a second with Auto-Hide on */
+static void hover(void)
+{
+    static int away;
+    WORD mx = scr->MouseX, my = scr->MouseY;
+    BOOL in = mx >= win->LeftEdge && mx < win->LeftEdge + win->Width &&
+              my >= win->TopEdge && my < win->TopEdge + win->Height;
+    if (collapsed) {
+        if (in) {
+            slide(TRUE);
+            away = 0;
+        }
+    } else if (in)
+        away = 0;
+    else if (++away >= 6) {             /* a little more than a second */
+        slide(FALSE);
+        away = 0;
     }
 }
 
@@ -965,7 +1216,11 @@ static void apply_tt(const char *k, const char *v)
     if (!Stricmp((STRPTR)k, (STRPTR)"CPU")) cfg.cpu = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"NET")) cfg.net = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"DISKS")) cfg.disks = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
-    else if (!Stricmp((STRPTR)k, (STRPTR)"WIDTH")) { int w = atoi(v); if (w >= 140 && w <= 600) cfg.width = w; }
+    else if (!Stricmp((STRPTR)k, (STRPTR)"WIDTH")) { int w = atoi(v); if (w >= 60 && w <= 600) cfg.width = w; }
+    else if (!Stricmp((STRPTR)k, (STRPTR)"STYLE"))
+        cfg.style = !Stricmp((STRPTR)v, (STRPTR)"GAUGES") ? STYLE_GAUGES :
+                    !Stricmp((STRPTR)v, (STRPTR)"GRAPHS") ? STYLE_GRAPHS : STYLE_BARS;
+    else if (!Stricmp((STRPTR)k, (STRPTR)"AUTOHIDE")) cfg.autohide = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"MODE"))
         cfg.mode = !Stricmp((STRPTR)v, (STRPTR)"WINDOW") ? 1 : !Stricmp((STRPTR)v, (STRPTR)"WIDGET") ? 2 : 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"NETUP")) strncpy(cfg.netup, v, sizeof(cfg.netup) - 1);
@@ -1000,34 +1255,45 @@ static void read_tooltypes(struct WBStartup *wbs)
 
 static void read_args(void)
 {
-    static LONG a[9];
-    struct RDArgs *rd = ReadArgs((STRPTR)"CPU/K,NET/K,DISKS/K,WIDTH/K,MODE/K,NETUP/K,NETDOWN/K,LEFT/K,TOP/K", a, NULL);
-    static const char *k[] = { "CPU", "NET", "DISKS", "WIDTH", "MODE", "NETUP", "NETDOWN", "LEFT", "TOP" };
+    static LONG a[11];
+    struct RDArgs *rd = ReadArgs((STRPTR)"CPU/K,NET/K,DISKS/K,WIDTH/K,MODE/K,NETUP/K,NETDOWN/K,LEFT/K,TOP/K,"
+                                 "STYLE/K,AUTOHIDE/K", a, NULL);
+    static const char *k[] = { "CPU", "NET", "DISKS", "WIDTH", "MODE", "NETUP", "NETDOWN", "LEFT", "TOP",
+                               "STYLE", "AUTOHIDE" };
     int i;
     if (!rd)
         return;
-    for (i = 0; i < 9; i++)
+    for (i = 0; i < 11; i++)
         if (a[i])
             apply_tt(k[i], (char *)a[i]);
     FreeArgs(rd);
 }
 
-/* the position, kept in ENVARC:ZorroMeter.prefs */
+/* the position, the style and Auto-Hide, kept in ENVARC:ZorroMeter.prefs
+ * ("2 x y style autohide"); what is set from the menu wins over the
+ * tool types */
 static void load_pos(void)
 {
     char buf[64];
     if (GetVar((STRPTR)"ZorroMeter.prefs", (STRPTR)buf, sizeof(buf), GVF_GLOBAL_ONLY) > 0) {
-        long x, y;
-        if (sscanf(buf, "%ld %ld", &x, &y) == 2) { savex = x; savey = y; }
+        long v, x, y, st, ah;
+        if (sscanf(buf, "%ld %ld %ld %ld %ld", &v, &x, &y, &st, &ah) == 5 && v == 2) {
+            savex = x;
+            savey = y;
+            if (st >= STYLE_BARS && st <= STYLE_GRAPHS)
+                cfg.style = st;
+            cfg.autohide = ah != 0;
+        }
     }
 }
 
 static void save_pos(void)
 {
-    char buf[32];
+    char buf[48];
     if (!win)
         return;
-    snprintf(buf, sizeof(buf), "%ld %ld", (long)win->LeftEdge, (long)win->TopEdge);
+    snprintf(buf, sizeof(buf), "2 %ld %ld %ld %ld", (long)(collapsed ? scr->Width - cfg.width : win->LeftEdge),
+             (long)win->TopEdge, (long)cfg.style, (long)cfg.autohide);
     SetVar((STRPTR)"ZorroMeter.prefs", (STRPTR)buf, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
 }
 
@@ -1040,18 +1306,18 @@ int main(int argc, char **argv)
     struct timeval last, now;
     BOOL run = TRUE, dragging = FALSE;
     WORD dx = 0, dy = 0;
-    ULONG ticks = 0;
+    ULONG ticks = 0, acc = 0;
 
     TR("main");
     if (FindPort((STRPTR)"ZorroMeter")) {
         /* already running: nothing to do */
         return 0;
     }
-    load_pos();
     if (argc == 0)
         read_tooltypes((struct WBStartup *)argv);
     else
         read_args();
+    load_pos();
 
     TR("args");
     if (!(scr = LockPubScreen(NULL)))
@@ -1064,6 +1330,10 @@ int main(int argc, char **argv)
     TR("font");
     fh = font->tf_YSize;
     fb = font->tf_Baseline;
+    InitRastPort(&mrp);
+    SetFont(&mrp, font);
+    get_pens();
+    TR("pens");
     menus = make_menus();
 
     TR("menus");
@@ -1089,8 +1359,10 @@ int main(int argc, char **argv)
         TR("cpu done");
         if (cfg.disks)
             read_disks();
+        TR("disks");
         if (cfg.net)
             read_net(0, TRUE);
+        TR("net");
 
         /* at startup the Zorro desktop may still be coming: wait for it
          * a little, so that we do not end up behind it */
@@ -1100,14 +1372,15 @@ int main(int argc, char **argv)
                 Delay(25);
         }
         TR("before open");
+
         if (!open_win())
             run = FALSE;
 
         TR("opened");
         GetSysTime(&last);
         treq->tr_node.io_Command = TR_ADDREQUEST;
-        treq->tr_time.tv_secs = 1;
-        treq->tr_time.tv_micro = 0;
+        treq->tr_time.tv_secs = 0;
+        treq->tr_time.tv_micro = TICK_US;
         SendIO((struct IORequest *)treq);
 
         while (run) {
@@ -1119,31 +1392,45 @@ int main(int argc, char **argv)
                 ULONG dt;
                 WaitIO((struct IORequest *)treq);
                 GetSysTime(&now);
-                dt = (now.tv_secs - last.tv_secs) * 1000000 + now.tv_micro - last.tv_micro;
+                acc += (now.tv_secs - last.tv_secs) * 1000000 + now.tv_micro - last.tv_micro;
                 last = now;
-                ticks++;
-                if (cfg.cpu)
-                    cpu_sample(dt);
-                if (cfg.disks && ticks % 10 == 0)
-                    read_disks();
-                if (cfg.net)
-                    read_net(dt, ticks % 5 == 0);
-                /* the Zorro desktop came or went: widget or window */
-                if (cfg.mode == 0 && win && !dragging) {
-                    BOOL d = zorro_desktop() != NULL;
-                    if (d != widget) {
-                        close_win();
-                        savex = savey = -1;
-                        if (!open_win())
-                            break;
-                    } else if (widget && hidden_by_desktop())
-                        WindowToFront(win);
+                if (acc >= 1000000 - TICK_US / 2) {
+                    /* once a second: the meters */
+                    dt = acc;
+                    acc = 0;
+                    ticks++;
+                    if (cfg.cpu)
+                        cpu_sample(dt);
+                    {
+                        ULONG cf = AvailMem(MEMF_CHIP), ct = AvailMem(MEMF_CHIP | MEMF_TOTAL);
+                        ULONG ff = AvailMem(MEMF_FAST), ft = AvailMem(MEMF_FAST | MEMF_TOTAL);
+                        if (ct) hpush(&hchip, (ULONG)((double)(ct - cf) * 100 / ct));
+                        if (ft) hpush(&hfast, (ULONG)((double)(ft - ff) * 100 / ft));
+                    }
+                    if (cfg.disks && ticks % 10 == 0)
+                        read_disks();
+                    if (cfg.net)
+                        read_net(dt, ticks % 5 == 0);
+                    /* the Zorro desktop came or went: widget or window */
+                    if (cfg.mode == 0 && win && !dragging) {
+                        BOOL d = zorro_desktop() != NULL;
+                        if (d != widget) {
+                            close_win();
+                            savex = savey = -1;
+                            if (!open_win())
+                                break;
+                        } else if (widget && hidden_by_desktop())
+                            WindowToFront(win);
+                    }
+                    fit();
+                    if (!collapsed)
+                        draw();
                 }
-                fit();
-                draw();
+                if (win && widget && cfg.autohide && !dragging)
+                    hover();
                 treq->tr_node.io_Command = TR_ADDREQUEST;
-                treq->tr_time.tv_secs = 1;
-                treq->tr_time.tv_micro = 0;
+                treq->tr_time.tv_secs = 0;
+                treq->tr_time.tv_micro = TICK_US;
                 SendIO((struct IORequest *)treq);
             }
             if (win) {
@@ -1166,6 +1453,9 @@ int main(int argc, char **argv)
                         EndRefresh(win, TRUE);
                         draw();
                         break;
+                    case IDCMP_NEWSIZE:
+                        draw();
+                        break;
                     case IDCMP_MOUSEBUTTONS:
                         if (widget && code == SELECTDOWN) {
                             dragging = TRUE;
@@ -1173,6 +1463,10 @@ int main(int argc, char **argv)
                             dy = my;
                         } else if (code == SELECTUP && dragging) {
                             dragging = FALSE;
+                            /* near the right edge: docked again */
+                            if (win->LeftEdge + win->Width > scr->Width - 16 &&
+                                win->LeftEdge + win->Width != scr->Width)
+                                MoveWindow(win, scr->Width - win->Width - win->LeftEdge, 0);
                             save_pos();
                         } else if (!widget && code == SELECTUP)
                             save_pos();
@@ -1180,6 +1474,8 @@ int main(int argc, char **argv)
                     case IDCMP_MOUSEMOVE:
                         if (dragging) {
                             WORD nx = win->LeftEdge + mx - dx, ny = win->TopEdge + my - dy;
+                            if (cfg.autohide)
+                                nx = win->LeftEdge;     /* stays at the edge */
                             if (nx < 0) nx = 0;
                             if (ny < scr->BarHeight + 1) ny = scr->BarHeight + 1;
                             if (nx + win->Width > scr->Width) nx = scr->Width - win->Width;
@@ -1191,11 +1487,25 @@ int main(int argc, char **argv)
                         UWORD mc = code;
                         while (mc != MENUNULL && win) {
                             struct MenuItem *it = ItemAddress(menus, mc);
-                            ULONG id = it ? ITEMNUM(mc) + 1 : 0;
-                            if (id == 1) net_command(TRUE);
-                            else if (id == 2) net_command(FALSE);
-                            else if (id == 3) about();
-                            else if (id == 4) run = FALSE;
+                            LONG id = it ? (LONG)ITEMNUM(mc) : -1;
+                            if (id >= MI_BARS && id <= MI_GRAPHS) {
+                                cfg.style = id;
+                                fit();
+                                draw();
+                                save_pos();
+                            } else if (id == MI_AUTOHIDE) {
+                                cfg.autohide = (it->Flags & CHECKED) != 0;
+                                if (widget) {
+                                    if (cfg.autohide && win->LeftEdge + win->Width != scr->Width)
+                                        MoveWindow(win, scr->Width - win->Width - win->LeftEdge, 0);
+                                    else if (!cfg.autohide && collapsed)
+                                        slide(TRUE);
+                                }
+                                save_pos();
+                            } else if (id == MI_ONLINE) net_command(TRUE);
+                            else if (id == MI_OFFLINE) net_command(FALSE);
+                            else if (id == MI_ABOUT) about();
+                            else if (id == MI_QUIT) run = FALSE;
                             mc = it ? it->NextSelect : MENUNULL;
                         }
                         break;
@@ -1223,6 +1533,11 @@ int main(int argc, char **argv)
     if (SocketBase)
         CloseLibrary(SocketBase);
     if (font && ownfont) CloseFont(font);
+    if (bb) {
+        WaitBlit();
+        FreeBitMap(bb);
+    }
+    free_pens();
     if (dri) FreeScreenDrawInfo(scr, dri);
     UnlockPubScreen(NULL, scr);
     return 0;
