@@ -82,6 +82,8 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 
 @{b}Reopen Windows at Start@{ub} (Project menu, off at first): the open windows, their panes, tabs, views and places on the screen are there again at the next start. They are noted a few seconds after you stop changing them, so you can just switch the Amiga off. Folders on a disk that is not in, servers and archives are left out.
 
+@{b}Renaming several files@{ub}: select them and press F2 (or Rename in the menus). In New name, * stands for the old name and # for a number: "Holiday ###" gives Holiday 001, Holiday 002... in the order shown. Find and Replace with change a part of each name. The list shows the new names while you type, and Rename works only when no two are the same and none exists already. Icons go with their files. If one file cannot be renamed, all get their old names back.
+
 @{b}Wallpaper@{ub}: right-click a picture and pick Set as Wallpaper, or right-click the empty desktop and pick Change Wallpaper. It changes at once and stays after a restart; Workbench uses it too. Centred, tiled or scaled: Prefs/WBPattern. The picture's format needs a DataType.
 
 @{b}Filter and search@{ub}: Ctrl+F (Edit > Find..., or Find... in the menu of empty pane space) shows a Filter field below the pane. While you type, only the names that contain the text stay in the list, without regard to case; with wildcards (* ? #? | and the other AmigaDOS patterns) the whole name has to match, so *.info shows only icons. The status bar counts what is shown. Esc or the X button ends the filter, and so does going to another folder.
@@ -269,6 +271,8 @@ Port: ZORRO
   SELECTED INDEX/N,PANE/N
                       returns how many are selected, or with INDEX
                       the full path of that one (from 1)
+  RENAMEALL NAME/A,FIND,REPLACE,START/N
+                      renames the selected files (in quotes, write ** for *)
   WALLPAPER FILE/A    uses a picture as the wallpaper
 
 Commands work on the window used last.
@@ -361,7 +365,7 @@ The CPU meter counts in a task at the lowest priority, as Amiga CPU meters do, s
 @node History "History"
 @{b}History@{ub}
 
-next (not released yet)
+1.0 (23.12.2026)
   - tabs in each pane: Ctrl+T, Ctrl+W, Ctrl+Tab, the middle button and
     Open in New Tab; each tab keeps its history, view and sort order, and
     a server tab its connection
@@ -380,12 +384,17 @@ next (not released yet)
     and a big clock; the weather of the next three days;
     system information, and alerts for memory, disks, network and rain;
     what AmigaAMP plays, with buttons
+  - the desktop also shows when Workbench runs in a window (as on a new
+    3.2): Zorro makes it a backdrop, and a window again at the end
+  - the installer also installs ZorroMeter
   - the desktop no longer covers backdrop windows of other programs
   - an icon moved on the desktop no longer stays drawn in its old place
   - ZorroMeter no longer blinks when the right button is used on the
     title bar
   - a new wallpaper or icon font (Prefs/WBPattern, Prefs/Font) shows on
     the desktop at once, without a restart
+  - Rename for several files at once (F2): numbers, find and replace, with
+    a preview; ARexx RENAMEALL
   - Set as Wallpaper for pictures, Change Wallpaper on the desktop
   - Reopen Windows at Start: windows, panes and tabs of last time
   - the window no longer gets a little higher each time it is opened

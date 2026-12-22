@@ -14,8 +14,8 @@
 #include <intuition/classusr.h>
 
 #define ZORRO_NAME     "Zorro"
-#define ZORRO_VERSION  "0.9"
-#define ZORRO_DATE     "22.12.2026"
+#define ZORRO_VERSION  "1.0"
+#define ZORRO_DATE     "23.12.2026"
 
 #define ZPATH_MAX      512
 #define ZNAME_MAX      108

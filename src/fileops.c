@@ -1276,6 +1276,10 @@ void fileops_rename(Pane *p)
     ZEntry *e = pane_cursor(p);
     char name[ZNAME_MAX], from[ZPATH_MAX], to[ZPATH_MAX];
 
+    if (pane_selected_count(p) > 1) {
+        rename_window(p);
+        return;
+    }
     if (!e) {
         gui_flash("Nothing selected");
         return;

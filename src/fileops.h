@@ -47,6 +47,8 @@ char **fileops_selected(Pane *p, ULONG *n);                 /* free with fileops
 void  fileops_free_paths(char **v, ULONG n);
 void  fileops_delete(Pane *p);
 void  fileops_rename(Pane *p);
+BOOL  rename_window(Pane *p);                               /* rename.c: several at once */
+BOOL  rename_batch(Pane *p, const char *tmpl, const char *find, const char *repl, LONG start);
 void  fileops_mkdir(Pane *p);
 void  fileops_extract(Pane *p);
 void  fileops_compress(Pane *p);

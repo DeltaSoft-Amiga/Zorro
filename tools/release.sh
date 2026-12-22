@@ -21,7 +21,8 @@ done
 
 P=$W/pkg/Zorro-$V
 rm -rf $W/pkg && mkdir -p $P/Themes
-cp Zorro dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zorro \
+cp dist/Zorro.info $P/ZorroMeter.info
+cp Zorro ZorroMeter dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zorro \
    dist/Install-Zorro.info dist/Zorro-Startup.info $P/
 # the libraries built into Zorro, and their licences
 mkdir -p $P/Licences
