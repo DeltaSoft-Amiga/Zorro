@@ -77,6 +77,8 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 
 @{b}Preview@{ub} (Ctrl+P) shows the details of the file under the cursor, pictures (through datatypes, scaled) and the start of text files.
 
+@{b}Tabs@{ub}: each pane can hold several folders as tabs. Ctrl+T (Project > New Tab) opens the current folder in a new tab, the middle button opens the folder under the pointer in a new tab behind the current one, and so does Open in New Tab in a folder's right-click menu. Click a tab to show it; Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+PgDn / Ctrl+PgUp) go to the next and previous tab. The gadget on a tab, Ctrl+W or Project > Close Tab close it; Ctrl+W on the last tab closes the window. The tab bar shows only while a pane has more than one tab (up to 12). Each tab keeps its own history, view and sort order; a server tab keeps its connection, so going back to it needs no new login. A tab shows its folder read afresh.
+
 @{b}Windows@{ub}: Project > New Window opens another window on the same folder; each window has its own panes, view and preview. Closing a window closes only it; Zorro ends with the last one (unless the desktop runs).
 
 @{b}Leave Out on Desktop@{ub} (Project menu) puts the selected files and drawers on the desktop, as Workbench's Leave Out does; Put Away on the desktop takes them back.
@@ -130,6 +132,8 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
   Shift+Del                 delete for good (asks first)
   F2                        rename
   Ctrl+N                    new window
+  Ctrl+T                    new tab (the same folder)
+  Ctrl+Tab / Ctrl+Shift+Tab next / previous tab (also Ctrl+PgDn / PgUp)
   Ctrl+Shift+N              new folder
   Ctrl+A                    select all       Esc  select none / stop job
   Ctrl+1 / Ctrl+2           list view / icon view
@@ -147,7 +151,8 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
   Alt+Home                  SYS:
   Arrows, PgUp, PgDn, Home, End   move (Shift extends the selection)
   letters                   jump to the first name starting with them
-  Ctrl+W                    close        Alt+F4 / Ctrl+Q  quit
+  Ctrl+W                    close the tab (the window on its last tab)
+  Alt+F4 / Ctrl+Q           close the window / quit
   Help                      this manual      F1  about
 
 @{b}Mouse@{ub}
@@ -155,15 +160,14 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
   right button              a menu for what is under the pointer (see below)
   wheel                     scrolls the pane under the pointer
   back button of the mouse  back (also the arrow at the top left, Alt+Left)
-  middle button             opens the folder under the pointer in the other
-                            pane (split) or in a new window
+  middle button             opens the folder under the pointer in a new tab
   back / forward buttons    back / forward in the pane under the pointer
 
 @{b}Right-click menus@{ub}
 
-The right button over a file or folder opens a menu for it: Open, Open in New Window or Other Pane, Open with Workbench, Cut, Copy, Rename, Move to Trash, Delete, Extract Here, Compress, Leave Out and Information. A file outside the selection becomes the selection first; over a selected one the menu works on the whole selection.
+The right button over a file or folder opens a menu for it: Open, Open in New Tab, New Window or Other Pane, Open with Workbench, Cut, Copy, Rename, Move to Trash, Delete, Extract Here, Compress, Leave Out and Information. A file outside the selection becomes the selection first; over a selected one the menu works on the whole selection.
 
-Over empty space in a pane: Back, Forward, Parent Folder, New Folder, Paste, Select All, Reload, the view (list or icons, icon files, split), sorting, and Open Shell Here.
+Over empty space in a pane: Back, Forward, Parent Folder, New Tab, Close Tab, New Folder, Paste, Select All, Reload, the view (list or icons, icon files, split), sorting, and Open Shell Here.
 
 Over Places: Open, Open in New Window or Other Pane, Paste Here, Open Shell Here, Information and Format Disk (drives), and Add to Bookmarks; on a bookmark Move Up, Move Down and Remove Bookmark. Below the places: Bookmark Current Folder and Reload Places.
 
@@ -216,7 +220,8 @@ Port: ZORRO
                       ORIENT, VIEWLIST, VIEWICONS, PREVIEW, BACK,
                       FORWARD, PARENT, HOME, SWITCH, SELALL, SELNONE,
                       SORTNAME, SORTSIZE, SORTTYPE, SORTDATE, CONNECT,
-                      OPENWB, TOGGLEINFO, LEAVEOUT, NEWWINDOW, TRASH,
+                      OPENWB, TOGGLEINFO, LEAVEOUT, NEWWINDOW, NEWTAB,
+                      CLOSETAB, NEXTTAB, PREVTAB, TRASH,
                       INFO, HELP, REQUIREMENTS,
                       THEME0..THEME8, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
@@ -249,6 +254,11 @@ Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP.
 
 @node History "History"
 @{b}History@{ub}
+
+next (not released yet)
+  - tabs in each pane: Ctrl+T, Ctrl+W, Ctrl+Tab, the middle button and
+    Open in New Tab; each tab keeps its history, view and sort order, and
+    a server tab its connection
 
 0.9 (22.12.2026)
   - right-click menus on files, folders, empty pane space and desktop
