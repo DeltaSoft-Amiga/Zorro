@@ -23,9 +23,9 @@
  *
  * Tool types / arguments: CPU=NO, NET=NO, DISKS=NO, WIDTH=<pixels>,
  * MODE=AUTO|WINDOW|WIDGET, STYLE=BARS|GAUGES|GRAPHS, AUTOHIDE=YES,
- * ORDER=KWCHFDN (Clock Weather CPU cHip Fast Disks Network; a small
+ * ORDER=KWCHFDNS (Clock Weather CPU cHip Fast Disks Network System; a small
  * letter hides it), CLOCK=DIGITAL|ANALOG, WEATHER=<town or lat,lon>,
- * FORECAST=NO, TEMP=C|F, NETUP="command", NETDOWN="command" (%i = the
+ * FORECAST=NO, ALERTS=NO, TEMP=C|F, NETUP="command", NETDOWN="command" (%i = the
  * interface; defaults are Roadshow's ConfigureNetInterface).
  */
 #include <exec/memory.h>
@@ -60,11 +60,12 @@
 #include <netinet/in.h>
 #include <dos/datetime.h>
 #include <graphics/gfxbase.h>
+#include <exec/resident.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VERSION "0.6"
+#define VERSION "0.7"
 #ifdef ZDEBUG
 static void tr(const char *m)
 {
@@ -132,10 +133,10 @@ static struct {
           0, FALSE, 0, "", FALSE };
 
 /* the meters, in the order they are shown; each can be hidden */
-enum { IT_CLOCK, IT_WEATHER, IT_CPU, IT_CHIP, IT_FAST, IT_DISKS, IT_NET, NIT };
-static const char itemkey[NIT + 1] = "KWCHFDN";
+enum { IT_CLOCK, IT_WEATHER, IT_CPU, IT_CHIP, IT_FAST, IT_DISKS, IT_NET, IT_SYSTEM, NIT };
+static const char itemkey[NIT + 1] = "KWCHFDNS";
 static const char *itemname[NIT] = { "Clock", "Weather", "CPU", "Chip memory", "Fast memory",
-                                     "Disks", "Network" };
+                                     "Disks", "Network", "System" };
 #define STYLE_RINGS  3
 
 /* a widget: a bar of meters of its own; there can be a few */
@@ -151,7 +152,8 @@ struct Widget {
     UBYTE w_order[NIT];         /* the meters, top to bottom */
     BOOL w_shown[NIT];
     UBYTE style[NIT];           /* by meter: STYLE_...; the clock 0 digital, 1 analog, 2 big;
-                                 * the weather 0 with the next days, 1 without */
+                                 * the weather 0 with the next days, 1 without;
+                                 * the system 0 all of it, 1 in short */
     UBYTE theme;                /* its colours: TH_... */
     BOOL round;                 /* round corners */
     BYTE reshape;               /* ticks until it opens again, for its corners */
@@ -169,7 +171,7 @@ static struct Widget *W = &wgs[0];     /* the one being worked on */
 
 static void init_widget(struct Widget *w)
 {
-    static const BOOL dshown[NIT] = { TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE };
+    static const BOOL dshown[NIT] = { TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE, FALSE };
     int i;
     memset(w, 0, sizeof(*w));
     w->width = 100;
@@ -195,11 +197,11 @@ static void set_all_styles(int st)
 {
     int i;
     for (i = 0; i < NIT; i++)
-        if (i != IT_CLOCK && i != IT_WEATHER)
+        if (i != IT_CLOCK && i != IT_WEATHER && i != IT_SYSTEM)
             W->style[i] = st;
 }
 
-/* ORDER=KWCHFDN: the letters in order, a small letter is hidden */
+/* ORDER=KWCHFDNS: the letters in order, a small letter is hidden */
 static void parse_order(const char *o)
 {
     UBYTE n = 0, i, k;
@@ -226,6 +228,10 @@ static void order_string(char *o)
         o[i] = shown[order[i]] ? itemkey[order[i]] : itemkey[order[i]] + 32;
     o[NIT] = 0;
 }
+
+/* alerts: a small message when something crosses its limit */
+enum { AL_MEM, AL_DISK, AL_NET, AL_RAIN, NAL };
+static struct { BOOL on; WORD limit; } al[NAL] = { { TRUE, 90 }, { TRUE, 90 }, { TRUE, 0 }, { FALSE, 60 } };
 
 #define STYLE_BARS   0
 #define STYLE_GAUGES 1
@@ -273,7 +279,7 @@ static struct Hist hcpu, hchip, hfast;
 static int cpuload = -1;
 
 /* disks */
-struct Vol { char name[32]; ULONG total, used, bpb; BOOL ok; };
+struct Vol { char name[32]; ULONG total, used, bpb; BOOL ok; BOOL full; /* always full: no alert */ };
 static struct Vol vols[MAXVOL];
 static int nvols;
 
@@ -400,11 +406,15 @@ static void read_disks(void)
 {
     struct DosList *dl;
     char names[MAXVOL][32];
+    struct MsgPort *port[MAXVOL];
+    static struct MsgPort *ram;
     int n = 0, i;
     struct Process *me = (struct Process *)FindTask(NULL);
     APTR oldwin = me->pr_WindowPtr;
     static struct InfoData id __attribute__((aligned(4)));
 
+    if (!ram)
+        ram = DeviceProc((STRPTR)"RAM:");
     dl = LockDosList(LDF_VOLUMES | LDF_READ);
     while ((dl = NextDosEntry(dl, LDF_VOLUMES)) && n < MAXVOL) {
         UBYTE *b = BADDR(dl->dol_Name);
@@ -414,6 +424,7 @@ static void read_disks(void)
         l = b[0] > 30 ? 30 : b[0];
         memcpy(names[n], b + 1, l);
         names[n][l] = 0;
+        port[n] = dl->dol_Task;
         n++;
     }
     UnLockDosList(LDF_VOLUMES | LDF_READ);
@@ -431,6 +442,8 @@ static void read_disks(void)
                 ULONG bpb = id.id_BytesPerBlock ? id.id_BytesPerBlock : 512;
                 v->total = (ULONG)((double)id.id_NumBlocks * bpb / 1024);
                 v->used = (ULONG)((double)id.id_NumBlocksUsed * bpb / 1024);
+                /* the RAM disk and CDs always look full; floppies are small */
+                v->full = port[i] == ram || id.id_DiskState == ID_WRITE_PROTECTED || v->total < 2048;
                 v->ok = TRUE;
             }
             UnLock(lk);
@@ -716,6 +729,7 @@ struct Weather {
     BOOL night;
     WORD ndays;                 /* the next days, from tomorrow */
     struct FDay day[NFDAY];
+    WORD rain[4];               /* chance of rain, this hour and the next three */
 };
 static struct Weather wx;       /* what is shown */
 static struct Weather wnew;     /* what the process fills in */
@@ -923,6 +937,7 @@ static void weather_entry(void)
         if (w->lat[0]) {
             snprintf(path, sizeof(path), "/v1/forecast?latitude=%s&longitude=%s&current=temperature_2m,"
                      "weather_code,wind_speed_10m,relative_humidity_2m,is_day"
+                     "&hourly=precipitation_probability&forecast_hours=4"
                      "&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto"
                      "&forecast_days=4%s", w->lat, w->lon,
                      wfahr ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "");
@@ -942,6 +957,12 @@ static void weather_entry(void)
                 jnum(jfind(b, "is_day"), t, sizeof(t));
                 w->night = t[0] == '0';
                 read_days(w, b);
+                {
+                    const char *h = strstr(b, "\"hourly\":{"), *p;
+                    int i;
+                    for (i = 0; i < 4; i++)
+                        w->rain[i] = (p = jitem(jfind(h ? h : "", "precipitation_probability"), i)) ? tenths(p) / 10 : 0;
+                }
                 w->fahrenheit = wfahr;
                 w->ok = TRUE;
             }
@@ -1083,6 +1104,12 @@ static UWORD level_pen(ULONG pct)
 }
 
 /* short sizes for a slim bar: 980K 9.9M 257M 1.9G 120G */
+/* red already at the limit of the alert, when that is on */
+static UWORD limit_pen(ULONG pct, int a)
+{
+    return al[a].on && pct >= al[a].limit ? tc[TP_CRIT] : level_pen(pct);
+}
+
 static void fmt_short(char *b, ULONG len, ULONG kb)
 {
     if (kb < 1000)
@@ -1656,6 +1683,105 @@ static WORD draw_weather(struct RastPort *rp, BOOL paint, WORD y)
     return y - y0 + 4;
 }
 
+/* ------------------------------------------------------------------ */
+/* the machine and the system                                          */
+
+static struct {
+    char os[8], rom[12], cpu[12], fpu[8];
+    const char *chips, *host;
+} sys;
+
+static void read_system(void)
+{
+    UWORD f = SysBase->AttnFlags, v = 0, r = 0;
+    struct Library *vl = OpenLibrary((STRPTR)"version.library", 0);
+    UWORD *rom = (UWORD *)0xf8000cUL;       /* the ROM's version and revision */
+    if (vl) {
+        v = vl->lib_Version;
+        r = vl->lib_Revision;
+        CloseLibrary(vl);
+    }
+    switch (v) {
+    case 40: strcpy(sys.os, "3.1"); break;
+    case 44: strcpy(sys.os, "3.5"); break;
+    case 45: strcpy(sys.os, "3.9"); break;
+    case 46: strcpy(sys.os, "3.1.4"); break;
+    case 47: strcpy(sys.os, "3.2"); break;
+    default: snprintf(sys.os, sizeof(sys.os), "%ld.%ld", (long)v, (long)r); break;
+    }
+    if (rom[0] >= 33 && rom[0] < 100)
+        snprintf(sys.rom, sizeof(sys.rom), "%ld.%ld", (long)rom[0], (long)rom[1]);
+    else
+        snprintf(sys.rom, sizeof(sys.rom), "%ld", (long)SysBase->LibNode.lib_Version);
+    if (f & AFF_FPGA)
+        strcpy(sys.cpu, "68080");
+    else if (f & AFF_68060)
+        strcpy(sys.cpu, f & AFF_FPU40 ? "68060" : "68LC060");
+    else if (f & AFF_68040)
+        strcpy(sys.cpu, f & AFF_FPU40 ? "68040" : "68LC040");
+    else {
+        strcpy(sys.cpu, f & AFF_68030 ? "68030" : f & AFF_68020 ? "68020" : "68000");
+        strcpy(sys.fpu, f & AFF_68882 ? "68882" : f & AFF_68881 ? "68881" : "none");
+    }
+    sys.chips = (GfxBase->ChipRevBits0 & (GFXF_AA_ALICE | GFXF_AA_LISA)) == (GFXF_AA_ALICE | GFXF_AA_LISA) ? "AGA" :
+                GfxBase->ChipRevBits0 & (GFXF_HR_DENISE | GFXF_HR_AGNUS) ? "ECS" : "OCS";
+    /* Emu68 (PiStorm) has a device tree, UAE a resource of its own */
+    Forbid();
+    sys.host = FindName(&SysBase->ResourceList, (STRPTR)"devicetree.resource") ? "Emu68" :
+               FindName(&SysBase->ResourceList, (STRPTR)"uae.resource") ? "UAE" : NULL;
+    Permit();
+}
+
+/* since the start of the Amiga: the E clock counts from there */
+static void uptime(char *b, int len)
+{
+    struct EClockVal ev;
+    ULONG hz = ReadEClock(&ev), m;
+    m = (ULONG)(((double)ev.ev_hi * 4294967296.0 + ev.ev_lo) / hz / 60);
+    if (m >= 1440)
+        snprintf(b, len, "%ldd %ldh", (long)(m / 1440), (long)(m / 60 % 24));
+    else if (m >= 60)
+        snprintf(b, len, "%ldh %ldm", (long)(m / 60), (long)(m % 60));
+    else
+        snprintf(b, len, "%ldm", (long)m);
+}
+
+static int count_tasks(void)
+{
+    struct Node *n;
+    int c = 1;                  /* this one */
+    Disable();
+    for (n = SysBase->TaskReady.lh_Head; n->ln_Succ; n = n->ln_Succ) c++;
+    for (n = SysBase->TaskWait.lh_Head; n->ln_Succ; n = n->ln_Succ) c++;
+    Enable();
+    return c;
+}
+
+static WORD draw_system(struct RastPort *rp, BOOL paint, WORD y)
+{
+    WORD y0 = y;
+    char b[24];
+    UWORD p = tc[TP_TEXT];
+    if (!sys.os[0])
+        read_system();
+    y += line(rp, paint, y, "OS", sys.os, p);
+    if (W->style[IT_SYSTEM] == 0)
+        y += line(rp, paint, y, "ROM", sys.rom, p);
+    y += line(rp, paint, y, "CPU", sys.cpu, p);
+    if (W->style[IT_SYSTEM] == 0) {
+        if (sys.fpu[0])
+            y += line(rp, paint, y, "FPU", sys.fpu, p);
+        y += line(rp, paint, y, "Chips", sys.chips, p);
+        if (sys.host)
+            y += line(rp, paint, y, "Host", sys.host, p);
+        snprintf(b, sizeof(b), "%ld", (long)count_tasks());
+        y += line(rp, paint, y, "Tasks", b, p);
+    }
+    uptime(b, sizeof(b));
+    y += line(rp, paint, y, "Up", b, p);
+    return y - y0 + 3;
+}
+
 /* draws the meters (paint) or only measures them; the height */
 static WORD render(struct RastPort *rp, BOOL paint)
 {
@@ -1683,6 +1809,10 @@ static WORD render(struct RastPort *rp, BOOL paint)
             y += tile_flush();
             y += draw_weather(rp, paint, y);
             break;
+        case IT_SYSTEM:
+            y += tile_flush();
+            y += draw_system(rp, paint, y);
+            break;
         case IT_CPU:
             if (cpuload >= 0) {
                 snprintf(a, sizeof(a), "%d%%", cpuload);
@@ -1693,7 +1823,7 @@ static WORD render(struct RastPort *rp, BOOL paint)
             ULONG cf = AvailMem(MEMF_CHIP) / 1024, ct = AvailMem(MEMF_CHIP | MEMF_TOTAL) / 1024;
             if (ct) {
                 fmt_short(a, sizeof(a), cf);
-                y += meter(rp, paint, y, "Chip", a, ct - cf, ct, &hchip, 100, level_pen((ct - cf) * 100 / ct));
+                y += meter(rp, paint, y, "Chip", a, ct - cf, ct, &hchip, 100, limit_pen((ct - cf) * 100 / ct, AL_MEM));
             }
             break;
         }
@@ -1702,7 +1832,7 @@ static WORD render(struct RastPort *rp, BOOL paint)
             if (ft) {
                 fmt_short(a, sizeof(a), ff);
                 y += meter(rp, paint, y, "Fast", a, ft - ff, ft, &hfast, 100,
-                           level_pen((ULONG)((double)(ft - ff) * 100 / ft)));
+                           limit_pen((ULONG)((double)(ft - ff) * 100 / ft), AL_MEM));
             }
             break;
         }
@@ -1711,7 +1841,7 @@ static WORD render(struct RastPort *rp, BOOL paint)
                 struct Vol *v = &vols[i];
                 ULONG pct = v->total ? (ULONG)((double)v->used * 100 / v->total) : 0;
                 fmt_short(a, sizeof(a), v->total - v->used);
-                y += meter(rp, paint, y, v->name, a, v->used, v->total, NULL, 0, level_pen(pct));
+                y += meter(rp, paint, y, v->name, a, v->used, v->total, NULL, 0, v->full ? level_pen(pct) : limit_pen(pct, AL_DISK));
             }
             y += 2;
             break;
@@ -1892,11 +2022,11 @@ static void draw(void)
 
 /* the menu, made with plain Intuition structures: GadTools'
  * GetVisualInfo() was seen to hang here while the Zorro desktop runs */
-#define NITEMS 12
-enum { MI_BARS, MI_GAUGES, MI_GRAPHS, MI_RINGS, MI_AUTOHIDE, MI_SETTINGS, MI_NEWW, MI_REMW,
+#define NITEMS 13
+enum { MI_BARS, MI_GAUGES, MI_GRAPHS, MI_RINGS, MI_AUTOHIDE, MI_SETTINGS, MI_ALERTS, MI_NEWW, MI_REMW,
        MI_ONLINE, MI_OFFLINE, MI_ABOUT, MI_QUIT };
 static const char *itemtext[NITEMS] = { "All Bars", "All Gauges", "All Graphs", "All Rings",
-                                        "Auto-Hide", "Settings...", "Add Widget        \xbb", "Remove Widget",
+                                        "Auto-Hide", "Settings...", "Alerts...", "Add Widget        \xbb", "Remove Widget",
                                         "Network Online", "Network Offline", "About...", "Quit" };
 static struct Menu menu0;
 static struct MenuItem items[NITEMS];
@@ -2286,9 +2416,11 @@ static const char *lk_meter[] = { "Bars", "Gauges", "Graphs", "Rings", NULL };
 static const char *lk_clock[] = { "Digital", "Analog", "Big", NULL };
 static const char *lk_weather[] = { "3 days", "Today", NULL };
 
+static const char *lk_system[] = { "All", "Short", NULL };
+
 static const char **look_labels(int it)
 {
-    return it == IT_CLOCK ? lk_clock : it == IT_WEATHER ? lk_weather : lk_meter;
+    return it == IT_SYSTEM ? lk_system : it == IT_CLOCK ? lk_clock : it == IT_WEATHER ? lk_weather : lk_meter;
 }
 
 static void set_width(int w);
@@ -2327,6 +2459,410 @@ static void s_look(void)
 
 static BOOL anyshow(int it);
 
+/* is anything using these readings? */
+static BOOL need(int it)
+{
+    return anyshow(it) || (it == IT_DISKS && al[AL_DISK].on) ||
+           (it == IT_WEATHER && al[AL_RAIN].on);
+}
+
+/* ------------------------------------------------------------------ */
+/* alerts: a rule fires when its reading stays over the limit for a few
+ * checks, then keeps quiet until the reading is well below it again, and
+ * speaks at most once in a quarter of an hour */
+
+struct Rule { UBYTE count; BOOL active; ULONG last; };
+#define AL_AGAIN (15 * 60)
+#define AL_BACK  5              /* how far below the limit it must fall */
+
+static struct Rule rchip, rfast;
+static struct DRule { char name[32]; struct Rule r; } rdisk[MAXVOL];
+static struct { char name[24]; BOOL up; UBYTE down; } rnet[MAXIF];
+static ULONG netquiet;          /* until then we take the network down ourselves */
+static ULONG upsecs;            /* seconds since we started */
+static char rainday[12];        /* the rain was told on this day */
+
+#define MAXMSG  4
+#define MSGSECS 20
+static struct Msg { char a[40], b[60]; WORD secs; } msgs[MAXMSG];
+static int nmsg;
+static struct Window *awin;
+
+static void close_msgs(void)
+{
+    if (awin)
+        CloseWindow(awin);
+    awin = NULL;
+}
+
+/* the messages, in a window at the top right that never takes the
+ * keyboard; a click puts it away, and so does time */
+static void show_msgs(void)
+{
+    WORD w = 0, h, i, y;
+    struct RastPort *rp;
+    close_msgs();
+    if (!nmsg)
+        return;
+    for (i = 0; i < nmsg; i++) {
+        WORD a = TextLength(&mrp, (STRPTR)msgs[i].a, strlen(msgs[i].a));
+        WORD b = TextLength(&mrp, (STRPTR)msgs[i].b, strlen(msgs[i].b));
+        if (a > w) w = a;
+        if (b > w) w = b;
+    }
+    w += 22;
+    if (w > scr->Width)
+        w = scr->Width;
+    h = nmsg * (2 * fh + 8) + 4;
+    awin = OpenWindowTags(NULL,
+        WA_PubScreen, (ULONG)scr,
+        WA_Left, scr->Width - w > 8 ? scr->Width - w - 8 : 0, WA_Top, scr->BarHeight + 6,
+        WA_Width, w, WA_Height, h,
+        WA_Borderless, TRUE, WA_SmartRefresh, TRUE, WA_NoCareRefresh, TRUE,
+        WA_Activate, FALSE, WA_RMBTrap, TRUE,
+        WA_ScreenTitle, (ULONG)"ZorroMeter " VERSION,
+        WA_IDCMP, IDCMP_MOUSEBUTTONS,
+        TAG_DONE);
+    if (!awin)
+        return;
+    rp = awin->RPort;
+    use_theme(wgs[0].theme);
+    SetFont(rp, font);
+    SetDrMd(rp, JAM1);
+    SetAPen(rp, tc[TP_BG]);
+    RectFill(rp, 0, 0, w - 1, h - 1);
+    SetAPen(rp, tc[TP_CRIT]);
+    RectFill(rp, 2, 2, 7, h - 3);
+    bevel(rp, 0, 0, w, h);
+    for (i = 0, y = 5; i < nmsg; i++, y += 2 * fh + 8) {
+        char t[60];
+        strcpy(t, msgs[i].a);
+        trunc_to(rp, t, w - 18);
+        text(rp, 13, y, t, tc[TP_HI]);
+        strcpy(t, msgs[i].b);
+        trunc_to(rp, t, w - 18);
+        text(rp, 13, y + fh + 2, t, tc[TP_TEXT]);
+    }
+}
+
+static void say(const char *a, const char *b)
+{
+    if (nmsg == MAXMSG) {       /* the oldest makes room */
+        memmove(&msgs[0], &msgs[1], (MAXMSG - 1) * sizeof(msgs[0]));
+        nmsg--;
+    }
+    strncpy(msgs[nmsg].a, a, sizeof(msgs[0].a) - 1);
+    strncpy(msgs[nmsg].b, b, sizeof(msgs[0].b) - 1);
+    msgs[nmsg].a[sizeof(msgs[0].a) - 1] = 0;
+    msgs[nmsg].b[sizeof(msgs[0].b) - 1] = 0;
+    msgs[nmsg++].secs = MSGSECS;
+    show_msgs();
+}
+
+/* once a second; messages wait while another screen is in front */
+static void age_msgs(void)
+{
+    int i, k = 0;
+    if (!nmsg || IntuitionBase->FirstScreen != scr)
+        return;
+    for (i = 0; i < nmsg; i++)
+        if (--msgs[i].secs > 0)
+            msgs[k++] = msgs[i];
+    if (k != nmsg) {
+        nmsg = k;
+        show_msgs();
+    }
+}
+
+/* TRUE: say it now */
+static BOOL rule(struct Rule *r, WORD v, WORD limit, UBYTE times)
+{
+    if (v >= limit) {
+        if (r->count < times)
+            r->count++;
+    } else {
+        r->count = 0;
+        if (v < limit - AL_BACK)
+            r->active = FALSE;
+    }
+    if (r->count >= times && !r->active) {
+        r->active = TRUE;
+        if (!r->last || upsecs - r->last >= AL_AGAIN) {
+            r->last = upsecs ? upsecs : 1;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void check_mem(struct Rule *r, ULONG type, const char *name)
+{
+    ULONG t = AvailMem(type | MEMF_TOTAL) / 1024, fr = AvailMem(type) / 1024;
+    char b[60], n[16], a[40];
+    WORD pct;
+    if (!t)
+        return;
+    pct = (WORD)((double)(t - fr) * 100 / t);
+    if (rule(r, pct, al[AL_MEM].limit, 5)) {
+        fmt_short(n, sizeof(n), fr);
+        snprintf(a, sizeof(a), "%s memory almost full", name);
+        snprintf(b, sizeof(b), "%ld%% in use, %s free", (long)pct, n);
+        say(a, b);
+    }
+}
+
+/* after read_disks(): each volume has a rule of its own, by name */
+static void check_disks(void)
+{
+    int i, k, fre;
+    for (k = 0; k < MAXVOL; k++) {      /* the ones that went away */
+        for (i = 0; i < nvols; i++)
+            if (!strcmp(vols[i].name, rdisk[k].name))
+                break;
+        if (i == nvols)
+            memset(&rdisk[k], 0, sizeof(rdisk[k]));
+    }
+    for (i = 0; i < nvols; i++) {
+        struct Vol *v = &vols[i];
+        WORD pct = v->total ? (WORD)((double)v->used * 100 / v->total) : 0;
+        if (v->full)
+            continue;
+        for (k = 0, fre = -1; k < MAXVOL; k++) {
+            if (!strcmp(rdisk[k].name, v->name))
+                break;
+            if (!rdisk[k].name[0] && fre < 0)
+                fre = k;
+        }
+        if (k == MAXVOL) {
+            if (fre < 0)
+                continue;
+            k = fre;
+            strcpy(rdisk[k].name, v->name);
+        }
+        if (rule(&rdisk[k].r, pct, al[AL_DISK].limit, 2)) {
+            char a[60], b[60], n[16];
+            fmt_short(n, sizeof(n), v->total - v->used);
+            snprintf(a, sizeof(a), "%s: almost full", v->name);
+            snprintf(b, sizeof(b), "%ld%% in use, %s free", (long)pct, n);
+            say(a, b);
+        }
+    }
+}
+
+/* an interface that was online and no longer is */
+static void check_net(void)
+{
+    int i, k, fre;
+    for (i = 0; i < nifs; i++) {
+        BOOL up = ifs[i].state == SM_Up || ifs[i].state == SM_Online;
+        for (k = 0, fre = -1; k < MAXIF; k++) {
+            if (!strcmp(rnet[k].name, ifs[i].name))
+                break;
+            if (!rnet[k].name[0] && fre < 0)
+                fre = k;
+        }
+        if (k == MAXIF) {
+            if (fre < 0)
+                continue;
+            k = fre;
+            strcpy(rnet[k].name, ifs[i].name);
+        }
+        if (up) {
+            rnet[k].up = TRUE;
+            rnet[k].down = 0;
+        } else if (rnet[k].up && ++rnet[k].down >= 3) {
+            rnet[k].up = FALSE;
+            rnet[k].down = 0;
+            if (al[AL_NET].on && upsecs >= netquiet) {
+                char a[40];
+                snprintf(a, sizeof(a), "Network: %s", ifs[i].name);
+                say(a, "The connection was lost");
+            }
+        }
+    }
+}
+
+/* when the weather came: at most once a day */
+static void check_rain(void)
+{
+    struct DateTime dt;
+    char day[12];
+    int i;
+    if (!al[AL_RAIN].on || !wx.ok)
+        return;
+    memset(&dt, 0, sizeof(dt));
+    DateStamp(&dt.dat_Stamp);
+    dt.dat_Format = FORMAT_INT;
+    dt.dat_StrDate = (STRPTR)day;
+    DateToStr(&dt);
+    if (!strcmp(day, rainday))
+        return;
+    for (i = 0; i < 4; i++)
+        if (wx.rain[i] >= al[AL_RAIN].limit) {
+            char b[60];
+            if (i)
+                snprintf(b, sizeof(b), "%ld%% chance in about %ld h", (long)wx.rain[i], (long)i);
+            else
+                snprintf(b, sizeof(b), "%ld%% chance now", (long)wx.rain[i]);
+            say("Rain expected", b);
+            strcpy(rainday, day);
+            return;
+        }
+}
+
+/* the Alerts window */
+enum { AG_ON = 1, AG_LIMIT = 10, AG_TEST = 20, AG_SAVE, AG_CANCEL };
+static struct Window *alwin;
+static struct Gadget *alglist;
+static struct { BOOL on; WORD limit; } alback[NAL];
+
+static void close_alerts(void)
+{
+    if (!alwin)
+        return;
+    CloseWindow(alwin);
+    alwin = NULL;
+    FreeGadgets(alglist);
+    alglist = NULL;
+}
+
+static void open_alerts(void)
+{
+    static const char *lab[NAL] = { "Memory in use, %", "Disk in use, %", "Connection lost",
+                                    "Rain in 3 hours, %" };
+    struct NewGadget ng;
+    struct Gadget *g;
+    WORD bh = fh + 6, lw = 0, bw, x0, iw, i, wh, wt;
+    if (alwin) {
+        WindowToFront(alwin);
+        ActivateWindow(alwin);
+        return;
+    }
+    if (!vi && !(vi = GetVisualInfo(scr, TAG_DONE)))
+        return;
+    memcpy(alback, al, sizeof(alback));
+    for (i = 0; i < NAL; i++) {
+        WORD l = TextLength(&mrp, (STRPTR)lab[i], strlen(lab[i]));
+        if (l > lw) lw = l;
+    }
+    lw += 12;
+    bw = TextLength(&mrp, (STRPTR)"Cancel", 6) + 24;
+    iw = lw + bh + 8 + 130 + TextLength(&mrp, (STRPTR)" 100", 4) + 4;
+    if (iw < 3 * bw + 16)
+        iw = 3 * bw + 16;
+    x0 = scr->WBorLeft + 8;
+    g = CreateContext(&alglist);
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_VisualInfo = vi;
+    ng.ng_TextAttr = scr->Font;
+    ng.ng_TopEdge = scr->WBorTop + scr->Font->ta_YSize + 1 + 8;
+    ng.ng_Height = bh;
+    for (i = 0; i < NAL; i++) {
+        ng.ng_LeftEdge = x0 + lw;
+        ng.ng_Width = bh;
+        ng.ng_GadgetText = (UBYTE *)lab[i];
+        ng.ng_Flags = PLACETEXT_LEFT;
+        ng.ng_GadgetID = AG_ON + i;
+        g = CreateGadget(CHECKBOX_KIND, g, &ng, GTCB_Checked, al[i].on, GTCB_Scaled, TRUE, TAG_DONE);
+        if (i != AL_NET) {
+            ng.ng_LeftEdge = x0 + lw + bh + 8;
+            ng.ng_Width = 130;
+            ng.ng_GadgetText = NULL;
+            ng.ng_GadgetID = AG_LIMIT + i;
+            g = CreateGadget(SLIDER_KIND, g, &ng, GTSL_Min, i == AL_RAIN ? 10 : 50, GTSL_Max, i == AL_RAIN ? 100 : 99,
+                             GTSL_Level, al[i].limit, GTSL_LevelFormat, (ULONG)"%4ld", GTSL_MaxLevelLen, 4,
+                             GTSL_LevelPlace, PLACETEXT_RIGHT, GA_RelVerify, TRUE, TAG_DONE);
+        }
+        ng.ng_TopEdge += bh + 4;
+    }
+    ng.ng_TopEdge += 8;
+    ng.ng_Width = bw;
+    ng.ng_Flags = PLACETEXT_IN;
+    ng.ng_LeftEdge = x0;
+    ng.ng_GadgetText = (UBYTE *)"Save";
+    ng.ng_GadgetID = AG_SAVE;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge = x0 + (iw - bw) / 2;
+    ng.ng_GadgetText = (UBYTE *)"Test";
+    ng.ng_GadgetID = AG_TEST;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge = x0 + iw - bw;
+    ng.ng_GadgetText = (UBYTE *)"Cancel";
+    ng.ng_GadgetID = AG_CANCEL;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    wh = ng.ng_TopEdge + bh + 6 + scr->WBorBottom;
+    wt = scr->BarHeight + 40;
+    if (wt + wh > scr->Height)
+        wt = scr->Height - wh;
+    if (g)
+        alwin = OpenWindowTags(NULL,
+            WA_PubScreen, (ULONG)scr,
+            WA_Left, (scr->Width - iw - 16) / 2 > 0 ? (scr->Width - iw - 16) / 2 : 0,
+            WA_Top, wt > 0 ? wt : 0,
+            WA_Width, iw + 16 + scr->WBorLeft + scr->WBorRight,
+            WA_Height, wh,
+            WA_Title, (ULONG)"ZorroMeter Alerts",
+            WA_Gadgets, (ULONG)alglist,
+            WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE, WA_Activate, TRUE,
+            WA_SimpleRefresh, TRUE, WA_NewLookMenus, TRUE,
+            WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | BUTTONIDCMP | SLIDERIDCMP |
+                      CHECKBOXIDCMP | IDCMP_VANILLAKEY,
+            TAG_DONE);
+    if (!alwin) {
+        FreeGadgets(alglist);
+        alglist = NULL;
+        return;
+    }
+    GT_RefreshWindow(alwin, NULL);
+}
+
+/* the alert settings changed: start afresh, so that a new limit speaks */
+static void alerts_changed(void)
+{
+    memset(&rchip, 0, sizeof(rchip));
+    memset(&rfast, 0, sizeof(rfast));
+    memset(rdisk, 0, sizeof(rdisk));
+    rainday[0] = 0;
+    if (al[AL_RAIN].on && cfg.place[0] && (!wx.ok || strcmp(wx.forplace, cfg.place)))
+        weather_fetch();
+    else
+        check_rain();
+}
+
+/* FALSE: the window is to close */
+static BOOL alerts_msg(struct IntuiMessage *m)
+{
+    int id;
+    switch (m->Class) {
+    case IDCMP_VANILLAKEY:
+        if (m->Code != 27)
+            break;
+        /* fall through */
+    case IDCMP_CLOSEWINDOW:
+        memcpy(al, alback, sizeof(al));
+        return FALSE;
+    case IDCMP_MOUSEMOVE:
+    case IDCMP_GADGETUP:
+        id = ((struct Gadget *)m->IAddress)->GadgetID;
+        if (id >= AG_ON && id < AG_ON + NAL)
+            al[id - AG_ON].on = (((struct Gadget *)m->IAddress)->Flags & GFLG_SELECTED) != 0;
+        else if (id >= AG_LIMIT && id < AG_LIMIT + NAL)
+            al[id - AG_LIMIT].limit = m->Code;
+        else if (id == AG_TEST)
+            say("ZorroMeter", "Alerts look like this");
+        else if (id == AG_SAVE) {
+            save_pos();
+            alerts_changed();
+            return FALSE;
+        } else if (id == AG_CANCEL) {
+            memcpy(al, alback, sizeof(al));
+            return FALSE;
+        }
+        break;
+    }
+    return TRUE;
+}
+
 /* the meters follow the settings */
 static void s_apply(void)
 {
@@ -2334,11 +2870,11 @@ static void s_apply(void)
         cpu_start();
     else if (!anyshow(IT_CPU) && idletask)
         cpu_stop();
-    if (anyshow(IT_DISKS) && !nvols)
+    if (need(IT_DISKS) && !nvols)
         read_disks();
     if (anyshow(IT_NET) && !nifs && !netmsg[0])
         read_net(0, TRUE);
-    if (anyshow(IT_WEATHER) && cfg.place[0] &&
+    if (need(IT_WEATHER) && cfg.place[0] &&
         (strcmp(wx.forplace, cfg.place) || wx.fahrenheit != cfg.fahrenheit || (!wx.ok && !wproc)))
         weather_fetch();
     fit();
@@ -2361,7 +2897,7 @@ static void open_settings(void)
     struct NewGadget ng;
     struct Gadget *g;
     struct RastPort rp;
-    WORD bh = fh + 6, lw, bw, lvw, x0, y, iw, wh;
+    WORD bh = fh + 6, lw, bw, lvw, x0, y, iw, wh, lh, wt;
 
     if (swin) {
         if (sW == W) {
@@ -2399,7 +2935,14 @@ static void open_settings(void)
     ng.ng_LeftEdge = x0;
     ng.ng_TopEdge = y;
     ng.ng_Width = lvw;
-    ng.ng_Height = NIT * fh + 12;
+    /* on a low screen (640x256) the list shows fewer lines and scrolls */
+    lh = NIT * fh + 12;
+    wh = y + lh + 10 + 8 * (bh + 4) + 14 + scr->WBorBottom;
+    if (wh > scr->Height)
+        lh -= wh - scr->Height;
+    if (lh < 3 * (bh + 4))
+        lh = 3 * (bh + 4);
+    ng.ng_Height = lh;
     ng.ng_GadgetText = (UBYTE *)"Meters, top to bottom";
     ng.ng_Flags = PLACETEXT_ABOVE;
     ng.ng_GadgetID = SG_LIST;
@@ -2421,7 +2964,7 @@ static void open_settings(void)
     ng.ng_GadgetID = SG_SHOW;
     g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
 
-    y += NIT * fh + 12 + 10;
+    y += lh + 10;
     ng.ng_LeftEdge = x0 + lw;
     ng.ng_Width = iw - lw;
     ng.ng_Flags = PLACETEXT_LEFT;
@@ -2481,6 +3024,9 @@ static void open_settings(void)
         sW = NULL;
         return;
     }
+    wt = scr->BarHeight + 20;
+    if (wt + wh > scr->Height)
+        wt = scr->Height > wh ? scr->Height - wh : 0;
     if (nwg > 1)
         snprintf(stitle, sizeof(stitle), "ZorroMeter Settings: widget %ld", (long)(W - wgs) + 1);
     else
@@ -2488,7 +3034,7 @@ static void open_settings(void)
     swin = OpenWindowTags(NULL,
         WA_PubScreen, (ULONG)scr,
         WA_Left, (scr->Width - iw - 16) / 2 > 0 ? (scr->Width - iw - 16) / 2 : 0,
-        WA_Top, scr->BarHeight + 20,
+        WA_Top, wt,
         WA_Width, iw + 16 + scr->WBorLeft + scr->WBorRight,
         WA_Height, wh,
         WA_Title, (ULONG)stitle,
@@ -2663,6 +3209,10 @@ static void apply_tt(const char *k, const char *v)
             if (!Stricmp((STRPTR)v, (STRPTR)themename[t]))
                 W->theme = t;
     }
+    else if (!Stricmp((STRPTR)k, (STRPTR)"ALERTS")) {
+        if (!Stricmp((STRPTR)v, (STRPTR)"NO"))
+            al[AL_MEM].on = al[AL_DISK].on = al[AL_NET].on = al[AL_RAIN].on = FALSE;
+    }
     else if (!Stricmp((STRPTR)k, (STRPTR)"FORECAST"))
         W->style[IT_WEATHER] = !Stricmp((STRPTR)v, (STRPTR)"NO");
     else if (!Stricmp((STRPTR)k, (STRPTR)"TEMP")) cfg.fahrenheit = !Stricmp((STRPTR)v, (STRPTR)"F");
@@ -2704,23 +3254,23 @@ static void read_tooltypes(struct WBStartup *wbs)
 
 static void read_args(void)
 {
-    static LONG a[18];
+    static LONG a[19];
     struct RDArgs *rd = ReadArgs((STRPTR)"CPU/K,NET/K,DISKS/K,WIDTH/K,MODE/K,NETUP/K,NETDOWN/K,LEFT/K,TOP/K,"
-                                 "STYLE/K,AUTOHIDE/K,ORDER/K,CLOCK/K,WEATHER/K,TEMP/K,THEME/K,CORNERS/K,FORECAST/K", a, NULL);
+                                 "STYLE/K,AUTOHIDE/K,ORDER/K,CLOCK/K,WEATHER/K,TEMP/K,THEME/K,CORNERS/K,FORECAST/K,ALERTS/K", a, NULL);
     static const char *k[] = { "CPU", "NET", "DISKS", "WIDTH", "MODE", "NETUP", "NETDOWN", "LEFT", "TOP",
-                               "STYLE", "AUTOHIDE", "ORDER", "CLOCK", "WEATHER", "TEMP", "THEME", "CORNERS", "FORECAST" };
+                               "STYLE", "AUTOHIDE", "ORDER", "CLOCK", "WEATHER", "TEMP", "THEME", "CORNERS", "FORECAST", "ALERTS" };
     int i;
     if (!rd)
         return;
-    for (i = 0; i < 18; i++)
+    for (i = 0; i < 19; i++)
         if (a[i])
             apply_tt(k[i], (char *)a[i]);
     FreeArgs(rd);
 }
 
 /* the settings, kept in ENVARC:ZorroMeter.prefs:
- * "5 fahrenheit widgets |place|x y width autohide ORDER STYLES theme round;..."
- * (STYLES: a digit for each meter, in KWCHFDN order); what is set from
+ * "5 fahrenheit widgets memory limit disk limit net rain limit |place|x y width autohide ORDER STYLES theme round;..."
+ * (STYLES: a digit for each meter, in KWCHFDNS order); what is set from
  * ZorroMeter itself wins over the tool types */
 static void load_pos(void)
 {
@@ -2737,6 +3287,18 @@ static void load_pos(void)
         if (sscanf(buf, "%ld %ld %ld", &v, &fa, &n) != 3 || !p2)
             return;
         cfg.fahrenheit = fa != 0;
+        {
+            long mo, ml, d, dl, no, ro, rl;     /* since 0.7 */
+            if (sscanf(buf, "%*d %*d %*d %ld %ld %ld %ld %ld %ld %ld", &mo, &ml, &d, &dl, &no, &ro, &rl) == 7) {
+                al[AL_MEM].on = mo != 0;
+                al[AL_DISK].on = d != 0;
+                al[AL_NET].on = no != 0;
+                al[AL_RAIN].on = ro != 0;
+                if (ml >= 50 && ml <= 99) al[AL_MEM].limit = ml;
+                if (dl >= 50 && dl <= 99) al[AL_DISK].limit = dl;
+                if (rl >= 10 && rl <= 100) al[AL_RAIN].limit = rl;
+            }
+        }
         l = p2 - p1 - 1 < (int)sizeof(cfg.place) - 1 ? p2 - p1 - 1 : (int)sizeof(cfg.place) - 1;
         memcpy(cfg.place, p1 + 1, l);
         cfg.place[l] = 0;
@@ -2758,7 +3320,7 @@ static void load_pos(void)
             W->round = rd != 0;
             parse_order(o);
             for (k = 0; k < NIT && st[k]; k++)
-                if (st[k] >= '0' && st[k] <= (k == IT_WEATHER ? '1' : k == IT_CLOCK ? '2' : '3'))
+                if (st[k] >= '0' && st[k] <= (k == IT_WEATHER || k == IT_SYSTEM ? '1' : k == IT_CLOCK ? '2' : '3'))
                     W->style[k] = st[k] - '0';
             nwg++;
             if ((p = strchr(p, ';')))
@@ -2804,7 +3366,10 @@ static void save_pos(void)
     int i, k, n;
     if (!scr)
         return;
-    n = snprintf(buf, sizeof(buf), "5 %ld %ld |%s|", (long)cfg.fahrenheit, (long)nwg, cfg.place);
+    n = snprintf(buf, sizeof(buf), "5 %ld %ld %ld %ld %ld %ld %ld %ld %ld |%s|", (long)cfg.fahrenheit,
+                 (long)nwg, (long)al[AL_MEM].on, (long)al[AL_MEM].limit, (long)al[AL_DISK].on,
+                 (long)al[AL_DISK].limit, (long)al[AL_NET].on, (long)al[AL_RAIN].on, (long)al[AL_RAIN].limit,
+                 cfg.place);
     for (i = 0; i < nwg && n < (int)sizeof(buf) - 60; i++) {
         long x, y;
         W = &wgs[i];
@@ -2910,11 +3475,42 @@ int main(int argc, char **argv)
             for (i = 0; i < nwg; i++)
                 if (wgs[i].w_win)
                     mask |= 1UL << wgs[i].w_win->UserPort->mp_SigBit;
+            if (awin)
+                mask |= 1UL << awin->UserPort->mp_SigBit;
+            if (alwin)
+                mask |= 1UL << alwin->UserPort->mp_SigBit;
             sig = Wait(mask);
             if (sig & SIGBREAKF_CTRL_C)
                 break;
+            if (awin && (sig & (1UL << awin->UserPort->mp_SigBit))) {
+                struct IntuiMessage *m;
+                BOOL click = FALSE;
+                while ((m = (struct IntuiMessage *)GetMsg(awin->UserPort))) {
+                    if (m->Class == IDCMP_MOUSEBUTTONS && m->Code == SELECTUP)
+                        click = TRUE;
+                    ReplyMsg((struct Message *)m);
+                }
+                if (click) {
+                    nmsg = 0;
+                    close_msgs();
+                }
+            }
+            while (alwin) {
+                struct IntuiMessage *m = GT_GetIMsg(alwin->UserPort), cp;
+                if (!m)
+                    break;
+                cp = *m;
+                if (cp.Class == IDCMP_REFRESHWINDOW) {
+                    GT_BeginRefresh(alwin);
+                    GT_EndRefresh(alwin, TRUE);
+                }
+                GT_ReplyIMsg(m);
+                if (cp.Class != IDCMP_REFRESHWINDOW && !alerts_msg(&cp))
+                    close_alerts();
+            }
             if (wsig >= 0 && (sig & (1UL << wsig))) {
                 weather_done();
+                check_rain();
                 for (i = 0; i < nwg; i++) {
                     W = &wgs[i];
                     fit();
@@ -2951,9 +3547,15 @@ int main(int argc, char **argv)
                     dt = acc;
                     acc = 0;
                     ticks++;
+                    upsecs += (dt + 500000) / 1000000;
+                    age_msgs();
+                    if (al[AL_MEM].on) {
+                        check_mem(&rchip, MEMF_CHIP, "Chip");
+                        check_mem(&rfast, MEMF_FAST, "Fast");
+                    }
                     if (idletask)
                         cpu_sample(dt);
-                    if (anyshow(IT_WEATHER) && cfg.place[0] && !wproc &&
+                    if (need(IT_WEATHER) && cfg.place[0] && !wproc &&
                         (ticks == 1 || ticks % 1200 == 0 || (!wx.ok && ticks % 120 == 0)))
                         weather_fetch();
                     {
@@ -2962,10 +3564,15 @@ int main(int argc, char **argv)
                         if (ct) hpush(&hchip, (ULONG)((double)(ct - cf) * 100 / ct));
                         if (ft) hpush(&hfast, (ULONG)((double)(ft - ff) * 100 / ft));
                     }
-                    if (anyshow(IT_DISKS) && ticks % 10 == 0)
+                    if (need(IT_DISKS) && ticks % 10 == 0) {
                         read_disks();
-                    if (anyshow(IT_NET))
+                        if (al[AL_DISK].on)
+                            check_disks();
+                    }
+                    if (anyshow(IT_NET)) {
                         read_net(dt, ticks % 5 == 0);
+                        check_net();
+                    }
                     for (i = 0; i < nwg; i++)
                         if (wgs[i].dragging)
                             busy = TRUE;
@@ -2995,9 +3602,11 @@ int main(int argc, char **argv)
                     /* round corners: closed for a moment, so that what is under
                      * them is drawn, and opened again over it */
                     if (win && W->reshape > 0 && !W->dragging && --W->reshape == 0 && widget) {
+                        BOOL act = IntuitionBase->ActiveWindow == win;
                         close_win();
                         Delay(12);
-                        open_win();
+                        if (open_win() && act)
+                            ActivateWindow(win);    /* its menu stays at hand */
                     }
                 }
                 treq->tr_node.io_Command = TR_ADDREQUEST;
@@ -3088,6 +3697,8 @@ int main(int argc, char **argv)
                                 save_pos();
                             } else if (id == MI_SETTINGS)
                                 open_settings();
+                            else if (id == MI_ALERTS)
+                                open_alerts();
                             else if (id == MI_NEWW) {
                                 new_widget(sub == NOSUB || sub == 0 ? -1 : (int)sub - 1);
                                 changed = TRUE;
@@ -3095,7 +3706,10 @@ int main(int argc, char **argv)
                                 if (remove_widget())
                                     changed = TRUE;
                             } else if (id == MI_ONLINE) net_command(TRUE);
-                            else if (id == MI_OFFLINE) net_command(FALSE);
+                            else if (id == MI_OFFLINE) {
+                                netquiet = upsecs + 60;     /* no alert for this */
+                                net_command(FALSE);
+                            }
                             else if (id == MI_ABOUT) about();
                             else if (id == MI_QUIT) run = FALSE;
                         }
@@ -3109,6 +3723,8 @@ int main(int argc, char **argv)
             AbortIO((struct IORequest *)treq);
         WaitIO((struct IORequest *)treq);
         close_settings();
+        close_alerts();
+        close_msgs();
         save_pos();
         close_all();
         cpu_stop();
