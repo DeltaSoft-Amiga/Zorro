@@ -296,7 +296,14 @@ When the Zorro desktop runs, ZorroMeter sits on it without borders; drag it up o
                         needle, or the last minute and a half as a graph
   Auto-Hide             only a thin strip stays at the edge; the bar
                         slides out when the pointer comes to it
+  Settings...           which meters show and in which order (Up, Down,
+                        Show/Hide), the look, a digital or analog clock,
+                        the width (70 to 240 pixels), the place for the
+                        weather (a town, or "latitude,longitude") and
+                        Fahrenheit; changes show at once, Cancel undoes them
   Network Online/Offline, About, Quit
+
+The weather comes from open-meteo.com (free, no key needed) every 20 minutes: a picture, the temperature, the sky, the wind and the humidity.
 
 The meters turn amber from 70% and red from 90%. Your choices and the place of the bar are kept.
 
@@ -308,6 +315,11 @@ Tool types (or Shell arguments):
   MODE=AUTO|WINDOW|WIDGET  widget on the Zorro desktop (AUTO), or always a
                            window, or always a widget
   STYLE=BARS|GAUGES|GRAPHS how the meters look
+  ORDER=KWCHFDN            the meters in order: Clock Weather CPU cHip
+                           Fast Disks Network; a small letter hides one
+  CLOCK=DIGITAL|ANALOG     the clock
+  WEATHER=Athens           the place for the weather
+  TEMP=C|F                 Celsius or Fahrenheit
   AUTOHIDE=YES             hide at the edge until the pointer comes
   WIDTH=100                width in pixels
   CPU=NO                   no CPU meter (see below)
@@ -334,7 +346,8 @@ next (not released yet)
     ENVARC:Zorro/OpenWith, Open With... to pick a program; ARexx SELECTED
   - ZorroMeter: clock, CPU, memory, disks and network (any card, Wi-Fi
     signal and name on wireless SANA-II devices) in a slim bar at the right
-    edge, as bars, gauges or graphs, with Auto-Hide
+    edge, as bars, gauges or graphs, with Auto-Hide; weather, an analog
+    clock, and Settings for the order, the meters shown and the width
   - the desktop no longer covers backdrop windows of other programs
 
 0.9 (22.12.2026)

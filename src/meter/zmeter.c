@@ -22,7 +22,10 @@
  * and signal; it is asked only when it lists those commands.
  *
  * Tool types / arguments: CPU=NO, NET=NO, DISKS=NO, WIDTH=<pixels>,
- * MODE=AUTO|WINDOW|WIDGET, STYLE=BARS|GAUGES|GRAPHS, AUTOHIDE=YES, NETUP="command", NETDOWN="command" (%i = the
+ * MODE=AUTO|WINDOW|WIDGET, STYLE=BARS|GAUGES|GRAPHS, AUTOHIDE=YES,
+ * ORDER=KWCHFDN (Clock Weather CPU cHip Fast Disks Network; a small
+ * letter hides it), CLOCK=DIGITAL|ANALOG, WEATHER=<town or lat,lon>,
+ * TEMP=C|F, NETUP="command", NETDOWN="command" (%i = the
  * interface; defaults are Roadshow's ConfigureNetInterface).
  */
 #include <exec/memory.h>
@@ -48,6 +51,9 @@
 #include <proto/utility.h>
 #include <proto/layers.h>
 #include <proto/wb.h>
+#include <libraries/gadtools.h>
+#include <proto/gadtools.h>
+#include <clib/alib_protos.h>
 #include <libraries/bsdsocket.h>
 #include <proto/bsdsocket.h>
 #include <sys/socket.h>
@@ -58,7 +64,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VERSION "0.2"
+#define VERSION "0.3"
 #ifdef ZDEBUG
 static void tr(const char *m)
 {
@@ -112,15 +118,54 @@ struct Sana2SignalQuality {
 /* settings and state                                                  */
 
 static struct {
-    BOOL cpu, net, disks;
+    BOOL unused0, unused1, unused2;
     int  width;
     int  mode;                  /* 0 auto, 1 window, 2 widget */
     char netup[128], netdown[128];
     int  style;                 /* STYLE_BARS ... */
     BOOL autohide;
+    int  clock;                 /* 0 digital, 1 analog */
+    char place[48];             /* for the weather: a town, or "lat,lon" */
+    BOOL fahrenheit;
 } cfg = { TRUE, TRUE, TRUE, 100, 0,
           "C:ConfigureNetInterface %i ONLINE", "C:ConfigureNetInterface %i OFFLINE",
-          0, FALSE };
+          0, FALSE, 0, "", FALSE };
+
+/* the meters, in the order they are shown; each can be hidden */
+enum { IT_CLOCK, IT_WEATHER, IT_CPU, IT_CHIP, IT_FAST, IT_DISKS, IT_NET, NIT };
+static const char itemkey[NIT + 1] = "KWCHFDN";
+static const char *itemname[NIT] = { "Clock", "Weather", "CPU", "Chip memory", "Fast memory",
+                                     "Disks", "Network" };
+static UBYTE order[NIT] = { IT_CLOCK, IT_WEATHER, IT_CPU, IT_CHIP, IT_FAST, IT_DISKS, IT_NET };
+static BOOL shown[NIT] = { TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE };
+
+/* ORDER=KWCHFDN: the letters in order, a small letter is hidden */
+static void parse_order(const char *o)
+{
+    UBYTE n = 0, i, k;
+    BOOL seen[NIT];
+    memset(seen, 0, sizeof(seen));
+    for (; *o && n < NIT; o++) {
+        char c = *o >= 'a' && *o <= 'z' ? *o - 32 : *o;
+        for (k = 0; k < NIT; k++)
+            if (itemkey[k] == c && !seen[k]) {
+                seen[k] = TRUE;
+                order[n++] = k;
+                shown[k] = *o == c;
+            }
+    }
+    for (i = 0; i < NIT; i++)       /* the ones left out go at the end */
+        if (!seen[i])
+            order[n++] = i;
+}
+
+static void order_string(char *o)
+{
+    UBYTE i;
+    for (i = 0; i < NIT; i++)
+        o[i] = shown[order[i]] ? itemkey[order[i]] : itemkey[order[i]] + 32;
+    o[NIT] = 0;
+}
 
 #define STYLE_BARS   0
 #define STYLE_GAUGES 1
@@ -590,6 +635,247 @@ static void net_command(BOOL up)
 }
 
 /* ------------------------------------------------------------------ */
+/* weather, from open-meteo.com (no key, plain HTTP), fetched by a
+ * process of its own so that a slow network never stops the meters */
+
+struct Weather {
+    BOOL ok;
+    char err[32];
+    char name[32];              /* the town as open-meteo knows it */
+    char lat[16], lon[16];
+    char forplace[48];          /* lat/lon are for this place */
+    WORD temp10;                /* tenths of a degree */
+    WORD code;                  /* WMO weather code */
+    WORD wind, hum;
+    BOOL fahrenheit;
+    BOOL night;
+};
+static struct Weather wx;       /* what is shown */
+static struct Weather wnew;     /* what the process fills in */
+static struct Process *wproc;
+static struct Task *maintask;
+static BYTE wsig = -1;
+static char wplace[48];         /* the place, as the process got it */
+static BOOL wfahr;
+
+/* the HTTP GET of path at host, port 80; the body, or NULL */
+static char *http_get(struct Library *SocketBase, const char *host, const char *path, char *buf, LONG len)
+{
+    struct hostent *he = gethostbyname((STRPTR)host);
+    struct sockaddr_in a;
+    struct timeval tv = { 15, 0 };
+    LONG s, n = 0, r;
+    char *b;
+    if (!he)
+        return NULL;
+    if ((s = socket(AF_INET, SOCK_STREAM, 0)) < 0)
+        return NULL;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    memset(&a, 0, sizeof(a));
+    a.sin_len = sizeof(a);
+    a.sin_family = AF_INET;
+    a.sin_port = 80;
+    memcpy(&a.sin_addr, he->h_addr, 4);
+    if (connect(s, (struct sockaddr *)&a, sizeof(a)) == 0) {
+        snprintf(buf, len, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: ZorroMeter/" VERSION
+                 " (AmigaOS)\r\nConnection: close\r\n\r\n", path, host);
+        if (send(s, buf, strlen(buf), 0) > 0)
+            while (n < len - 1 && (r = recv(s, buf + n, len - 1 - n, 0)) > 0)
+                n += r;
+    }
+    CloseSocket(s);
+    buf[n] = 0;
+    if (n < 12 || strncmp(buf + 8, " 200", 4))
+        return NULL;
+    b = strstr(buf, "\r\n\r\n");
+    return b ? b + 4 : NULL;
+}
+
+/* the value after "key": in a JSON text */
+static const char *jfind(const char *s, const char *key)
+{
+    char k[40];
+    const char *p;
+    snprintf(k, sizeof(k), "\"%s\":", key);
+    p = strstr(s, k);
+    return p ? p + strlen(k) : NULL;
+}
+
+static void jnum(const char *p, char *out, int len)
+{
+    int n = 0;
+    while (p && n < len - 1 && ((*p >= '0' && *p <= '9') || *p == '.' || *p == '-'))
+        out[n++] = *p++;
+    out[n] = 0;
+}
+
+/* a JSON string, UTF-8 made Latin-1 */
+static void jstr(const char *p, char *out, int len)
+{
+    int n = 0;
+    if (p && *p == '"')
+        for (p++; *p && *p != '"' && n < len - 1; p++) {
+            UBYTE c = *p;
+            if ((c & 0xe0) == 0xc0 && p[1]) {
+                c = ((c & 0x1f) << 6) | (p[1] & 0x3f);
+                p++;
+            } else if (c >= 0x80)
+                continue;
+            out[n++] = c;
+        }
+    out[n] = 0;
+}
+
+/* tenths: "14.7" -> 147 */
+static WORD tenths(const char *p)
+{
+    WORD v = 0, neg = 0, d = 0;
+    if (!p) return 0;
+    if (*p == '-') { neg = 1; p++; }
+    while (*p >= '0' && *p <= '9') v = v * 10 + (*p++ - '0');
+    if (*p == '.' && p[1] >= '0' && p[1] <= '9') d = p[1] - '0';
+    v = v * 10 + d;
+    return neg ? -v : v;
+}
+
+static void url_encode(char *out, int len, const char *in)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    int n = 0;
+    for (; *in && n < len - 7; in++) {
+        UBYTE c = *in;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '.' || c == '_' || c == ',')
+            out[n++] = c;
+        else if (c >= 0x80) {       /* Latin-1 to UTF-8 */
+            UBYTE u1 = 0xc0 | (c >> 6), u2 = 0x80 | (c & 0x3f);
+            out[n++] = '%'; out[n++] = hex[u1 >> 4]; out[n++] = hex[u1 & 15];
+            out[n++] = '%'; out[n++] = hex[u2 >> 4]; out[n++] = hex[u2 & 15];
+        } else {
+            out[n++] = '%'; out[n++] = hex[c >> 4]; out[n++] = hex[c & 15];
+        }
+    }
+    out[n] = 0;
+}
+
+static void weather_entry(void)
+{
+    struct Library *SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 3);
+    static char buf[4096];
+    char path[256], q[160];
+    struct Weather *w = &wnew;
+    w->ok = FALSE;
+    w->err[0] = 0;
+    if (!SocketBase)
+        strcpy(w->err, "No TCP/IP");
+    else {
+        const char *b;
+        if (strcmp(w->forplace, wplace) || !w->lat[0]) {
+            char la[16], lo[16];
+            w->lat[0] = w->lon[0] = w->name[0] = 0;
+            strcpy(w->forplace, wplace);
+            /* "37.98,23.72": the place is already where */
+            if (sscanf(wplace, "%15[-0-9.] , %15[-0-9.]", la, lo) == 2) {
+                strcpy(w->lat, la);
+                strcpy(w->lon, lo);
+                strncpy(w->name, wplace, sizeof(w->name) - 1);
+            } else {
+                url_encode(q, sizeof(q), wplace);
+                snprintf(path, sizeof(path), "/v1/search?name=%s&count=1&format=json", q);
+                if (!(b = http_get(SocketBase, "geocoding-api.open-meteo.com", path, buf, sizeof(buf))))
+                    strcpy(w->err, "No connection");
+                else if (!jfind(b, "latitude"))
+                    strcpy(w->err, "Place not found");
+                else {
+                    jnum(jfind(b, "latitude"), w->lat, sizeof(w->lat));
+                    jnum(jfind(b, "longitude"), w->lon, sizeof(w->lon));
+                    jstr(jfind(b, "name"), w->name, sizeof(w->name));
+                }
+            }
+        }
+        if (w->lat[0]) {
+            snprintf(path, sizeof(path), "/v1/forecast?latitude=%s&longitude=%s&current=temperature_2m,"
+                     "weather_code,wind_speed_10m,relative_humidity_2m,is_day%s", w->lat, w->lon,
+                     wfahr ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "");
+            if (!(b = http_get(SocketBase, "api.open-meteo.com", path, buf, sizeof(buf))))
+                strcpy(w->err, "No connection");
+            else if (!(b = strstr(b, "\"current\":{")))
+                strcpy(w->err, "No weather");
+            else {
+                char t[16];
+                w->temp10 = tenths(jfind(b, "temperature_2m"));
+                jnum(jfind(b, "weather_code"), t, sizeof(t));
+                w->code = atoi(t);
+                jnum(jfind(b, "wind_speed_10m"), t, sizeof(t));
+                w->wind = (tenths(t) + 5) / 10;
+                jnum(jfind(b, "relative_humidity_2m"), t, sizeof(t));
+                w->hum = atoi(t);
+                jnum(jfind(b, "is_day"), t, sizeof(t));
+                w->night = t[0] == '0';
+                w->fahrenheit = wfahr;
+                w->ok = TRUE;
+            }
+        }
+        CloseLibrary(SocketBase);
+    }
+    Forbid();
+    wproc = NULL;
+    Signal(maintask, 1UL << wsig);
+}
+
+/* starts a fetch, unless one runs */
+static void weather_fetch(void)
+{
+    if (wproc || wsig < 0 || !cfg.place[0])
+        return;
+    wnew = wx;
+    strcpy(wplace, cfg.place);
+    wfahr = cfg.fahrenheit;
+    wproc = CreateNewProcTags(NP_Entry, (ULONG)weather_entry,
+                              NP_Name, (ULONG)"ZorroMeter weather",
+                              NP_Priority, -1,
+                              NP_StackSize, 16384, TAG_DONE);
+}
+
+/* the fetch is done: show it */
+static void weather_done(void)
+{
+    if (!wnew.ok && wx.ok && !strcmp(wnew.forplace, wx.forplace) && wnew.fahrenheit == wx.fahrenheit) {
+        /* keep what we had; the network was away for a moment */
+        strcpy(wx.err, wnew.err);
+        return;
+    }
+    wx = wnew;
+}
+
+static void weather_stop(void)
+{
+    if (wproc)
+        Signal((struct Task *)wproc, SIGBREAKF_CTRL_C);   /* breaks recv() */
+    while (wproc)
+        Delay(5);
+}
+
+/* WMO code: a word, and which picture */
+enum { WI_SUN, WI_PART, WI_CLOUD, WI_FOG, WI_RAIN, WI_SNOW, WI_STORM };
+static const char *wmo_text(WORD c, int *icon)
+{
+    if (c == 0) { *icon = WI_SUN; return "Clear"; }
+    if (c <= 2) { *icon = WI_PART; return c == 1 ? "Mostly clear" : "Partly cloudy"; }
+    if (c == 3) { *icon = WI_CLOUD; return "Cloudy"; }
+    if (c == 45 || c == 48) { *icon = WI_FOG; return "Fog"; }
+    if (c >= 51 && c <= 57) { *icon = WI_RAIN; return "Drizzle"; }
+    if (c >= 61 && c <= 67) { *icon = WI_RAIN; return c >= 65 ? "Heavy rain" : "Rain"; }
+    if (c >= 71 && c <= 77) { *icon = WI_SNOW; return "Snow"; }
+    if (c >= 80 && c <= 82) { *icon = WI_RAIN; return "Showers"; }
+    if (c == 85 || c == 86) { *icon = WI_SNOW; return "Snow showers"; }
+    if (c >= 95) { *icon = WI_STORM; return "Thunderstorm"; }
+    *icon = WI_CLOUD;
+    return "";
+}
+
+/* ------------------------------------------------------------------ */
 /* drawing                                                             */
 
 #define PAD 4
@@ -600,13 +886,13 @@ static void net_command(BOOL up)
 
 static WORD ox, oy, cw;         /* where the meters go, and their width */
 static BOOL collapsed;
-static LONG pgreen = -1, pamber = -1, pred = -1, ptrack = -1;
+static LONG pgreen = -1, pamber = -1, pred = -1, ptrack = -1, pblue = -1, pcloud = -1, pdark = -1;
 static struct RastPort mrp;     /* to measure, without a window */
 
-/* a half circle in 120 steps, from the left (0) to the right (120), x1024 */
-#define GSTEPS 120
-static const WORD gcos[GSTEPS + 1] = { -1024, -1024, -1023, -1021, -1018, -1015, -1011, -1007, -1002, -996, -989, -982, -974, -965, -956, -946, -935, -924, -912, -900, -887, -873, -859, -844, -828, -812, -796, -779, -761, -743, -724, -705, -685, -665, -644, -623, -602, -580, -558, -535, -512, -489, -465, -441, -416, -392, -367, -342, -316, -291, -265, -239, -213, -187, -160, -134, -107, -80, -54, -27, 0, 27, 54, 80, 107, 134, 160, 187, 213, 239, 265, 291, 316, 342, 367, 392, 416, 441, 465, 489, 512, 535, 558, 580, 602, 623, 644, 665, 685, 705, 724, 743, 761, 779, 796, 812, 828, 844, 859, 873, 887, 900, 912, 924, 935, 946, 956, 965, 974, 982, 989, 996, 1002, 1007, 1011, 1015, 1018, 1021, 1023, 1024, 1024 };
-static const WORD gsin[GSTEPS + 1] = { 0, 27, 54, 80, 107, 134, 160, 187, 213, 239, 265, 291, 316, 342, 367, 392, 416, 441, 465, 489, 512, 535, 558, 580, 602, 623, 644, 665, 685, 705, 724, 743, 761, 779, 796, 812, 828, 844, 859, 873, 887, 900, 912, 924, 935, 946, 956, 965, 974, 982, 989, 996, 1002, 1007, 1011, 1015, 1018, 1021, 1023, 1024, 1024, 1024, 1023, 1021, 1018, 1015, 1011, 1007, 1002, 996, 989, 982, 974, 965, 956, 946, 935, 924, 912, 900, 887, 873, 859, 844, 828, 812, 796, 779, 761, 743, 724, 705, 685, 665, 644, 623, 602, 580, 558, 535, 512, 489, 465, 441, 416, 392, 367, 342, 316, 291, 265, 239, 213, 187, 160, 134, 107, 80, 54, 27, 0 };
+/* a half circle in 360 steps, from the left (0) to the right (360), x1024 */
+#define GSTEPS 360
+static const WORD gcos[GSTEPS + 1] = { -1024, -1024, -1024, -1024, -1023, -1023, -1023, -1022, -1022, -1021, -1020, -1019, -1018, -1017, -1016, -1015, -1014, -1013, -1011, -1010, -1008, -1007, -1005, -1003, -1002, -1000, -998, -996, -994, -991, -989, -987, -984, -982, -979, -977, -974, -971, -968, -965, -962, -959, -956, -953, -949, -946, -943, -939, -935, -932, -928, -924, -920, -916, -912, -908, -904, -900, -896, -891, -887, -882, -878, -873, -868, -864, -859, -854, -849, -844, -839, -834, -828, -823, -818, -812, -807, -801, -796, -790, -784, -779, -773, -767, -761, -755, -749, -743, -737, -730, -724, -718, -711, -705, -698, -692, -685, -679, -672, -665, -658, -651, -644, -637, -630, -623, -616, -609, -602, -595, -587, -580, -573, -565, -558, -550, -543, -535, -527, -520, -512, -504, -496, -489, -481, -473, -465, -457, -449, -441, -433, -425, -416, -408, -400, -392, -384, -375, -367, -359, -350, -342, -333, -325, -316, -308, -299, -291, -282, -274, -265, -256, -248, -239, -230, -222, -213, -204, -195, -187, -178, -169, -160, -151, -143, -134, -125, -116, -107, -98, -89, -80, -71, -63, -54, -45, -36, -27, -18, -9, 0, 9, 18, 27, 36, 45, 54, 63, 71, 80, 89, 98, 107, 116, 125, 134, 143, 151, 160, 169, 178, 187, 195, 204, 213, 222, 230, 239, 248, 256, 265, 274, 282, 291, 299, 308, 316, 325, 333, 342, 350, 359, 367, 375, 384, 392, 400, 408, 416, 425, 433, 441, 449, 457, 465, 473, 481, 489, 496, 504, 512, 520, 527, 535, 543, 550, 558, 565, 573, 580, 587, 595, 602, 609, 616, 623, 630, 637, 644, 651, 658, 665, 672, 679, 685, 692, 698, 705, 711, 718, 724, 730, 737, 743, 749, 755, 761, 767, 773, 779, 784, 790, 796, 801, 807, 812, 818, 823, 828, 834, 839, 844, 849, 854, 859, 864, 868, 873, 878, 882, 887, 891, 896, 900, 904, 908, 912, 916, 920, 924, 928, 932, 935, 939, 943, 946, 949, 953, 956, 959, 962, 965, 968, 971, 974, 977, 979, 982, 984, 987, 989, 991, 994, 996, 998, 1000, 1002, 1003, 1005, 1007, 1008, 1010, 1011, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1022, 1023, 1023, 1023, 1024, 1024, 1024, 1024 };
+static const WORD gsin[GSTEPS + 1] = { 0, 9, 18, 27, 36, 45, 54, 63, 71, 80, 89, 98, 107, 116, 125, 134, 143, 151, 160, 169, 178, 187, 195, 204, 213, 222, 230, 239, 248, 256, 265, 274, 282, 291, 299, 308, 316, 325, 333, 342, 350, 359, 367, 375, 384, 392, 400, 408, 416, 425, 433, 441, 449, 457, 465, 473, 481, 489, 496, 504, 512, 520, 527, 535, 543, 550, 558, 565, 573, 580, 587, 595, 602, 609, 616, 623, 630, 637, 644, 651, 658, 665, 672, 679, 685, 692, 698, 705, 711, 718, 724, 730, 737, 743, 749, 755, 761, 767, 773, 779, 784, 790, 796, 801, 807, 812, 818, 823, 828, 834, 839, 844, 849, 854, 859, 864, 868, 873, 878, 882, 887, 891, 896, 900, 904, 908, 912, 916, 920, 924, 928, 932, 935, 939, 943, 946, 949, 953, 956, 959, 962, 965, 968, 971, 974, 977, 979, 982, 984, 987, 989, 991, 994, 996, 998, 1000, 1002, 1003, 1005, 1007, 1008, 1010, 1011, 1013, 1014, 1015, 1016, 1017, 1018, 1019, 1020, 1021, 1022, 1022, 1023, 1023, 1023, 1024, 1024, 1024, 1024, 1024, 1024, 1024, 1023, 1023, 1023, 1022, 1022, 1021, 1020, 1019, 1018, 1017, 1016, 1015, 1014, 1013, 1011, 1010, 1008, 1007, 1005, 1003, 1002, 1000, 998, 996, 994, 991, 989, 987, 984, 982, 979, 977, 974, 971, 968, 965, 962, 959, 956, 953, 949, 946, 943, 939, 935, 932, 928, 924, 920, 916, 912, 908, 904, 900, 896, 891, 887, 882, 878, 873, 868, 864, 859, 854, 849, 844, 839, 834, 828, 823, 818, 812, 807, 801, 796, 790, 784, 779, 773, 767, 761, 755, 749, 743, 737, 730, 724, 718, 711, 705, 698, 692, 685, 679, 672, 665, 658, 651, 644, 637, 630, 623, 616, 609, 602, 595, 587, 580, 573, 565, 558, 550, 543, 535, 527, 520, 512, 504, 496, 489, 481, 473, 465, 457, 449, 441, 433, 425, 416, 408, 400, 392, 384, 375, 367, 359, 350, 342, 333, 325, 316, 308, 299, 291, 282, 274, 265, 256, 248, 239, 230, 222, 213, 204, 195, 187, 178, 169, 160, 151, 143, 134, 125, 116, 107, 98, 89, 80, 71, 63, 54, 45, 36, 27, 18, 9, 0 };
 
 static UWORD pen(LONG p, UWORD dflt) { return p >= 0 ? (UWORD)p : dri->dri_Pens[dflt]; }
 
@@ -624,6 +910,9 @@ static void get_pens(void)
     pamber = ObtainBestPen(cm, C32(0xf0), C32(0xa0), C32(0x20), OBP_Precision, PRECISION_GUI, TAG_DONE);
     pred   = ObtainBestPen(cm, C32(0xe0), C32(0x30), C32(0x30), OBP_Precision, PRECISION_GUI, TAG_DONE);
     ptrack = ObtainBestPen(cm, C32(0x70), C32(0x70), C32(0x78), OBP_Precision, PRECISION_GUI, TAG_DONE);
+    pblue  = ObtainBestPen(cm, C32(0x30), C32(0x78), C32(0xe0), OBP_Precision, PRECISION_GUI, TAG_DONE);
+    pcloud = ObtainBestPen(cm, C32(0xe8), C32(0xe8), C32(0xf0), OBP_Precision, PRECISION_GUI, TAG_DONE);
+    pdark  = ObtainBestPen(cm, C32(0x80), C32(0x84), C32(0x90), OBP_Precision, PRECISION_GUI, TAG_DONE);
 }
 
 static void free_pens(void)
@@ -633,6 +922,9 @@ static void free_pens(void)
     if (pamber >= 0) ReleasePen(cm, pamber);
     if (pred >= 0) ReleasePen(cm, pred);
     if (ptrack >= 0) ReleasePen(cm, ptrack);
+    if (pblue >= 0) ReleasePen(cm, pblue);
+    if (pcloud >= 0) ReleasePen(cm, pcloud);
+    if (pdark >= 0) ReleasePen(cm, pdark);
 }
 
 /* short sizes for a slim bar: 980K 9.9M 257M 1.9G 120G */
@@ -720,7 +1012,7 @@ static void graph(struct RastPort *rp, WORD y, struct Hist *h, ULONG whole, UWOR
 static WORD gauge_r(void)
 {
     WORD r = (cw - 2) / 2;
-    return r > 34 ? 34 : r;
+    return r > 60 ? 60 : r;
 }
 
 /* a half circle dial with a needle */
@@ -811,86 +1103,267 @@ static void signal_bars(struct RastPort *rp, WORD y, LONG dbm)
     }
 }
 
+/* sixty steps around a clock face, from twelve, x1024 */
+static const WORD csin[60] = { 0, 107, 213, 316, 416, 512, 602, 685, 761, 828, 887, 935, 974, 1002, 1018, 1024, 1018, 1002, 974, 935, 887, 828, 761, 685, 602, 512, 416, 316, 213, 107, 0, -107, -213, -316, -416, -512, -602, -685, -761, -828, -887, -935, -974, -1002, -1018, -1024, -1018, -1002, -974, -935, -887, -828, -761, -685, -602, -512, -416, -316, -213, -107 };
+static const WORD ccos[60] = { 1024, 1018, 1002, 974, 935, 887, 828, 761, 685, 602, 512, 416, 316, 213, 107, 0, -107, -213, -316, -416, -512, -602, -685, -761, -828, -887, -935, -974, -1002, -1018, -1024, -1018, -1002, -974, -935, -887, -828, -761, -685, -602, -512, -416, -316, -213, -107, 0, 107, 213, 316, 416, 512, 602, 685, 761, 828, 887, 935, 974, 1002, 1018 };
+
+static void fcircle(struct RastPort *rp, WORD cx, WORD cy, WORD r)
+{
+    WORD y;
+    for (y = -r; y <= r; y++) {
+        WORD dx = 0;
+        while ((dx + 1) * (dx + 1) + y * y <= r * r)
+            dx++;
+        Move(rp, cx - dx, cy + y);
+        Draw(rp, cx + dx, cy + y);
+    }
+}
+
+static void hand(struct RastPort *rp, WORD cx, WORD cy, int pos, WORD len, int thick)
+{
+    WORD x2 = cx + csin[pos] * len / 1024, y2 = cy - ccos[pos] * len / 1024;
+    Move(rp, cx, cy); Draw(rp, x2, y2);
+    if (thick) {
+        Move(rp, cx + 1, cy); Draw(rp, x2 + 1, y2);
+        Move(rp, cx, cy + 1); Draw(rp, x2, y2 + 1);
+    }
+}
+
+static WORD clock_r(void)
+{
+    WORD r = cw / 2 - 2;
+    return r > 60 ? 60 : r;
+}
+
+static WORD draw_clock(struct RastPort *rp, BOOL paint, WORD y)
+{
+    UWORD *pens = dri->dri_Pens;
+    struct DateTime dt;
+    char day[12], date[16], tm[12], a[32];
+    DateStamp(&dt.dat_Stamp);
+    dt.dat_Format = FORMAT_DOS;
+    dt.dat_Flags = 0;
+    dt.dat_StrDay = (STRPTR)day;
+    dt.dat_StrDate = (STRPTR)date;
+    dt.dat_StrTime = (STRPTR)tm;
+    DateToStr(&dt);
+    day[3] = 0;
+    date[6] = 0;                    /* 22-Dec */
+    snprintf(a, sizeof(a), "%s %s", day, date);
+    if (cfg.clock == 1) {
+        WORD r = clock_r(), cx = ox + cw / 2, cy = y + r + 1, k;
+        if (paint) {
+            LONG m = dt.dat_Stamp.ds_Minute, sec = dt.dat_Stamp.ds_Tick / TICKS_PER_SECOND;
+            SetAPen(rp, pen(pcloud, SHINEPEN));
+            fcircle(rp, cx, cy, r);
+            SetAPen(rp, pens[SHADOWPEN]);
+            DrawEllipse(rp, cx, cy, r, r);
+            for (k = 0; k < 60; k += 5) {
+                WORD in = k % 15 ? r - r / 8 - 1 : r - r / 5 - 1;
+                Move(rp, cx + csin[k] * in / 1024, cy - ccos[k] * in / 1024);
+                Draw(rp, cx + csin[k] * (r - 1) / 1024, cy - ccos[k] * (r - 1) / 1024);
+            }
+            SetAPen(rp, pens[TEXTPEN]);
+            hand(rp, cx, cy, (int)((m / 60 % 12) * 5 + (m % 60) / 12), r * 5 / 10, 1);
+            hand(rp, cx, cy, (int)(m % 60), r * 8 / 10, 1);
+            SetAPen(rp, pen(pred, SHADOWPEN));
+            hand(rp, cx, cy, (int)(sec % 60), r * 9 / 10, 0);
+            RectFill(rp, cx - 1, cy - 1, cx + 1, cy + 1);
+            text_centre(rp, cy + r + 3, a, pens[TEXTPEN]);
+        }
+        return 2 * r + 3 + fh + 5;
+    }
+    if (paint) {
+        text_centre(rp, y, tm, pens[HIGHLIGHTTEXTPEN]);
+        text_centre(rp, y + fh + 1, a, pens[TEXTPEN]);
+    }
+    return 2 * (fh + 1) + 4;
+}
+
+static void cloud(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h, UWORD p)
+{
+    WORD r = h / 3 < 2 ? 2 : h / 3;
+    SetAPen(rp, p);
+    fcircle(rp, x + r + 1, y + h - r - 1, r);
+    fcircle(rp, x + w / 2, y + h - r * 2 + 1, r + 1 > h / 2 ? h / 2 : r + 1);
+    fcircle(rp, x + w - r - 2, y + h - r - 1, r);
+    RectFill(rp, x + r + 1, y + h - r - 1, x + w - r - 2, y + h - 1);
+}
+
+/* a little picture of the weather in w x h */
+static void wicon(struct RastPort *rp, WORD x, WORD y, WORD w, WORD h, int ic, BOOL night)
+{
+    WORD k;
+    UWORD sun = pen(pamber, FILLPEN), cl = pen(pcloud, SHINEPEN), dk = pen(pdark, SHADOWPEN);
+    if (ic == WI_SUN || ic == WI_PART) {
+        WORD r = ic == WI_SUN ? h / 3 - 1 : h / 4;
+        WORD cx = ic == WI_SUN ? x + w / 2 : x + w / 2 + r / 2;
+        WORD cy = ic == WI_SUN ? y + h / 2 : y + r + 3;
+        if (night) {
+            /* a crescent moon */
+            r = r + 2;
+            SetAPen(rp, pen(pcloud, SHINEPEN));
+            fcircle(rp, cx, cy, r);
+            SetAPen(rp, dri->dri_Pens[BACKGROUNDPEN]);
+            fcircle(rp, cx + r / 2 + 1, cy - r / 3, r - 1);
+            if (ic == WI_PART)
+                cloud(rp, x, y + h / 3, w * 3 / 4, h * 2 / 3, cl);
+            return;
+        }
+        SetAPen(rp, sun);
+        fcircle(rp, cx, cy, r);
+        for (k = 0; k < 60; k += 8) {
+            Move(rp, cx + csin[k] * (r + 2) / 1024, cy - ccos[k] * (r + 2) / 1024);
+            Draw(rp, cx + csin[k] * (r + 4) / 1024, cy - ccos[k] * (r + 4) / 1024);
+        }
+        if (ic == WI_PART)
+            cloud(rp, x, y + h / 3, w * 3 / 4, h * 2 / 3, cl);
+        return;
+    }
+    if (ic == WI_FOG) {
+        SetAPen(rp, dk);
+        for (k = 0; k < 4; k++)
+            RectFill(rp, x + (k & 1) * 3, y + 3 + k * (h - 4) / 4,
+                     x + w - 1 - (k & 1 ? 0 : 3), y + 4 + k * (h - 4) / 4);
+        return;
+    }
+    cloud(rp, x, y, w, h * 2 / 3, ic == WI_CLOUD ? cl : dk);
+    if (ic == WI_RAIN) {
+        SetAPen(rp, pen(pblue, FILLPEN));
+        for (k = x + 3; k < x + w - 2; k += 4) {
+            Move(rp, k + 1, y + h * 2 / 3 + 1);
+            Draw(rp, k - 1, y + h - 1);
+        }
+    } else if (ic == WI_SNOW) {
+        SetAPen(rp, cl);
+        for (k = x + 3; k < x + w - 2; k += 5) {
+            WORD sy = y + h * 2 / 3 + 3 + ((k / 5) & 1) * 3;
+            Move(rp, k - 1, sy); Draw(rp, k + 1, sy);
+            Move(rp, k, sy - 1); Draw(rp, k, sy + 1);
+        }
+    } else if (ic == WI_STORM) {
+        WORD bx = x + w / 2, by = y + h * 2 / 3;
+        SetAPen(rp, sun);
+        Move(rp, bx + 1, by); Draw(rp, bx - 2, by + h / 6); Draw(rp, bx + 2, by + h / 6);
+        Draw(rp, bx - 1, y + h - 1);
+    }
+}
+
+static WORD draw_weather(struct RastPort *rp, BOOL paint, WORD y)
+{
+    UWORD *pens = dri->dri_Pens;
+    WORD y0 = y;
+    char a[32], b[24];
+    if (!cfg.place[0]) {
+        y += line(rp, paint, y, "Weather:", NULL, pens[TEXTPEN]);
+        y += line(rp, paint, y, "Settings...", NULL, pens[TEXTPEN]);
+        return y - y0 + 4;
+    }
+    if (!wx.ok) {
+        y += line(rp, paint, y, cfg.place, NULL, pens[TEXTPEN]);
+        y += line(rp, paint, y, wproc || !wx.err[0] ? "Weather..." : wx.err, NULL, pens[TEXTPEN]);
+        return y - y0 + 4;
+    }
+    {
+        int ic;
+        const char *t = wmo_text(wx.code, &ic);
+        WORD ih = fh * 2, iw = ih * 5 / 4;
+        WORD deg = (wx.temp10 + (wx.temp10 >= 0 ? 5 : -5)) / 10;
+        if (paint) {
+            wicon(rp, ox, y, iw, ih, ic, wx.night);
+            snprintf(a, sizeof(a), "%ld\xb0%c", (long)deg, wx.fahrenheit ? 'F' : 'C');
+            text_right(rp, ox + cw, y + (ih - fh) / 2, a, pens[HIGHLIGHTTEXTPEN]);
+        }
+        y += ih + 2;
+        y += line(rp, paint, y, t, NULL, pens[TEXTPEN]);
+        snprintf(a, sizeof(a), "%ld %s", (long)wx.wind, wx.fahrenheit ? "mph" : "km/h");
+        snprintf(b, sizeof(b), "%ld%%", (long)wx.hum);
+        y += line(rp, paint, y, a, b, pens[TEXTPEN]);
+        y += line(rp, paint, y, wx.name, NULL, pens[TEXTPEN]);
+    }
+    return y - y0 + 4;
+}
+
 /* draws the meters (paint) or only measures them; the height */
 static WORD render(struct RastPort *rp, BOOL paint)
 {
     UWORD *pens = dri->dri_Pens;
     WORD y = oy;
     char a[48];
-    int i;
+    int i, k;
 
     SetFont(rp, font);
     SetDrMd(rp, JAM1);
-    /* clock */
-    {
-        struct DateTime dt;
-        char day[12], date[16], tm[12];
-        DateStamp(&dt.dat_Stamp);
-        dt.dat_Format = FORMAT_DOS;
-        dt.dat_Flags = 0;
-        dt.dat_StrDay = (STRPTR)day;
-        dt.dat_StrDate = (STRPTR)date;
-        dt.dat_StrTime = (STRPTR)tm;
-        DateToStr(&dt);
-        day[3] = 0;
-        date[6] = 0;                /* 22-Dec */
-        if (paint) {
-            text_centre(rp, y, tm, pens[HIGHLIGHTTEXTPEN]);
-            snprintf(a, sizeof(a), "%s %s", day, date);
-            text_centre(rp, y + fh + 1, a, pens[TEXTPEN]);
+    for (k = 0; k < NIT; k++) {
+        if (!shown[order[k]])
+            continue;
+        switch (order[k]) {
+        case IT_CLOCK:
+            y += draw_clock(rp, paint, y);
+            break;
+        case IT_WEATHER:
+            y += draw_weather(rp, paint, y);
+            break;
+        case IT_CPU:
+            if (cpuload >= 0) {
+                snprintf(a, sizeof(a), "%d%%", cpuload);
+                y += meter(rp, paint, y, "CPU", a, cpuload, 100, &hcpu, 100, level_pen(cpuload));
+            }
+            break;
+        case IT_CHIP: {
+            ULONG cf = AvailMem(MEMF_CHIP) / 1024, ct = AvailMem(MEMF_CHIP | MEMF_TOTAL) / 1024;
+            if (ct) {
+                fmt_short(a, sizeof(a), cf);
+                y += meter(rp, paint, y, "Chip", a, ct - cf, ct, &hchip, 100, level_pen((ct - cf) * 100 / ct));
+            }
+            break;
         }
-        y += 2 * (fh + 1) + 4;
-    }
-    if (cfg.cpu && cpuload >= 0) {
-        snprintf(a, sizeof(a), "%d%%", cpuload);
-        y += meter(rp, paint, y, "CPU", a, cpuload, 100, &hcpu, 100, level_pen(cpuload));
-    }
-    {
-        ULONG cf = AvailMem(MEMF_CHIP) / 1024, ct = AvailMem(MEMF_CHIP | MEMF_TOTAL) / 1024;
-        ULONG ff = AvailMem(MEMF_FAST) / 1024, ft = AvailMem(MEMF_FAST | MEMF_TOTAL) / 1024;
-        if (ct) {
-            fmt_short(a, sizeof(a), cf);
-            y += meter(rp, paint, y, "Chip", a, ct - cf, ct, &hchip, 100, level_pen((ct - cf) * 100 / ct));
+        case IT_FAST: {
+            ULONG ff = AvailMem(MEMF_FAST) / 1024, ft = AvailMem(MEMF_FAST | MEMF_TOTAL) / 1024;
+            if (ft) {
+                fmt_short(a, sizeof(a), ff);
+                y += meter(rp, paint, y, "Fast", a, ft - ff, ft, &hfast, 100,
+                           level_pen((ULONG)((double)(ft - ff) * 100 / ft)));
+            }
+            break;
         }
-        if (ft) {
-            fmt_short(a, sizeof(a), ff);
-            y += meter(rp, paint, y, "Fast", a, ft - ff, ft, &hfast, 100,
-                       level_pen((ULONG)((double)(ft - ff) * 100 / ft)));
-        }
-    }
-    if (cfg.disks) {
-        y += 2;
-        for (i = 0; i < nvols; i++) {
-            struct Vol *v = &vols[i];
-            ULONG pct = v->total ? (ULONG)((double)v->used * 100 / v->total) : 0;
-            fmt_short(a, sizeof(a), v->total - v->used);
-            y += meter(rp, paint, y, v->name, a, v->used, v->total, NULL, 0, level_pen(pct));
-        }
-    }
-    if (cfg.net) {
-        y += 2;
-        if (!nifs)
-            y += line(rp, paint, y, netmsg[0] ? netmsg : "Network...", NULL, pens[TEXTPEN]);
-        for (i = 0; i < nifs; i++) {
-            struct NetIf *f = &ifs[i];
-            BOOL up = f->state == SM_Up || f->state == SM_Online;
-            if (paint && f->wireless && f->signal && up)
-                signal_bars(rp, y, f->signal);
-            y += line(rp, paint, y, f->name, NULL, up ? pens[HIGHLIGHTTEXTPEN] : pens[TEXTPEN]);
-            if (f->wireless && f->ssid[0] && up)
-                y += line(rp, paint, y, f->ssid, NULL, pens[TEXTPEN]);
-            y += line(rp, paint, y, up ? (f->addr[0] ? f->addr : "no address") : "offline", NULL, pens[TEXTPEN]);
-            if (up && f->havebytes) {
-                ULONG peak = hpeak(&f->hin, 1024);
-                char o[16];
-                fmt_rate(a, sizeof(a), f->ratein);
-                y += meter(rp, paint, y, "In", a, f->ratein, peak, &f->hin, peak, pen(pgreen, FILLPEN));
-                fmt_rate(o, sizeof(o), f->rateout);
-                y += line(rp, paint, y, "Out", o, pens[TEXTPEN]);
+        case IT_DISKS:
+            for (i = 0; i < nvols; i++) {
+                struct Vol *v = &vols[i];
+                ULONG pct = v->total ? (ULONG)((double)v->used * 100 / v->total) : 0;
+                fmt_short(a, sizeof(a), v->total - v->used);
+                y += meter(rp, paint, y, v->name, a, v->used, v->total, NULL, 0, level_pen(pct));
             }
             y += 2;
+            break;
+        case IT_NET:
+            if (!nifs)
+                y += line(rp, paint, y, netmsg[0] ? netmsg : "Network...", NULL, pens[TEXTPEN]);
+            for (i = 0; i < nifs; i++) {
+                struct NetIf *f = &ifs[i];
+                BOOL up = f->state == SM_Up || f->state == SM_Online;
+                if (paint && f->wireless && f->signal && up)
+                    signal_bars(rp, y, f->signal);
+                y += line(rp, paint, y, f->name, NULL, up ? pens[HIGHLIGHTTEXTPEN] : pens[TEXTPEN]);
+                if (f->wireless && f->ssid[0] && up)
+                    y += line(rp, paint, y, f->ssid, NULL, pens[TEXTPEN]);
+                y += line(rp, paint, y, up ? (f->addr[0] ? f->addr : "no address") : "offline", NULL,
+                          pens[TEXTPEN]);
+                if (up && f->havebytes) {
+                    ULONG peak = hpeak(&f->hin, 1024);
+                    char o[16];
+                    fmt_rate(a, sizeof(a), f->ratein);
+                    y += meter(rp, paint, y, "In", a, f->ratein, peak, &f->hin, peak, pen(pgreen, FILLPEN));
+                    fmt_rate(o, sizeof(o), f->rateout);
+                    y += line(rp, paint, y, "Out", o, pens[TEXTPEN]);
+                }
+                y += 2;
+            }
+            break;
         }
     }
+    if (y == oy)
+        y += line(rp, paint, y, "ZorroMeter", NULL, pens[TEXTPEN]);
     return y - oy;
 }
 
@@ -983,9 +1456,9 @@ static void draw(void)
 
 /* the menu, made with plain Intuition structures: GadTools'
  * GetVisualInfo() was seen to hang here while the Zorro desktop runs */
-#define NITEMS 8
-enum { MI_BARS, MI_GAUGES, MI_GRAPHS, MI_AUTOHIDE, MI_ONLINE, MI_OFFLINE, MI_ABOUT, MI_QUIT };
-static const char *itemtext[NITEMS] = { "Bars", "Gauges", "Graphs", "Auto-Hide",
+#define NITEMS 9
+enum { MI_BARS, MI_GAUGES, MI_GRAPHS, MI_AUTOHIDE, MI_SETTINGS, MI_ONLINE, MI_OFFLINE, MI_ABOUT, MI_QUIT };
+static const char *itemtext[NITEMS] = { "Bars", "Gauges", "Graphs", "Auto-Hide", "Settings...",
                                         "Network Online", "Network Offline", "About...", "Quit" };
 static struct Menu menu0;
 static struct MenuItem items[NITEMS];
@@ -1044,6 +1517,18 @@ static struct Menu *make_menus(void)
     menu0.MenuName = (BYTE *)"ZorroMeter";
     menu0.FirstItem = &items[0];
     return &menu0;
+}
+
+static void sync_menu(void)
+{
+    int i;
+    if (win)
+        ClearMenuStrip(win);
+    for (i = MI_BARS; i <= MI_GRAPHS; i++)
+        items[i].Flags = (items[i].Flags & ~CHECKED) | (i == cfg.style ? CHECKED : 0);
+    items[MI_AUTOHIDE].Flags = (items[MI_AUTOHIDE].Flags & ~CHECKED) | (cfg.autohide ? CHECKED : 0);
+    if (win)
+        ResetMenuStrip(win, menus);
 }
 
 static WORD savex = -1, savey = -1;
@@ -1153,14 +1638,32 @@ static void fit(void)
     if (!win)
         return;
     want = rows_height() + (widget ? 2 * PAD : win->BorderTop + win->BorderBottom + 2);
-    if (want != win->Height) {
-        WORD top = win->TopEdge;
+    {
+        WORD top = win->TopEdge, x = win->LeftEdge;
+        WORD ww = widget ? (collapsed ? HANDLE_W : cfg.width) : cfg.width + win->BorderLeft + win->BorderRight;
+        if (want == win->Height && ww == win->Width)
+            return;
         if (top + want > scr->Height)
             top = scr->Height - want;
         if (top < scr->BarHeight + 1)
             top = scr->BarHeight + 1;
-        ChangeWindowBox(win, win->LeftEdge, top, win->Width, want);
+        /* docked at the right edge: it stays there */
+        if (widget && (collapsed || cfg.autohide || win->LeftEdge + win->Width >= scr->Width))
+            x = scr->Width - ww;
+        if (x + ww > scr->Width)
+            x = scr->Width - ww;
+        if (x < 0)
+            x = 0;
+        ChangeWindowBox(win, x, top, ww, want);
     }
+}
+
+static void set_width(int w)
+{
+    if (w < 70) w = 70;
+    if (w > 240) w = 240;
+    cfg.width = w;
+    fit();
 }
 
 /* Auto-Hide: the bar slides out of the right edge, or back into it */
@@ -1203,9 +1706,338 @@ static void about(void)
                  "CPU: %s\nNetwork: %s",
         (UBYTE *)"OK" };
     char c[40];
-    snprintf(c, sizeof(c), "%s", cfg.cpu ? "measured (CPU=NO turns it off)" : "off");
+    snprintf(c, sizeof(c), "%s", shown[IT_CPU] ? "measured (CPU=NO turns it off)" : "off");
     EasyRequest(win, &es, NULL, (ULONG)c,
                 (ULONG)(!SocketBase ? "no TCP/IP stack" : roadshow ? "Roadshow" : "bsdsocket.library"));
+}
+
+/* ------------------------------------------------------------------ */
+/* Settings: which meters, in which order, the size, the clock and the
+ * place for the weather. Changes show at once; Cancel puts back what
+ * was there. */
+
+enum { SG_LIST = 1, SG_UP, SG_DOWN, SG_SHOW, SG_STYLE, SG_CLOCK, SG_WIDTH, SG_PLACE, SG_FAHR,
+       SG_AUTOHIDE, SG_SAVE, SG_CANCEL };
+
+static struct Window *swin;
+static struct Gadget *sglist, *g_list, *g_place, *g_width;
+static APTR vi;
+static struct List slist;
+static struct Node snodes[NIT];
+static char snames[NIT][28];
+static LONG ssel = -1;
+static struct {                 /* for Cancel */
+    UBYTE order[NIT];
+    BOOL shown[NIT];
+    int style, clock, width;
+    BOOL autohide, fahrenheit;
+    char place[48];
+} sback;
+
+static void set_width(int w);
+static void sync_menu(void);
+static void save_pos(void);
+static void fit(void);
+static void draw(void);
+static void slide(BOOL out);
+
+static void s_labels(void)
+{
+    int k;
+    if (swin)
+        GT_SetGadgetAttrs(g_list, swin, NULL, GTLV_Labels, ~0, TAG_DONE);
+    NewList(&slist);
+    for (k = 0; k < NIT; k++) {
+        snprintf(snames[k], sizeof(snames[k]), "%s %s", shown[order[k]] ? "[x]" : "[  ]",
+                 itemname[order[k]]);
+        snodes[k].ln_Name = snames[k];
+        AddTail(&slist, &snodes[k]);
+    }
+    if (swin)
+        GT_SetGadgetAttrs(g_list, swin, NULL, GTLV_Labels, (ULONG)&slist, GTLV_Selected, ssel,
+                          GTLV_MakeVisible, ssel >= 0 ? ssel : 0, TAG_DONE);
+}
+
+/* the meters follow the settings */
+static void s_apply(void)
+{
+    if (shown[IT_CPU] && !idletask && cpu_start())
+        ;
+    else if (!shown[IT_CPU] && idletask)
+        cpu_stop();
+    if (shown[IT_DISKS] && !nvols)
+        read_disks();
+    if (shown[IT_NET] && !nifs && !netmsg[0])
+        read_net(0, TRUE);
+    if (shown[IT_WEATHER] && cfg.place[0] && (strcmp(wx.forplace, cfg.place) || wx.fahrenheit != cfg.fahrenheit ||
+                                              (!wx.ok && !wproc)))
+        weather_fetch();
+    fit();
+    draw();
+}
+
+static void close_settings(void)
+{
+    if (!swin)
+        return;
+    CloseWindow(swin);
+    swin = NULL;
+    FreeGadgets(sglist);
+    sglist = NULL;
+}
+
+static void open_settings(void)
+{
+    static const char *styles[] = { "Bars", "Gauges", "Graphs", NULL };
+    static const char *clocks[] = { "Digital", "Analog", NULL };
+    struct NewGadget ng;
+    struct Gadget *g;
+    struct RastPort rp;
+    WORD bh = fh + 6, lw, bw, lvw, x0, y, iw, wh;
+    int k;
+
+    if (swin) {
+        WindowToFront(swin);
+        ActivateWindow(swin);
+        return;
+    }
+    if (!vi && !(vi = GetVisualInfo(scr, TAG_DONE)))
+        return;
+    memcpy(sback.order, order, sizeof(order));
+    memcpy(sback.shown, shown, sizeof(shown));
+    sback.style = cfg.style;
+    sback.clock = cfg.clock;
+    sback.width = cfg.width;
+    sback.autohide = cfg.autohide;
+    sback.fahrenheit = cfg.fahrenheit;
+    strcpy(sback.place, cfg.place);
+
+    InitRastPort(&rp);
+    SetFont(&rp, font);
+    lw = TextLength(&rp, (STRPTR)"Weather place", 13) + 12;
+    bw = TextLength(&rp, (STRPTR)"Show/Hide", 9) + 20;
+    lvw = TextLength(&rp, (STRPTR)"[  ] Fast memory", 16) + 40;
+    iw = lvw + 8 + bw;
+    if (lw + 160 > iw)
+        iw = lw + 160;
+    x0 = scr->WBorLeft + 8;
+
+    NewList(&slist);
+    s_labels();
+    g = CreateContext(&sglist);
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_VisualInfo = vi;
+    ng.ng_TextAttr = scr->Font;
+    y = scr->WBorTop + scr->Font->ta_YSize + 1 + 8 + fh + 4;
+
+    ng.ng_LeftEdge = x0;
+    ng.ng_TopEdge = y;
+    ng.ng_Width = lvw;
+    ng.ng_Height = NIT * fh + 12;
+    ng.ng_GadgetText = (UBYTE *)"Meters, top to bottom";
+    ng.ng_Flags = PLACETEXT_ABOVE;
+    ng.ng_GadgetID = SG_LIST;
+    g = g_list = CreateGadget(LISTVIEW_KIND, g, &ng, GTLV_Labels, (ULONG)&slist, GTLV_ShowSelected, 0,
+                              GTLV_Selected, ssel, TAG_DONE);
+    ng.ng_LeftEdge = x0 + lvw + 8;
+    ng.ng_Width = bw;
+    ng.ng_Height = bh;
+    ng.ng_Flags = PLACETEXT_IN;
+    ng.ng_GadgetText = (UBYTE *)"Up";
+    ng.ng_GadgetID = SG_UP;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_TopEdge += bh + 4;
+    ng.ng_GadgetText = (UBYTE *)"Down";
+    ng.ng_GadgetID = SG_DOWN;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_TopEdge += bh + 4;
+    ng.ng_GadgetText = (UBYTE *)"Show/Hide";
+    ng.ng_GadgetID = SG_SHOW;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+
+    y += NIT * fh + 12 + 10;
+    ng.ng_LeftEdge = x0 + lw;
+    ng.ng_Width = iw - lw;
+    ng.ng_Flags = PLACETEXT_LEFT;
+    ng.ng_TopEdge = y;
+    ng.ng_GadgetText = (UBYTE *)"Look";
+    ng.ng_GadgetID = SG_STYLE;
+    g = CreateGadget(CYCLE_KIND, g, &ng, GTCY_Labels, (ULONG)styles, GTCY_Active, cfg.style, TAG_DONE);
+    ng.ng_TopEdge += bh + 4;
+    ng.ng_GadgetText = (UBYTE *)"Clock";
+    ng.ng_GadgetID = SG_CLOCK;
+    g = CreateGadget(CYCLE_KIND, g, &ng, GTCY_Labels, (ULONG)clocks, GTCY_Active, cfg.clock, TAG_DONE);
+    ng.ng_TopEdge += bh + 4;
+    ng.ng_Width = iw - lw - TextLength(&rp, (STRPTR)" 240", 4) - 4;
+    ng.ng_GadgetText = (UBYTE *)"Width";
+    ng.ng_GadgetID = SG_WIDTH;
+    g = g_width = CreateGadget(SLIDER_KIND, g, &ng, GTSL_Min, 70, GTSL_Max, 240, GTSL_Level, cfg.width,
+                               GTSL_LevelFormat, (ULONG)"%4ld", GTSL_MaxLevelLen, 4,
+                               GTSL_LevelPlace, PLACETEXT_RIGHT, GA_RelVerify, TRUE, TAG_DONE);
+    ng.ng_TopEdge += bh + 4;
+    ng.ng_Width = iw - lw;
+    ng.ng_GadgetText = (UBYTE *)"Weather place";
+    ng.ng_GadgetID = SG_PLACE;
+    g = g_place = CreateGadget(STRING_KIND, g, &ng, GTST_String, (ULONG)cfg.place, GTST_MaxChars, 47, TAG_DONE);
+    ng.ng_TopEdge += bh + 4;
+    ng.ng_Width = bh;
+    ng.ng_GadgetText = (UBYTE *)"Fahrenheit";
+    ng.ng_GadgetID = SG_FAHR;
+    g = CreateGadget(CHECKBOX_KIND, g, &ng, GTCB_Checked, cfg.fahrenheit, GTCB_Scaled, TRUE, TAG_DONE);
+    ng.ng_TopEdge += bh + 4;
+    ng.ng_GadgetText = (UBYTE *)"Auto-Hide";
+    ng.ng_GadgetID = SG_AUTOHIDE;
+    g = CreateGadget(CHECKBOX_KIND, g, &ng, GTCB_Checked, cfg.autohide, GTCB_Scaled, TRUE, TAG_DONE);
+
+    ng.ng_TopEdge += bh + 12;
+    ng.ng_LeftEdge = x0;
+    ng.ng_Width = bw;
+    ng.ng_Flags = PLACETEXT_IN;
+    ng.ng_GadgetText = (UBYTE *)"Save";
+    ng.ng_GadgetID = SG_SAVE;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge = x0 + iw - bw;
+    ng.ng_GadgetText = (UBYTE *)"Cancel";
+    ng.ng_GadgetID = SG_CANCEL;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    wh = ng.ng_TopEdge + bh + 6 + scr->WBorBottom;
+    if (!g) {
+        FreeGadgets(sglist);
+        sglist = NULL;
+        return;
+    }
+    swin = OpenWindowTags(NULL,
+        WA_PubScreen, (ULONG)scr,
+        WA_Left, (scr->Width - iw - 16) / 2 > 0 ? (scr->Width - iw - 16) / 2 : 0,
+        WA_Top, scr->BarHeight + 20,
+        WA_Width, iw + 16 + scr->WBorLeft + scr->WBorRight,
+        WA_Height, wh,
+        WA_Title, (ULONG)"ZorroMeter Settings",
+        WA_Gadgets, (ULONG)sglist,
+        WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE, WA_Activate, TRUE,
+        WA_SimpleRefresh, TRUE, WA_NewLookMenus, TRUE,
+        WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | LISTVIEWIDCMP | BUTTONIDCMP | CYCLEIDCMP |
+                  SLIDERIDCMP | STRINGIDCMP | CHECKBOXIDCMP | IDCMP_VANILLAKEY,
+        TAG_DONE);
+    if (!swin) {
+        FreeGadgets(sglist);
+        sglist = NULL;
+        return;
+    }
+    GT_RefreshWindow(swin, NULL);
+    (void)k;
+}
+
+/* FALSE: the window is to close */
+static BOOL settings_msg(struct IntuiMessage *m)
+{
+    struct Gadget *g = (struct Gadget *)m->IAddress;
+    UWORD code = m->Code;
+    ULONG cl = m->Class;
+    BOOL keep = TRUE;
+    UBYTE t;
+
+    switch (cl) {
+    case IDCMP_REFRESHWINDOW:
+        GT_BeginRefresh(swin);
+        GT_EndRefresh(swin, TRUE);
+        break;
+    case IDCMP_CLOSEWINDOW:
+        code = 0;
+        goto cancel;
+    case IDCMP_VANILLAKEY:
+        if (code == 27)
+            goto cancel;
+        break;
+    case IDCMP_MOUSEMOVE:
+    case IDCMP_GADGETUP:
+        switch (g->GadgetID) {
+        case SG_LIST:
+            ssel = code;
+            break;
+        case SG_UP:
+            if (ssel > 0) {
+                t = order[ssel]; order[ssel] = order[ssel - 1]; order[ssel - 1] = t;
+                ssel--;
+                s_labels();
+                s_apply();
+            }
+            break;
+        case SG_DOWN:
+            if (ssel >= 0 && ssel < NIT - 1) {
+                t = order[ssel]; order[ssel] = order[ssel + 1]; order[ssel + 1] = t;
+                ssel++;
+                s_labels();
+                s_apply();
+            }
+            break;
+        case SG_SHOW:
+            if (ssel >= 0) {
+                shown[order[ssel]] = !shown[order[ssel]];
+                s_labels();
+                s_apply();
+            }
+            break;
+        case SG_STYLE:
+            cfg.style = code;
+            sync_menu();
+            s_apply();
+            break;
+        case SG_CLOCK:
+            cfg.clock = code;
+            s_apply();
+            break;
+        case SG_WIDTH:
+            set_width(code);
+            break;
+        case SG_PLACE:
+            strncpy(cfg.place, (char *)((struct StringInfo *)g->SpecialInfo)->Buffer, sizeof(cfg.place) - 1);
+            if (cfg.place[0])
+                shown[IT_WEATHER] = TRUE;
+            s_labels();
+            s_apply();
+            break;
+        case SG_FAHR:
+            cfg.fahrenheit = (g->Flags & GFLG_SELECTED) != 0;
+            s_apply();
+            break;
+        case SG_AUTOHIDE:
+            cfg.autohide = (g->Flags & GFLG_SELECTED) != 0;
+            sync_menu();
+            if (widget && win) {
+                if (cfg.autohide && win->LeftEdge + win->Width != scr->Width)
+                    MoveWindow(win, scr->Width - win->Width - win->LeftEdge, 0);
+                else if (!cfg.autohide && collapsed)
+                    slide(TRUE);
+            }
+            break;
+        case SG_SAVE:
+            /* a place typed without Return counts too */
+            strncpy(cfg.place, (char *)((struct StringInfo *)g_place->SpecialInfo)->Buffer,
+                    sizeof(cfg.place) - 1);
+            s_apply();
+            save_pos();
+            keep = FALSE;
+            break;
+        case SG_CANCEL:
+        cancel:
+            memcpy(order, sback.order, sizeof(order));
+            memcpy(shown, sback.shown, sizeof(shown));
+            cfg.style = sback.style;
+            cfg.clock = sback.clock;
+            cfg.autohide = sback.autohide;
+            cfg.fahrenheit = sback.fahrenheit;
+            strcpy(cfg.place, sback.place);
+            if (cfg.width != sback.width)
+                set_width(sback.width);
+            sync_menu();
+            s_apply();
+            keep = FALSE;
+            break;
+        }
+        break;
+    }
+    return keep;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1213,14 +2045,21 @@ static void about(void)
 
 static void apply_tt(const char *k, const char *v)
 {
-    if (!Stricmp((STRPTR)k, (STRPTR)"CPU")) cfg.cpu = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
-    else if (!Stricmp((STRPTR)k, (STRPTR)"NET")) cfg.net = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
-    else if (!Stricmp((STRPTR)k, (STRPTR)"DISKS")) cfg.disks = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
+    if (!Stricmp((STRPTR)k, (STRPTR)"CPU")) shown[IT_CPU] = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
+    else if (!Stricmp((STRPTR)k, (STRPTR)"NET")) shown[IT_NET] = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
+    else if (!Stricmp((STRPTR)k, (STRPTR)"DISKS")) shown[IT_DISKS] = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"WIDTH")) { int w = atoi(v); if (w >= 60 && w <= 600) cfg.width = w; }
     else if (!Stricmp((STRPTR)k, (STRPTR)"STYLE"))
         cfg.style = !Stricmp((STRPTR)v, (STRPTR)"GAUGES") ? STYLE_GAUGES :
                     !Stricmp((STRPTR)v, (STRPTR)"GRAPHS") ? STYLE_GRAPHS : STYLE_BARS;
     else if (!Stricmp((STRPTR)k, (STRPTR)"AUTOHIDE")) cfg.autohide = Stricmp((STRPTR)v, (STRPTR)"NO") != 0;
+    else if (!Stricmp((STRPTR)k, (STRPTR)"ORDER")) parse_order(v);
+    else if (!Stricmp((STRPTR)k, (STRPTR)"CLOCK")) cfg.clock = !Stricmp((STRPTR)v, (STRPTR)"ANALOG");
+    else if (!Stricmp((STRPTR)k, (STRPTR)"TEMP")) cfg.fahrenheit = !Stricmp((STRPTR)v, (STRPTR)"F");
+    else if (!Stricmp((STRPTR)k, (STRPTR)"WEATHER")) {
+        strncpy(cfg.place, v, sizeof(cfg.place) - 1);
+        shown[IT_WEATHER] = cfg.place[0] != 0;
+    }
     else if (!Stricmp((STRPTR)k, (STRPTR)"MODE"))
         cfg.mode = !Stricmp((STRPTR)v, (STRPTR)"WINDOW") ? 1 : !Stricmp((STRPTR)v, (STRPTR)"WIDGET") ? 2 : 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"NETUP")) strncpy(cfg.netup, v, sizeof(cfg.netup) - 1);
@@ -1255,45 +2094,63 @@ static void read_tooltypes(struct WBStartup *wbs)
 
 static void read_args(void)
 {
-    static LONG a[11];
+    static LONG a[15];
     struct RDArgs *rd = ReadArgs((STRPTR)"CPU/K,NET/K,DISKS/K,WIDTH/K,MODE/K,NETUP/K,NETDOWN/K,LEFT/K,TOP/K,"
-                                 "STYLE/K,AUTOHIDE/K", a, NULL);
+                                 "STYLE/K,AUTOHIDE/K,ORDER/K,CLOCK/K,WEATHER/K,TEMP/K", a, NULL);
     static const char *k[] = { "CPU", "NET", "DISKS", "WIDTH", "MODE", "NETUP", "NETDOWN", "LEFT", "TOP",
-                               "STYLE", "AUTOHIDE" };
+                               "STYLE", "AUTOHIDE", "ORDER", "CLOCK", "WEATHER", "TEMP" };
     int i;
     if (!rd)
         return;
-    for (i = 0; i < 11; i++)
+    for (i = 0; i < 15; i++)
         if (a[i])
             apply_tt(k[i], (char *)a[i]);
     FreeArgs(rd);
 }
 
-/* the position, the style and Auto-Hide, kept in ENVARC:ZorroMeter.prefs
- * ("2 x y style autohide"); what is set from the menu wins over the
- * tool types */
+/* the settings, kept in ENVARC:ZorroMeter.prefs:
+ * "3 x y style autohide width clock fahrenheit ORDER |place";
+ * what is set from ZorroMeter itself wins over the tool types */
 static void load_pos(void)
 {
-    char buf[64];
+    char buf[160];
     if (GetVar((STRPTR)"ZorroMeter.prefs", (STRPTR)buf, sizeof(buf), GVF_GLOBAL_ONLY) > 0) {
-        long v, x, y, st, ah;
-        if (sscanf(buf, "%ld %ld %ld %ld %ld", &v, &x, &y, &st, &ah) == 5 && v == 2) {
+        long v, x, y, st, ah, w, ck, fa;
+        char o[16];
+        int n = sscanf(buf, "%ld %ld %ld %ld %ld %ld %ld %ld %15s", &v, &x, &y, &st, &ah, &w, &ck, &fa, o);
+        if ((v == 2 && n >= 5) || (v == 3 && n == 9)) {
             savex = x;
             savey = y;
             if (st >= STYLE_BARS && st <= STYLE_GRAPHS)
                 cfg.style = st;
             cfg.autohide = ah != 0;
         }
+        if (v == 3 && n == 9) {
+            char *p = strchr(buf, '|');
+            if (w >= 70 && w <= 240)
+                cfg.width = w;
+            cfg.clock = ck == 1;
+            cfg.fahrenheit = fa != 0;
+            parse_order(o);
+            if (p) {
+                strncpy(cfg.place, p + 1, sizeof(cfg.place) - 1);
+                cfg.place[sizeof(cfg.place) - 1] = 0;
+                if ((p = strchr(cfg.place, '\n')))
+                    *p = 0;
+            }
+        }
     }
 }
 
 static void save_pos(void)
 {
-    char buf[48];
+    char buf[160], o[NIT + 1];
     if (!win)
         return;
-    snprintf(buf, sizeof(buf), "2 %ld %ld %ld %ld", (long)(collapsed ? scr->Width - cfg.width : win->LeftEdge),
-             (long)win->TopEdge, (long)cfg.style, (long)cfg.autohide);
+    order_string(o);
+    snprintf(buf, sizeof(buf), "3 %ld %ld %ld %ld %ld %ld %ld %s |%s",
+             (long)(collapsed ? scr->Width - cfg.width : win->LeftEdge), (long)win->TopEdge, (long)cfg.style,
+             (long)cfg.autohide, (long)cfg.width, (long)cfg.clock, (long)cfg.fahrenheit, o, cfg.place);
     SetVar((STRPTR)"ZorroMeter.prefs", (STRPTR)buf, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
 }
 
@@ -1309,6 +2166,7 @@ int main(int argc, char **argv)
     ULONG ticks = 0, acc = 0;
 
     TR("main");
+    maintask = FindTask(NULL);
     if (FindPort((STRPTR)"ZorroMeter")) {
         /* already running: nothing to do */
         return 0;
@@ -1354,13 +2212,14 @@ int main(int argc, char **argv)
             AddPort(named);
         }
         TR("start");
-        if (cfg.cpu && !cpu_start())
-            cfg.cpu = FALSE;
+        if (shown[IT_CPU])
+            cpu_start();
+        wsig = AllocSignal(-1);
         TR("cpu done");
-        if (cfg.disks)
+        if (shown[IT_DISKS])
             read_disks();
         TR("disks");
-        if (cfg.net)
+        if (shown[IT_NET])
             read_net(0, TRUE);
         TR("net");
 
@@ -1385,9 +2244,31 @@ int main(int argc, char **argv)
 
         while (run) {
             ULONG sig = Wait((1UL << tport->mp_SigBit) | (win ? 1UL << win->UserPort->mp_SigBit : 0) |
-                             SIGBREAKF_CTRL_C);
+                             (swin ? 1UL << swin->UserPort->mp_SigBit : 0) |
+                             (wsig >= 0 ? 1UL << wsig : 0) | SIGBREAKF_CTRL_C);
             if (sig & SIGBREAKF_CTRL_C)
                 break;
+            if (wsig >= 0 && (sig & (1UL << wsig))) {
+                weather_done();
+                fit();
+                if (!collapsed)
+                    draw();
+            }
+            if (swin) {
+                struct IntuiMessage *m;
+                while (swin && (m = GT_GetIMsg(swin->UserPort))) {
+                    struct IntuiMessage cp = *m;
+                    if (cp.Class == IDCMP_REFRESHWINDOW) {
+                        GT_BeginRefresh(swin);
+                        GT_EndRefresh(swin, TRUE);
+                        GT_ReplyIMsg(m);
+                        continue;
+                    }
+                    GT_ReplyIMsg(m);
+                    if (!settings_msg(&cp))
+                        close_settings();
+                }
+            }
             if (sig & (1UL << tport->mp_SigBit)) {
                 ULONG dt;
                 WaitIO((struct IORequest *)treq);
@@ -1399,17 +2280,20 @@ int main(int argc, char **argv)
                     dt = acc;
                     acc = 0;
                     ticks++;
-                    if (cfg.cpu)
+                    if (idletask)
                         cpu_sample(dt);
+                    if (shown[IT_WEATHER] && cfg.place[0] && !wproc &&
+                        (ticks == 1 || ticks % 1200 == 0 || (!wx.ok && ticks % 120 == 0)))
+                        weather_fetch();
                     {
                         ULONG cf = AvailMem(MEMF_CHIP), ct = AvailMem(MEMF_CHIP | MEMF_TOTAL);
                         ULONG ff = AvailMem(MEMF_FAST), ft = AvailMem(MEMF_FAST | MEMF_TOTAL);
                         if (ct) hpush(&hchip, (ULONG)((double)(ct - cf) * 100 / ct));
                         if (ft) hpush(&hfast, (ULONG)((double)(ft - ff) * 100 / ft));
                     }
-                    if (cfg.disks && ticks % 10 == 0)
+                    if (shown[IT_DISKS] && ticks % 10 == 0)
                         read_disks();
-                    if (cfg.net)
+                    if (shown[IT_NET])
                         read_net(dt, ticks % 5 == 0);
                     /* the Zorro desktop came or went: widget or window */
                     if (cfg.mode == 0 && win && !dragging) {
@@ -1502,7 +2386,8 @@ int main(int argc, char **argv)
                                         slide(TRUE);
                                 }
                                 save_pos();
-                            } else if (id == MI_ONLINE) net_command(TRUE);
+                            } else if (id == MI_SETTINGS) open_settings();
+                            else if (id == MI_ONLINE) net_command(TRUE);
                             else if (id == MI_OFFLINE) net_command(FALSE);
                             else if (id == MI_ABOUT) about();
                             else if (id == MI_QUIT) run = FALSE;
@@ -1519,8 +2404,12 @@ int main(int argc, char **argv)
         WaitIO((struct IORequest *)treq);
         if (win && !widget)
             save_pos();
+        close_settings();
         close_win();
         cpu_stop();
+        weather_stop();
+        if (wsig >= 0)
+            FreeSignal(wsig);
         if (named) {
             RemPort(named);
             named->mp_Node.ln_Name = NULL;
@@ -1537,6 +2426,7 @@ int main(int argc, char **argv)
         WaitBlit();
         FreeBitMap(bb);
     }
+    if (vi) FreeVisualInfo(vi);
     free_pens();
     if (dri) FreeScreenDrawInfo(scr, dri);
     UnlockPubScreen(NULL, scr);
