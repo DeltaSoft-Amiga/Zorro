@@ -265,7 +265,7 @@ static BOOL download(ZJob *j, ZRemote *f, const char *rpath, const char *dstdir,
 {
     char dst[ZPATH_MAX];
     BPTR fh, l;
-    LONG err;
+    LONG err, date;
 
     if (depth > 32 || j->abort)
         return FALSE;
@@ -302,8 +302,15 @@ static BOOL download(ZJob *j, ZRemote *f, const char *rpath, const char *dstdir,
     }
     if (!(fh = Open((STRPTR)dst, MODE_NEWFILE)))
         return report(j, IoErr(), "Cannot create", dst);
-    err = rem_get(f, rpath, fh, &j->abort, &j->bytes_done);
+    err = rem_get(f, rpath, fh, &date, &j->abort, &j->bytes_done);
     Close(fh);
+    if (!err && date > 0) {
+        struct DateStamp ds;
+        ds.ds_Days = date / 86400;
+        ds.ds_Minute = date % 86400 / 60;
+        ds.ds_Tick = date % 60 * TICKS_PER_SECOND;
+        SetFileDate((STRPTR)dst, &ds);
+    }
     j->files_done++;
     if (err) {
         DeleteFile((STRPTR)dst);
@@ -324,6 +331,7 @@ static BOOL upload(ZJob *j, ZRemote *f, const char *src, const char *rdir, int d
     BPTR l, fh;
     BOOL ok = TRUE;
     ULONG osz;
+    LONG date;
 
     if (depth > 32 || j->abort)
         return FALSE;
@@ -350,6 +358,7 @@ static BOOL upload(ZJob *j, ZRemote *f, const char *src, const char *rdir, int d
         return ok;
     }
     UnLock(l);
+    date = fib->fib_Date.ds_Days * 86400 + fib->fib_Date.ds_Minute * 60 + fib->fib_Date.ds_Tick / TICKS_PER_SECOND;
     FreeDosObject(DOS_FIB, fib);
     if (j->policy != POL_REPLACE_ALL && rem_size(f, rpath, &osz)) {
         char shown[ZPATH_MAX];
@@ -361,7 +370,7 @@ static BOOL upload(ZJob *j, ZRemote *f, const char *src, const char *rdir, int d
     }
     if (!(fh = Open((STRPTR)src, MODE_OLDFILE)))
         return report(j, IoErr(), "Cannot open", src);
-    if (rem_put(f, rpath, fh, &j->abort, &j->bytes_done)) {
+    if (rem_put(f, rpath, fh, date, &j->abort, &j->bytes_done)) {
         Close(fh);
         if (j->abort)
             return FALSE;

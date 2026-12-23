@@ -342,7 +342,8 @@ LONG sftp_list(ZSftp *z, const char *path, ZListing *l, char *err, ULONG errlen)
     return l->error = 0;
 }
 
-LONG sftp_get(ZSftp *z, const char *path, BPTR out, volatile BOOL *abort, volatile ULONG *bytes)
+/* utc: the file's date, seconds since 1978 (NULL: not wanted) */
+LONG sftp_get(ZSftp *z, const char *path, BPTR out, LONG *utc, volatile BOOL *abort, volatile ULONG *bytes)
 {
     LIBSSH2_SFTP_HANDLE *h;
     char p8[ZPATH_MAX * 2], *buf;
@@ -368,12 +369,17 @@ LONG sftp_get(ZSftp *z, const char *path, BPTR out, volatile BOOL *abort, volati
         set_sftp_err(z, "Download failed");
         err = ERROR_READ_PROTECTED;
     }
+    if (utc && !err && !*abort) {
+        LIBSSH2_SFTP_ATTRIBUTES a;
+        if (!libssh2_sftp_fstat(h, &a) && (a.flags & LIBSSH2_SFTP_ATTR_ACMODTIME) && a.mtime > EPOCH_DIFF)
+            *utc = (LONG)(a.mtime - EPOCH_DIFF);
+    }
     libssh2_sftp_close(h);
     FreeVec(buf);
     return *abort ? ERROR_BREAK : err;
 }
 
-LONG sftp_put(ZSftp *z, const char *path, BPTR in, volatile BOOL *abort, volatile ULONG *bytes)
+LONG sftp_put(ZSftp *z, const char *path, BPTR in, LONG utc, volatile BOOL *abort, volatile ULONG *bytes)
 {
     LIBSSH2_SFTP_HANDLE *h;
     char p8[ZPATH_MAX * 2], *buf;
@@ -409,6 +415,14 @@ LONG sftp_put(ZSftp *z, const char *path, BPTR in, volatile BOOL *abort, volatil
     if (n < 0 && !err)
         err = IoErr();
     libssh2_sftp_close(h);
+    if (utc > 0 && !err && !*abort) {
+        /* the date of the original; a server may refuse, that is no error */
+        LIBSSH2_SFTP_ATTRIBUTES a;
+        memset(&a, 0, sizeof(a));
+        a.flags = LIBSSH2_SFTP_ATTR_ACMODTIME;
+        a.atime = a.mtime = (ULONG)utc + EPOCH_DIFF;
+        libssh2_sftp_setstat(z->sftp, p8, &a);
+    }
     FreeVec(buf);
     return *abort ? ERROR_BREAK : err;
 }

@@ -32,11 +32,30 @@ mkdir -p $P/Licences
 { echo "Zorro contains libssh2 1.11.1 (https://libssh2.org) for SFTP. Its licence:"; echo
   cat ${LIBSSH2_SRC:-$HOME/Amiga/third_party/libssh2-1.11.1}/COPYING; } > $P/Licences/libssh2.txt
 { echo "Zorro contains libsmb2 7.0.0 (https://github.com/sahlberg/libsmb2) for SMB,"
-  echo "under the GNU Lesser General Public License 2.1 below. Zorro changes one"
-  echo "thing in it, so that guest logins are not signed; the change is"
-  echo "third_party/libsmb2/guest-nosign.patch in Zorro's source:"; echo
-  cat third_party/libsmb2/guest-nosign.patch; echo
+  echo "under the GNU Lesser General Public License 2.1 below. Zorro changes two"
+  echo "things in it: guest logins are not signed, and the date of a file can be"
+  echo "set; the changes are guest-nosign.patch and write-time.patch in"
+  echo "third_party/libsmb2 of Zorro's source:"; echo
+  cat third_party/libsmb2/guest-nosign.patch third_party/libsmb2/write-time.patch; echo
   cat ${LIBSMB2_SRC:-$HOME/Amiga/third_party/libsmb2-7.0.0}/LICENCE-LGPL-2.1.txt; } > $P/Licences/libsmb2.txt
+# Extras: the software of others that Zorro uses and may be passed on. The
+# archives are as they were on Aminet (util/libs/AmiSSL-v5-OS3.lha and
+# util/arc/ZIP232.lha), kept in EXTRAS_SRC; LhA and XAD have no licence for it.
+E=${EXTRAS_SRC:-$HOME/Amiga/third_party/extras}
+X=build/extras
+rm -rf $X && mkdir -p $X/ssl $X/zip $P/Extras/Zip
+(cd $X/ssl && lha xqf $E/AmiSSL-v5-OS3.lha)
+(cd $X/zip && lha xqf $E/ZIP232.lha)
+cp -r $X/ssl/AmiSSL $P/Extras/AmiSSL
+cp dist/Start-AmiSSL $P/Extras/
+cp $X/zip/ZIP232/Zip $X/zip/ZIP232/DOCS/MANUAL $P/Extras/Zip/
+cp $X/zip/ZIP232/DOCS/LICENSE $P/Extras/Zip/LICENSE
+{ echo "Extras/Zip is Zip 2.32 by Info-ZIP, unchanged (Aminet util/arc/ZIP232.lha)."
+  echo "Its licence:"; echo; cat $X/zip/ZIP232/DOCS/LICENSE; } > $P/Licences/Zip.txt
+{ echo "Extras/AmiSSL is AmiSSL 5 (https://github.com/jens-maus/amissl), unchanged"
+  echo "(Aminet util/libs/AmiSSL-v5-OS3.lha). It is not a part of Zorro."; echo
+  sed -n '/^AmiSSL v1 *Copyright/,/hyc@highlandsun/p' $X/ssl/AmiSSL/Doc/AmiSSL.doc; echo
+  cat /usr/share/common-licenses/Apache-2.0; } > $P/Licences/AmiSSL.txt
 # the libraries in ZorroTheme
 for l in zlib:LICENSE xz:COPYING bzip2:LICENSE nanosvg:LICENSE.txt; do
     { echo "ZorroTheme contains ${l%%:*} (see src/ztheme/ext/README.md in Zorro's source"
@@ -55,7 +74,10 @@ for t in $THEMES; do
 done
 IFS='|'
 AMIRUN_TIMEOUT=300 $AMIRUN $cmds 'Delete >NIL: Work:pkg/#?.ztb' 'CD Work:pkg' \
-    "Delete >NIL: Work:Zorro-$V.lha" "C:LhA -r -a -q a Work:Zorro-$V.lha Zorro-$V" "C:LhA -q t Work:Zorro-$V.lha"
+    "Delete >NIL: Work:Zorro-$V.lha Work:Zorro-$V-small.lha" \
+    "C:LhA -r -a -q a Work:Zorro-$V.lha Zorro-$V" "C:LhA -q t Work:Zorro-$V.lha" \
+    "Delete >NIL: Zorro-$V/Extras ALL" "Delete >NIL: Zorro-$V/Licences/AmiSSL.txt Zorro-$V/Licences/Zip.txt" \
+    "C:LhA -r -a -q a Work:Zorro-$V-small.lha Zorro-$V" "C:LhA -q t Work:Zorro-$V-small.lha"
 unset IFS
-cp $W/Zorro-$V.lha release/
-ls -l release/Zorro-$V.lha
+cp $W/Zorro-$V.lha $W/Zorro-$V-small.lha release/       # small: without Extras
+ls -l release/Zorro-$V*.lha

@@ -362,6 +362,8 @@ static int get_reply(ZFtp *f)
                 strcpy(f->reply, "Connection lost");
                 return f->code = 0;
             }
+            if (strstr(line, "UTF8"))
+                f->saw8 = TRUE;
         } while (strncmp(line, end, 4));
     }
     xstrlcpy(f->reply, line, sizeof(f->reply));
@@ -370,12 +372,18 @@ static int get_reply(ZFtp *f)
 
 int ftp_cmd(ZFtp *f, const char *fmt, ...)
 {
-    char buf[ZPATH_MAX + 16];
+    char buf[ZPATH_MAX * 2 + 16];
     va_list ap;
     int n;
     va_start(ap, fmt);
     n = vsnprintf(buf, sizeof(buf) - 2, fmt, ap);
     va_end(ap);
+    if (f->utf8) {
+        char raw[ZPATH_MAX + 16];
+        xstrlcpy(raw, buf, sizeof(raw));
+        net_to_utf8(raw, buf, sizeof(buf) - 2);
+        n = strlen(buf);
+    }
     if (n > (int)sizeof(buf) - 3) n = sizeof(buf) - 3;
     buf[n++] = '\r';
     buf[n++] = '\n';
@@ -423,7 +431,9 @@ ZFtp *ftp_connect(const ZUrl *u, char *err, ULONG errlen)
     }
     ftp_cmd(f, "TYPE I");
     /* does the server speak MLSD (exact sizes and dates)? */
+    f->saw8 = FALSE;
     if (ftp_cmd(f, "FEAT") == 211) {
+        f->utf8 = f->saw8;
         /* get_reply() keeps only the last line; ask again cheaply */
         f->mlsd = TRUE;
     }
@@ -469,31 +479,53 @@ static LONG data_conn(ZFtp *f)
 
 static const char *months = "JanFebMarAprMayJunJulAugSepOctNovDec";
 
-/* seconds to add to UTC for local time (from Locale prefs) */
+/* seconds to add to UTC for local time (from Locale prefs); read again every
+ * few seconds, so a change in Prefs/Locale needs no restart */
 static LONG utc_shift(void)
 {
-    static BOOL done;
-    static LONG shift;
-    if (!done) {
+    static LONG shift, when = -1;
+    struct DateStamp ds;
+    LONG now, s = 0;        /* set in one step at the end: the worker reads it too */
+    DateStamp(&ds);
+    now = ds.ds_Days * 86400 + ds.ds_Minute * 60 + ds.ds_Tick / 50;
+    if (when < 0 || now < when || now - when > 5) {
         char v[16];
         /* ENV:Zorro/UTCOffset (minutes east of UTC, e.g. 120) wins over
          * Locale prefs, whose time zone is often left unset */
         if (GetVar((STRPTR)"Zorro/UTCOffset", (STRPTR)v, sizeof(v), GVF_GLOBAL_ONLY) > 0)
-            shift = atol(v) * 60;
+            s = atol(v) * 60;
         else {
-            struct Locale *loc = OpenLocale(NULL);
+            /* until Prefs/Locale was saved once, locale.library says 5
+             * hours east of GMT (and USA): then the zone is not known */
+            BPTR l = Lock((STRPTR)"ENV:Sys/locale.prefs", SHARED_LOCK);
+            struct Locale *loc = l ? OpenLocale(NULL) : NULL;
+            if (l)
+                UnLock(l);
             if (loc) {
-                shift = -loc->loc_GMTOffset * 60;   /* minutes west of GMT */
+                s = -loc->loc_GMTOffset * 60;   /* minutes west of GMT */
                 DBG("locale GMT offset %d min", (int)loc->loc_GMTOffset);
                 CloseLocale(loc);
             }
         }
-        done = TRUE;
+        shift = s;
+        when = now;
     }
     return shift;
 }
 
 static void set_date_utc(ZEntry *e, int y, int mo, int d, int h, int mi);
+
+LONG net_local_secs(LONG utc)
+{
+    LONG s = utc + utc_shift();
+    return utc <= 0 || s < 0 ? 0 : s;
+}
+
+LONG net_utc_secs(LONG local)
+{
+    LONG s = local - utc_shift();
+    return local <= 0 || s < 0 ? 0 : s;
+}
 
 static void set_date(ZEntry *e, int y, int mo, int d, int h, int mi)
 {
@@ -652,6 +684,24 @@ static void parse_list(ZListing *l, char *line)
     }
 }
 
+/* a line of a listing from the server's UTF-8; if it is not UTF-8 the
+ * server does not do what it says, and the names stay as they are */
+static void line_from_utf8(ZFtp *f, char *line, ULONG len)
+{
+    char tmp[600];
+    const char *s;
+    LONG q = 0;
+    net_from_utf8(line, tmp, sizeof(tmp));
+    for (s = tmp; *s; s++)
+        q += *s == '?';
+    for (s = line; *s; s++)
+        q -= *s == '?';
+    if (q > 0)
+        f->utf8 = FALSE;
+    else
+        xstrlcpy(line, tmp, len);
+}
+
 LONG ftp_list(ZFtp *f, const char *path, ZListing *l)
 {
     LONG ds;
@@ -710,6 +760,7 @@ again:
             i++;
             line[k] = 0;
             if (k) {
+                if (f->utf8) line_from_utf8(f, line, sizeof(line));
                 if (mlsd) parse_mlsd(l, line);
                 else parse_list(l, line);
             }
@@ -725,7 +776,13 @@ BOOL ftp_isdir(ZFtp *f, const char *rpath)
     BOOL d;
     if (ftp_cmd(f, "PWD") == 257 && (q = strchr(f->reply, '"'))) {
         char *e = strchr(q + 1, '"');
-        if (e) { *e = 0; xstrlcpy(old, q + 1, sizeof(old)); }
+        if (e) {
+            *e = 0;
+            if (f->utf8)
+                net_from_utf8(q + 1, old, sizeof(old));     /* ftp_cmd() turns it back */
+            else
+                xstrlcpy(old, q + 1, sizeof(old));
+        }
     }
     d = ftp_cmd(f, "CWD %s", rpath) == 250;
     if (d)
@@ -852,10 +909,10 @@ BOOL rem_listing_add(ZListing *l, const char *name, BOOL dir, ULONG size, LONG u
         return FALSE;
     e->size = dir ? 0 : size;
     if (utcsecs > 0) {
-        LONG s = utcsecs + utc_shift();
-        if (s < 0) s = 0;
+        LONG s = net_local_secs(utcsecs);
         e->date.ds_Days = s / 86400;
         e->date.ds_Minute = (s % 86400) / 60;
+        e->date.ds_Tick = (s % 60) * TICKS_PER_SECOND;
     }
     return lst_finish_entry(l, e);
 }
@@ -971,22 +1028,26 @@ BOOL rem_size(ZRemote *r, const char *path, ULONG *size)
     }
 }
 
-LONG rem_get(ZRemote *r, const char *path, BPTR out, volatile BOOL *abort, volatile ULONG *bytes)
+LONG rem_get(ZRemote *r, const char *path, BPTR out, LONG *date, volatile BOOL *abort, volatile ULONG *bytes)
 {
+    LONG err;
+    if (date)
+        *date = 0;
     if (r->ftp)
         return done(r, ftp_get(r->ftp, path, out, abort, bytes));
-    if (r->smb)
-        return done(r, smb_get(r->smb, path, out, abort, bytes));
-    return done(r, sftp_get(r->sftp, path, out, abort, bytes));
+    err = r->smb ? smb_get(r->smb, path, out, date, abort, bytes) : sftp_get(r->sftp, path, out, date, abort, bytes);
+    if (date)
+        *date = net_local_secs(*date);
+    return done(r, err);
 }
 
-LONG rem_put(ZRemote *r, const char *path, BPTR in, volatile BOOL *abort, volatile ULONG *bytes)
+LONG rem_put(ZRemote *r, const char *path, BPTR in, LONG date, volatile BOOL *abort, volatile ULONG *bytes)
 {
     if (r->ftp)
         return done(r, ftp_put(r->ftp, path, in, abort, bytes));
     if (r->smb)
-        return done(r, smb_put(r->smb, path, in, abort, bytes));
-    return done(r, sftp_put(r->sftp, path, in, abort, bytes));
+        return done(r, smb_put(r->smb, path, in, net_utc_secs(date), abort, bytes));
+    return done(r, sftp_put(r->sftp, path, in, net_utc_secs(date), abort, bytes));
 }
 
 BOOL rem_mkdir(ZRemote *r, const char *path)

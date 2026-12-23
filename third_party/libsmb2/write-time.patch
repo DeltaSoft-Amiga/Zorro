@@ -1,0 +1,52 @@
+--- a/lib/sync.c
++++ b/lib/sync.c
+@@ -862,6 +862,49 @@
+ 	return rc;
+ }
+ 
++/* Zorro: the time of the last change of an open file, in seconds since
++ * 1970; the other times (0) stay as they are */
++int smb2_set_write_time(struct smb2_context *smb2, struct smb2fh *fh,
++                        time_t secs)
++{
++        struct sync_cb_data *cb_data;
++        struct smb2_set_info_request req;
++        struct smb2_file_basic_info info;
++        struct smb2_pdu *pdu;
++        int rc;
++
++        memset(&info, 0, sizeof(info));
++        info.last_write_time.tv_sec = secs;
++        memset(&req, 0, sizeof(req));
++        req.info_type = SMB2_0_INFO_FILE;
++        req.file_info_class = SMB2_FILE_BASIC_INFORMATION;
++        memcpy(req.file_id, smb2_get_file_id(fh), SMB2_FD_SIZE);
++        req.input_data = &info;
++
++        cb_data = calloc(1, sizeof(struct sync_cb_data));
++        if (cb_data == NULL) {
++                return -ENOMEM;
++        }
++        pdu = smb2_cmd_set_info_async(smb2, &req, sync_generic_status_cb, cb_data);
++        if (pdu == NULL) {
++                free(cb_data);
++                return -ENOMEM;
++        }
++        smb2_queue_pdu(smb2, pdu);
++        if (smb2->queue_rejected) {
++                free(cb_data);
++                return -EIO;
++        }
++        rc = wait_for_reply(smb2, cb_data);
++        if (rc < 0) {
++                cb_data->status = SMB2_STATUS_CANCELLED;
++                return rc;
++        }
++        rc = cb_data->status ? -EIO : 0;
++        free(cb_data);
++        return rc;
++}
++
+ int smb2_ftruncate(struct smb2_context *smb2, struct smb2fh *fh,
+                    uint64_t length)
+ {

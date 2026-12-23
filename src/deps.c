@@ -28,14 +28,14 @@ static const struct {
       "TCP/IP stack: FTP, SFTP, SMB (Roadshow, AmiTCP...)" },
     { "AmiSSL 5 (amisslmaster.library)",
       "SFTP (its encryption)",
-      "Get AmiSSL 5 for AmigaOS 3 from Aminet (search \"AmiSSL\")\n"
-      "or github.com/jens-maus/amissl, run its installer and try again.",
-      "AmiSSL 5: SFTP (Aminet util/libs/AmiSSL-v5-OS3)" },
+      "It is in Zorro's package: open Extras/AmiSSL and start\n"
+      "Install-AmiSSL. Newer ones: Aminet util/libs/AmiSSL-v5-OS3.",
+      "AmiSSL 5: SFTP (Zorro's package, Extras)" },
     { "XAD (xadmaster.library 12+)",
       "opening archives (LhA, Zip, RAR, 7-Zip...) and disk images\n"
       "like folders, and Extract",
-      "Get xadmaster from Aminet (search \"xadmaster\"), copy\n"
-      "xadmaster.library to LIBS: and its clients to LIBS:xad.",
+      "Get util/arc/xadmaster020.lha from Aminet, unpack it and\n"
+      "start its Install, or Install-Zorro again and show it the drawer.",
       "XAD: open archives (Aminet util/arc/xadmaster)" },
     { "DAControl (C:DAControl, DEVS:trackfile.device)",
       "mounting ADF and HDF disk images as disks",
@@ -50,9 +50,8 @@ static const struct {
       "LhA: make .lha archives (Aminet util/arc/lha)" },
     { "Zip (C:Zip)",
       "Compress... to .zip archives",
-      "Get Info-ZIP Zip from Aminet (search \"zip\" in util/arc) and\n"
-      "copy the zip program to C:Zip.",
-      "Zip: make .zip archives (Aminet util/arc)" },
+      "It is in Zorro's package: copy Extras/Zip/Zip to C:",
+      "Zip: make .zip archives (Zorro's package, Extras)" },
 };
 
 static BOOL have_lib(const char *name, LONG ver)

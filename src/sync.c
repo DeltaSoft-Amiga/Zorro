@@ -59,7 +59,7 @@ struct Sub {
 typedef struct {
     char   root[2][ZPATH_MAX];
     ZRemote *rem[2];            /* the panes' connections */
-    BOOL   sub, contents, trust;    /* trust: both sides have true dates */
+    BOOL   sub, contents, trust;    /* trust: both sides keep the dates of copies (not FTP) */
     APTR   pool;
     struct MinList todo;
     Item  *it;
@@ -127,8 +127,8 @@ static BOOL cmp_start(Cmp *c, BOOL sub, BOOL contents)
     int i;
     cmp_free(c);
     c->sub = sub;
-    c->trust = !c->rem[0] && !c->rem[1];
-    c->contents = contents && c->trust;
+    c->trust = !(c->rem[0] && c->rem[0]->ftp) && !(c->rem[1] && c->rem[1]->ftp);
+    c->contents = contents && !c->rem[0] && !c->rem[1];
     c->same = c->folders = c->unread = 0;
     c->full = c->done = FALSE;
     NewList((struct List *)&c->todo);
@@ -205,6 +205,15 @@ static int by_date(const ZEntry *a, const ZEntry *b)
     return d > 2 ? ST_LNEW : d < -2 ? ST_RNEW : ST_DIFF;
 }
 
+/* one hour apart: with a server that is summer time, not a change */
+static BOOL hour_off(const ZEntry *a, const ZEntry *b)
+{
+    LONG d = secs(&a->date) - secs(&b->date);
+    if (d < 0)
+        d = -d;
+    return d >= 3598 && d <= 3602;
+}
+
 static void both(Cmp *c, const char *rel, const ZEntry *a, const ZEntry *b)
 {
     BOOL da = a->dtype > 0, db = b->dtype > 0;
@@ -240,7 +249,8 @@ static void both(Cmp *c, const char *rel, const ZEntry *a, const ZEntry *b)
             c->npend++;
             return;
         }
-        if (!c->trust || st == ST_DIFF) {
+        if (!c->trust || st == ST_DIFF || !a->date.ds_Days || !b->date.ds_Days ||
+            ((c->rem[0] || c->rem[1]) && hour_off(a, b))) {
             c->same++;
             return;
         }
