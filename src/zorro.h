@@ -318,6 +318,7 @@ BOOL   gui_remove_theme(const char *name, BOOL ask);
 BOOL   theme_exists(const char *name);
 BOOL   theme_remove(const char *name);
 void   themes_window(void);         /* themewin.c */
+ULONG  palette_pick(struct Menu *menus);        /* palette.c: a CMD_, 0 = none */
 void   gui_menus_tick(void);
 
 /* grid.c (icon view) */
