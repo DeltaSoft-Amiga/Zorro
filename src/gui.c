@@ -922,6 +922,7 @@ BOOL gui_new_window(const char *path, BOOL split)
     fix_themes();                       /* the theme checked now */
     if ((G->menus = CreateMenus(newmenu, GTMN_FrontPen, 0, TAG_DONE)))
         LayoutMenus(G->menus, vi, GTMN_NewLookMenus, TRUE, TAG_DONE);
+    menus_init(G->menus);
 
     w = zscr->Width * 3 / 4;
     h = zscr->Height * 3 / 4;
@@ -1483,6 +1484,14 @@ void gui_menus_tick(void)
         }
         old = G->menus;
         ClearMenuStrip(zwin);
+        if (menus_picked(zwin)) {
+            /* what was just picked is in the old strip: next tick */
+            ResetMenuStrip(zwin, old);
+            FreeMenus(m);
+            menus_stale = TRUE;
+            continue;
+        }
+        menus_init(m);
         G->menus = m;
         SetMenuStrip(zwin, m);
         if (old)
@@ -2667,9 +2676,9 @@ BOOL gui_handle(ULONG result, UWORD code)
             struct MenuItem *it = ItemAddress(G->menus, num);
             if (!it)
                 break;
+            num = it->NextSelect;
             if (!gui_command((ULONG)GTMENUITEM_USERDATA(it)))
                 return FALSE;
-            num = it->NextSelect;
         }
         break;
     }

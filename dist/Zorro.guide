@@ -466,6 +466,9 @@ ZorroNet changes only the lines it sets (device, unit, address, netmask, configu
 @{b}History@{ub}
 
 next (not released yet)
+  - fixed: Zorro could hang with 100% CPU when a program added or removed
+    its icon or Tools menu item while a menu was open (seen with
+    Desktop > Network... soon after the start)
   - ZorroTheme: View > Icon Theme > Install... takes a Linux icon theme
     archive (.tar.gz, .tar.xz, .tar.bz2, .zip) and converts it on the
     Amiga, with a progress bar (see Icon themes)
