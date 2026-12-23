@@ -14,6 +14,7 @@
 3. **Αναζήτηση / φίλτρο** στον φάκελο. ✅ Έγινε στις 22.12.2026 (βλ. PROGRESS.md). Μένουν: αναζήτηση στο περιεχόμενο των αρχείων, σε servers και σε αρχεία συμπίεσης.
 4. **Open With / δικά σου context menus**: κανόνες ανά τύπο αρχείου και ARexx scripts. ✅ Έγινε στις 22.12.2026 (βλ. PROGRESS.md). Μένουν: υπομενού στο μενού δεξιού κλικ, δικά σου στοιχεία στη μπάρα μενού, κανόνες με βάση τον τύπο DataTypes.
 5. ✅ (πρώτη έκδοση 22.12.2026, βλ. PROGRESS.md) **ZorroMeter**: μετρητές τύπου Deskmeter (CPU, Chip/Fast RAM, δίσκοι, δίκτυο, ρολόι) και network manager. Ξεχωριστό μικρό πρόγραμμα στο πακέτο του Zorro, που γίνεται widget όταν τρέχει η επιφάνεια του Zorro.
+   - ✅ (23.12.2026) **ZorroTheme 1.0**: μετατροπή θεμάτων εικονιδίων Linux (.tar.gz/.xz/.bz2/.zip) πάνω στην Amiga με μπάρα προόδου, από το Install... του Zorro.
    - ✅ (23.12.2026) **ZorroNet 0.1**: το παράθυρο ρυθμίσεων δικτύου (interfaces, DHCP/χειροκίνητα, DNS, Wi-Fi με WirelessManager, Apply, Test). Μένει: δοκιμή Wi-Fi σε PiStorm, σύνδεση χωρίς WirelessManager αν δεν υπάρχει για 68k.
    - Στόχος: PiStorm με Emu68 σε Pi 3 και Pi 4. Wi-Fi μέσω `wifipi.device` (μόνο WPA2 CCMP-AES), LAN μέσω `genet.device` (μόνο στο Pi 4).
    - Ανεξάρτητο από το TCP/IP stack (Roadshow, AmiTCP, Miami κ.ά.): τα βασικά από το `bsdsocket.library`, τα επιπλέον (κίνηση, interfaces) όπου τα δίνει το stack, και Connect/Disconnect με εντολές που ρυθμίζονται ανά stack.

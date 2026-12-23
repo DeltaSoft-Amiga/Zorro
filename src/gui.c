@@ -1491,12 +1491,59 @@ void gui_menus_tick(void)
     zcur = cur;
 }
 
+/* a Linux icon theme (.tar.gz, .tar.xz, .zip...): ZorroTheme converts
+ * it, in its own window with a progress bar, and gives it back to us
+ * with INSTALLTHEME */
+static BOOL convert_theme(const char *file)
+{
+    static char cmd[ZPATH_MAX + 340];
+    BPTR nil, l = Lock((STRPTR)"PROGDIR:ZorroTheme", SHARED_LOCK);
+    ULONG n;
+    if (!l) {
+        gui_message("Zorro - Install Icon Theme",
+                    "This is not a .ztheme file, and ZorroTheme,\n"
+                    "which converts Linux icon themes, was not\n"
+                    "found next to Zorro. Install-Zorro puts it there.");
+        return FALSE;
+    }
+    /* the full path: PROGDIR: is ours, not the new process's */
+    cmd[0] = '"';
+    if (!NameFromLock(l, (STRPTR)cmd + 1, 300)) {
+        UnLock(l);
+        return FALSE;
+    }
+    UnLock(l);
+    n = strlen(cmd);
+    snprintf(cmd + n, sizeof(cmd) - n, "\" FROM=\"%s\" INSTALL", file);
+    nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+    if (SystemTags((STRPTR)cmd, SYS_Input, (ULONG)nil, SYS_Output, 0, SYS_Asynch, TRUE,
+                   NP_StackSize, 65536, TAG_DONE) == -1) {
+        if (nil)
+            Close(nil);
+        gui_message("Zorro - Install Icon Theme", "ZorroTheme could not be started.");
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /* put the theme in a .ztheme file into PROGDIR:Themes and use it */
 BOOL gui_install_theme(const char *file)
 {
     char name[32];
     static char err[160];
-    int n = theme_peek(file, name, err, sizeof(err));
+    int n;
+    {
+        /* not a .ztheme: a Linux theme to convert first */
+        BPTR f = Open((STRPTR)file, MODE_OLDFILE);
+        char magic[4] = { 0 };
+        if (f) {
+            Read(f, magic, 4);
+            Close(f);
+            if (memcmp(magic, "ZTP1", 4))
+                return convert_theme(file);
+        }
+    }
+    n = theme_peek(file, name, err, sizeof(err));
     if (n > 0 && !zrexx_quiet) {
         struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)"Zorro - Install Icon Theme",
                                  n == 2 ? (STRPTR)"The icon theme \"%s\" is installed already.\nReplace it?"
@@ -1565,9 +1612,9 @@ void gui_pick_theme(void)
              (char *)zpane[zactive].path : "SYS:", sizeof(path));
     if ((fr = AllocAslRequestTags(ASL_FileRequest,
                                   ASLFR_Screen, (ULONG)zscr,
-                                  ASLFR_TitleText, (ULONG)"Install Icon Theme: pick a .ztheme file",
+                                  ASLFR_TitleText, (ULONG)"Install Icon Theme: a .ztheme or a Linux icon theme",
                                   ASLFR_InitialDrawer, (ULONG)path,
-                                  ASLFR_InitialPattern, (ULONG)"#?.ztheme",
+                                  ASLFR_InitialPattern, (ULONG)"#?.(ztheme|tar|gz|tgz|xz|txz|bz2|tbz|tbz2|zip)",
                                   ASLFR_DoPatterns, TRUE,
                                   ASLFR_PositiveText, (ULONG)"Install",
                                   ASLFR_RejectIcons, TRUE,

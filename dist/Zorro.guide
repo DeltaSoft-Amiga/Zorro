@@ -149,10 +149,15 @@ View > Icon Theme switches between the Amiga icons and icon themes made from Lin
   Mint-Y    the icons of Linux Mint (Cinnamon)
   Papirus   much used with XFCE and KDE
 
-@{b}More themes:@{ub} View > Icon Theme > Install... (or a double click) installs a .ztheme file, which holds a whole theme. You make one on a Linux computer from any KDE, GNOME, Cinnamon or XFCE icon theme, installed there or downloaded, with tools/mkztheme.py from Zorro's sources:
+@{b}More themes:@{ub} View > Icon Theme > Install... takes any KDE, GNOME, Cinnamon or XFCE icon theme as it is downloaded from store.kde.org, gnome-look.org, xfce-look.org or GitHub: a .tar.gz, .tar.xz, .tar.bz2, .tar or .zip file. ZorroTheme, next to Zorro, converts it on the Amiga, in a window with a progress bar (Stop ends it), and Zorro installs it and uses it. If the archive holds several themes (a light and a dark one, say), you choose which to convert. It takes a few minutes on a fast Amiga; an .xz archive needs much memory (up to 64 MB), .gz and .zip little.
 
-  mkztheme.py Papirus-Dark
-  mkztheme.py downloaded-theme.tar.xz
+ZorroTheme also works on its own: started from its icon it asks for the archive and leaves the converted themes as .ztheme files next to it; from the Shell:
+
+  ZorroTheme FROM=RAM:Papirus.tar.gz TO=Work:Themes SIZE=48
+
+FROM is an archive or an unpacked theme drawer; TO the drawer for the .ztheme files; SIZE the big icons (24 to 128, 48 by default); INSTALL gives them to a running Zorro instead.
+
+A .ztheme file holds a whole converted theme; Install... (or a double click) installs it at once. On a Linux computer tools/mkztheme.py from Zorro's sources makes one too.
 
 The menu shows the first 16 themes. View > Icon Theme > Manage... lists all of them: Use (or a double click) changes to one, Remove... deletes one, Install... adds one. If the disk is full or write protected, the theme is not installed and the themes you had stay as they were.
 
@@ -461,6 +466,9 @@ ZorroNet changes only the lines it sets (device, unit, address, netmask, configu
 @{b}History@{ub}
 
 next (not released yet)
+  - ZorroTheme: View > Icon Theme > Install... takes a Linux icon theme
+    archive (.tar.gz, .tar.xz, .tar.bz2, .zip) and converts it on the
+    Amiga, with a progress bar (see Icon themes)
   - ZorroNet: network settings for Roadshow in one window: interfaces,
     DHCP or a fixed address, gateway, DNS, Wi-Fi networks, Apply at once
     and a Test (see ZorroNet); Desktop > Network... and a double-click

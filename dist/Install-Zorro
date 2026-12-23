@@ -79,6 +79,13 @@
     (dest #dest)
     (infos))
 
+(copyfiles
+    (prompt "Copying ZorroTheme")
+    (help @copyfiles-help)
+    (source "ZorroTheme")
+    (dest #dest)
+    (infos))
+
 (set #meter
     (askbool
         (prompt "Start ZorroMeter with Workbench?\n\n(clock, processor, memory, disks, network,\nweather and more at the edge of the screen)")
