@@ -457,6 +457,12 @@ With a wireless card (wifipi.device on a PiStorm, prism2.device and others) Scan
          answer, 10 seconds at most for each; when a step fails it says
          what to check. It is no ping: many networks stop those. The
          same from a Shell: ZorroNet TEST
+  Speed Test  measures the answer time, the download and the upload with
+         speed.cloudflare.com, in about 20 seconds. It moves some MB (up
+         to 50 down and 8 up on a fast line): mind a line that is paid
+         by the MB. From a Shell: ZorroNet SPEED
+
+The line above the buttons shows the interface's address and the speed of the network card as its driver gives it; the Internet may be slower, and Speed Test measures that.
 
 A new device or unit for a running interface is used after a restart.
 
@@ -468,6 +474,10 @@ ZorroNet changes only the lines it sets (device, unit, address, netmask, configu
 @{b}History@{ub}
 
 next (not released yet)
+  - ZorroNet: Speed Test, and the speed of the network card in the line
+    above the buttons
+  - tooltips: rest the pointer on a button of the file window or on a
+    field of ZorroNet to see what it does
   - ZorroMeter 0.9: the CPU meter no longer keeps the processor busy: with
     FS-UAE a whole core of the PC was at 100%, and the number was wrong
   - fixed: Zorro could hang with 100% CPU when a program added or removed
