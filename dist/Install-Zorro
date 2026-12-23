@@ -100,6 +100,20 @@
             (delete "SYS:WBStartup/ZorroMeter.info" (optional "force"))
         )))
 
+(set #cmds
+    (askbool
+        (prompt "Install the Shell commands in C:?\n\nzopen  open a folder in Zorro, or a file\nzsel   the files selected in Zorro\nzdel   delete into the Trashcan\nzps    all tasks and processes\nzdu    how much room drawers take")
+        (help "Small commands for any Shell or script: copy `zsel` RAM: copies what is selected in Zorro; zopen SYS:Devs shows a drawer in Zorro; zdel old#? moves files into the Trashcan, so they can come back. Each one shows its template with ?. Their manual is the \"Shell commands\" page of Zorro.guide.\n\nTo remove them, delete C:zopen, C:zsel, C:zdel, C:zps and C:zdu.")
+        (choices "Yes" "No")
+        (default 0)))
+(if (= #cmds 1)
+    (copyfiles
+        (prompt "Copying the Shell commands")
+        (help @copyfiles-help)
+        (source "C")
+        (dest "C:")
+        (all)))
+
 (copyfiles
     (prompt "Copying the icon themes")
     (help @copyfiles-help)

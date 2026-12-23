@@ -303,3 +303,14 @@
 - Δοκιμάστηκαν στο Zorro-Test: 20 θέματα (μενού = τα πρώτα 16, Manage = όλα), επιλογή από το μενού με κλικ, Use/Remove/Install από το παράθυρο, η επιλογή αρχείου του Install... (ASL), διαγραφή του θέματος σε χρήση (γυρίζει στα εικονίδια Amiga), εγκατάσταση σε γεμάτο δίσκο (RAD: 880K, 190 blocks ελεύθερα: rc 10, ο δίσκος μένει όπως ήταν).
 - Το πακέτο 1.1 φτιάχτηκε από το 1.0 με τα νέα Zorro, Zorro.guide, Install-Zorro (τα θέματα Mint-Y/Papirus δεν υπάρχουν στο AmigaX5-2600 για το `tools/release.sh`).
 
+## Zorro Shell 0.2: οι εντολές z (23.12.2026)
+
+- `src/zcmd/`: `zopen`, `zsel`, `zdel`, `zps`, `zdu`, ξεχωριστά μικρά προγράμματα (16-18 KB) με template του ReadArgs· `make` τα βάζει στο `C/`. Κοινός κώδικας στο `zcmd.h` (ARexx προς το port ZORRO με rexxsyslib, πλήρεις διαδρομές, μηνύματα στο error stream ώστε τα backticks να παίρνουν μόνο αποτελέσματα).
+- `zopen`: φάκελοι στο Zorro (GO, NEWTAB· από τον δεύτερο φάκελο και μετά σε δική του καρτέλα), αρχεία με `OpenWorkbenchObject` (όπως το διπλό κλικ), `WITH` πρόγραμμα· χωρίς Zorro ο φάκελος ανοίγει στο Workbench.
+- `zsel`: SELECTED/SELECTED INDEX· σε μία γραμμή με εισαγωγικά, ή `LFORMAT` με %s %n %p· RC 5 χωρίς επιλογή, 20 χωρίς Zorro.
+- `zdel`: στον κάδο του δίσκου (ίδια αναζήτηση με το `find_trash` του Zorro), το .info μαζί, "name (2).ext" όταν υπάρχει, patterns (μαζεύονται πρώτα και μετά μετακινούνται), φάκελοι μόνο με ALL, όχι ό,τι είναι ήδη στον κάδο, τίποτα χωρίς κάδο.
+- `zps`: όλα τα Exec tasks (αντιγραφή κάτω από Disable), προτεραιότητα, κατάσταση, stack και χρήση του, CLI και εντολή· NAME pattern, SORT PRI/NAME/STACK.
+- `zdu`: μέγεθος με 64 bit, οι φάκελοι κατά μέγεθος ή TREE ως DEPTH, Ctrl+C.
+- Δοκιμάστηκαν στο Zorro-Test (A4000/RTG): όλα τα παραπάνω, και `List \`zsel\``. Το `zdu SYS:Libs` συμφωνεί με το `du` του Linux (3,7 MB, 332 αρχεία). **Δεν** δοκιμάστηκαν: στον A1200 (Zorro-Clean), το `zopen` χωρίς Zorro.
+- Installer: ερώτηση για εγκατάσταση στο C:· `tools/release.sh` βάζει το `C/` στο πακέτο· Zorro.guide: σελίδα "Shell commands" (και η επικεφαλίδα του έγραφε ακόμα 0.8).
+

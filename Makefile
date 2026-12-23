@@ -26,7 +26,14 @@ endif
 
 TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
 
-all: Zorro ZorroMeter
+ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu)
+
+all: Zorro ZorroMeter $(ZCMDS)
+
+# the z-commands: small Shell commands that work with Zorro
+C/%: src/zcmd/%.c src/zcmd/zcmd.h
+	@mkdir -p C
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
 
 Zorro: $(OBJS) $(AOBJS) build/libssh2.a build/libsmb2.a
 	$(CC) $(CFLAGS) -o $@ $(OBJS) $(AOBJS) build/libssh2.a build/libsmb2.a $(LDFLAGS) $(LIBS)
@@ -62,6 +69,6 @@ test: Zorro
 	cp Zorro $(TESTDIR)/Zorro
 
 clean:
-	rm -rf build Zorro ZorroMeter
+	rm -rf build Zorro ZorroMeter C
 
 .PHONY: all test clean
