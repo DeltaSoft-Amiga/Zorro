@@ -162,6 +162,8 @@ struct Widget {
     BYTE reshape;               /* ticks until it opens again, for its corners */
     WORD mx0, my0;              /* where a drag began */
     WORD btx, bty, btw, bth;    /* the music buttons: the first one; btw 0 = none */
+    WORD nety0, nety1;          /* where the network is; a double-click opens ZorroNet */
+    ULONG clsecs, clmicros;     /* the last click, for the double-click */
 };
 static struct Widget wgs[MAXWG];
 static int nwg = 1;
@@ -2018,6 +2020,27 @@ static WORD draw_music(struct RastPort *rp, BOOL paint, WORD y)
     return y - y0 + 3;
 }
 
+/* the network settings: ZorroNet, installed next to ZorroMeter */
+static void open_zorronet(void)
+{
+    char cmd[300];
+    BPTR nil, l = Lock((STRPTR)"PROGDIR:ZorroNet", SHARED_LOCK);
+    if (!l)
+        return;
+    /* the full path: PROGDIR: is ours, not the new process's */
+    cmd[0] = '"';
+    if (!NameFromLock(l, (STRPTR)cmd + 1, sizeof(cmd) - 3)) {
+        UnLock(l);
+        return;
+    }
+    UnLock(l);
+    strcat(cmd, "\"");
+    nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+    if (SystemTags((STRPTR)cmd, SYS_Input, (ULONG)nil, SYS_Output, 0, SYS_Asynch, TRUE,
+                   NP_StackSize, 16384, TAG_DONE) == -1 && nil)
+        Close(nil);
+}
+
 /* a click on a music button? */
 static BOOL music_click(WORD x, WORD y)
 {
@@ -2105,6 +2128,8 @@ static WORD render(struct RastPort *rp, BOOL paint)
             y += 2;
             break;
         case IT_NET:
+            if (paint)
+                W->nety0 = y;
             if (!nifs)
                 y += line(rp, paint, y, netmsg[0] ? netmsg : "Network...", NULL, tc[TP_TEXT]);
             for (i = 0; i < nifs; i++) {
@@ -2127,6 +2152,8 @@ static WORD render(struct RastPort *rp, BOOL paint)
                 }
                 y += 2;
             }
+            if (paint)
+                W->nety1 = y;
             break;
         }
     }
@@ -3898,6 +3925,7 @@ int main(int argc, char **argv)
                     ULONG cl = m->Class;
                     UWORD code = m->Code;
                     WORD mx = m->MouseX, my = m->MouseY;
+                    ULONG secs = m->Seconds, micros = m->Micros;
                     ReplyMsg((struct Message *)m);
                     switch (cl) {
                     case IDCMP_CLOSEWINDOW:
@@ -3919,8 +3947,17 @@ int main(int argc, char **argv)
                         draw();
                         break;
                     case IDCMP_MOUSEBUTTONS:
+                    {
+                        BOOL dbl = FALSE;
+                        if (code == SELECTDOWN) {
+                            dbl = DoubleClick(W->clsecs, W->clmicros, secs, micros);
+                            W->clsecs = dbl ? 0 : secs;     /* a third click is a new first */
+                            W->clmicros = dbl ? 0 : micros;
+                        }
                         if (code == SELECTDOWN && music_click(mx, my))
                             ;
+                        else if (dbl && !collapsed && my >= W->nety0 && my < W->nety1)
+                            open_zorronet();
                         else if (widget && code == SELECTDOWN) {
                             W->dragging = TRUE;
                             W->mx0 = win->LeftEdge;
@@ -3938,6 +3975,7 @@ int main(int argc, char **argv)
                             save_pos();
                         } else if (!widget && code == SELECTUP)
                             save_pos();
+                    }
                         break;
                     case IDCMP_MOUSEMOVE:
                         if (W->dragging) {
