@@ -935,6 +935,7 @@ void gui_tabs_changed(Pane *p, BOOL relayout)
 /* ------------------------------------------------------------------ */
 
 static struct Task *guitask;
+static void toggle_preview(void);
 
 /* the screen and what all windows share */
 BOOL gui_open(BOOL show)
@@ -986,7 +987,7 @@ BOOL gui_new_window(const char *path, BOOL split)
     ZWinCtx *c, **tail;
     ULONG w, h;
     WORD x, y, off;
-    static WORD extra;                  /* see below */
+    static WORD extra = -1;             /* see below */
     int i;
 
     if (nwindows() >= 8) {
@@ -1007,7 +1008,11 @@ BOOL gui_new_window(const char *path, BOOL split)
         p->sortby = zprefs.sort[i] >= SORT_NAME && zprefs.sort[i] <= SORT_DATE ? zprefs.sort[i] : SORT_NAME;
         p->sortrev = zprefs.rev[i];
         p->showinfo = zprefs.showinfo;
+        /* as it was left, from the start: a change later is a new layout */
+        p->view = zprefs.view[i] == VIEW_ICONS ? VIEW_ICONS : VIEW_LIST;
     }
+    c->split = zprefs.split == SPLIT_VERT || zprefs.split == SPLIT_HORIZ ? zprefs.split :
+               split ? SPLIT_VERT : SPLIT_NONE;
     for (tail = &zwins; *tail; tail = &(*tail)->next)
         ;
     *tail = c;
@@ -1017,6 +1022,13 @@ BOOL gui_new_window(const char *path, BOOL split)
     openwith_changed();                 /* the menu is made from the rules as they are */
     if ((G->menus = make_menus()))
         menus_init(G->menus);
+    menu_check(CMD_TOGGLEINFO, zpane[0].showinfo);
+    menu_check(CMD_SESSION, zprefs.session);
+    menu_check(CMD_UNSPLIT, zsplit == SPLIT_NONE);
+    menu_check(CMD_SPLITV, zsplit == SPLIT_VERT);
+    menu_check(CMD_SPLITH, zsplit == SPLIT_HORIZ);
+    if (extra < 0)                      /* what 3.2 does; put right below if not */
+        extra = IntuitionBase->LibNode.lib_Version >= 47 ? 9 : 0;
 
     w = zscr->Width * 3 / 4;
     h = zscr->Height * 3 / 4;
@@ -1157,7 +1169,7 @@ BOOL gui_new_window(const char *path, BOOL split)
      * for that much less from now on */
     if (zprefs.w && zwin->Height != zprefs.h) {
         WORD d = zwin->Height - zprefs.h;
-        if (d > 0 && d < 40)
+        if (extra + d >= 0 && extra + d < 40)
             extra += d;
         ChangeWindowBox(zwin, x, y, zprefs.w, zprefs.h);
     }
@@ -1177,9 +1189,10 @@ BOOL gui_new_window(const char *path, BOOL split)
             pane_go(&zpane[0], "SYS:", TRUE);
         zrexx_quiet = q;
     }
-    gui_apply_prefs();
-    if (split)
-        gui_set_split(SPLIT_VERT);
+    if (zsplit != SPLIT_NONE && !zpane[1].path[0])
+        pane_go(&zpane[1], zpane[0].path, TRUE);        /* starts where the first one is */
+    if (zprefs.preview && !zpreview_on)
+        toggle_preview();
     gui_update_location();
     gui_update_status();
     return TRUE;
@@ -3274,25 +3287,6 @@ BOOL gui_confirm_hostkey(const char *host, const char *keytype, const char *fing
 
 /* ------------------------------------------------------------------ */
 /* settings                                                            */
-
-void gui_apply_prefs(void)
-{
-    int i;
-    BOOL rebuild = FALSE;
-    for (i = 0; i < ZPANES; i++)
-        if (zprefs.view[i] == VIEW_ICONS && zpane[i].view != VIEW_ICONS) {
-            zpane[i].view = VIEW_ICONS;
-            rebuild = TRUE;
-        }
-    menu_check(CMD_TOGGLEINFO, zpane[0].showinfo);
-    menu_check(CMD_SESSION, zprefs.session);
-    if (zprefs.split == SPLIT_VERT || zprefs.split == SPLIT_HORIZ)
-        gui_set_split(zprefs.split);
-    else if (rebuild)
-        rebuild_panes();
-    if (zprefs.preview && !zpreview_on)
-        toggle_preview();
-}
 
 void gui_save_state(void)
 {

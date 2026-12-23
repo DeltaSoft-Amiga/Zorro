@@ -318,36 +318,52 @@ LONG listing_read(ZListing *l, const char *path)
         if (eac->eac_Entries == 0)
             continue;
         for (ed = buf; ed; ed = ed->ed_Next) {
-            ZEntry *e = AllocPooled(l->pool, sizeof(ZEntry));
-            char tmp[32];
-            if (!e) { err = ERROR_NO_FREE_STORE; break; }
+            /* the entry and its texts in one piece: faster, and smaller */
+            char sz[24], dt[32], *s;
+            BOOL isdir = ed->ed_Type > 0;
+            ULONG nl = strlen((char *)ed->ed_Name) + 1, sl = 0, dl, cl = 0;
+            struct DateStamp ds;
+            ZEntry *e;
+            ds.ds_Days = ed->ed_Days;
+            ds.ds_Minute = ed->ed_Mins;
+            ds.ds_Tick = ed->ed_Ticks;
+            fmt_date(dt, sizeof(dt), &ds);
+            dl = strlen(dt) + 1;
+            if (!isdir) {
+                fmt_size(sz, sizeof(sz), ed->ed_Size);
+                sl = strlen(sz) + 1;
+            }
+            if (ed->ed_Comment && ed->ed_Comment[0])
+                cl = strlen((char *)ed->ed_Comment) + 1;
+            if (!(e = AllocPooled(l->pool, sizeof(ZEntry) + nl + sl + dl + cl))) {
+                err = ERROR_NO_FREE_STORE;
+                break;
+            }
             memset(e, 0, sizeof(*e));
-            e->name = pool_strdup(l->pool, ed->ed_Name);
-            e->comment = (ed->ed_Comment && ed->ed_Comment[0])
-                         ? pool_strdup(l->pool, ed->ed_Comment) : NULL;
+            s = (char *)(e + 1);
+            e->name = (STRPTR)memcpy(s, ed->ed_Name, nl);
+            s += nl;
+            e->datetxt = (STRPTR)memcpy(s, dt, dl);
+            s += dl;
+            e->sizetxt = isdir ? (STRPTR)"" : (STRPTR)memcpy(s, sz, sl);
+            s += sl;
+            if (cl)
+                e->comment = (STRPTR)memcpy(s, ed->ed_Comment, cl);
+            e->date = ds;
             e->dtype = ed->ed_Type;
             e->prot = ed->ed_Prot;
             e->size = ed->ed_Type > 0 ? 0 : ed->ed_Size;
-            e->date.ds_Days = ed->ed_Days;
-            e->date.ds_Minute = ed->ed_Mins;
-            e->date.ds_Tick = ed->ed_Ticks;
             if (e->dtype == ST_SOFTLINK || e->dtype == ST_LINKDIR || e->dtype == ST_LINKFILE)
                 e->flags |= ZEF_LINK;
-            if (!e->name) { err = ERROR_NO_FREE_STORE; break; }
             e->kind = kind_from_name(e->name, e->dtype, e->prot);
-            if (e->dtype > 0) {
-                e->sizetxt = (STRPTR)"";
+            if (isdir)
                 l->ndirs++;
-            } else {
-                fmt_size(tmp, sizeof(tmp), e->size);
-                e->sizetxt = pool_strdup(l->pool, tmp);
+            else {
                 l->nfiles++;
                 if (l->totalsize + e->size >= l->totalsize)
                     l->totalsize += e->size;
             }
-            fmt_date(tmp, sizeof(tmp), &e->date);
-            e->datetxt = pool_strdup(l->pool, tmp);
-            if (!e->name || !e->datetxt || !e->sizetxt || !listing_add(l, e)) {
+            if (!listing_add(l, e)) {
                 err = ERROR_NO_FREE_STORE;
                 break;
             }

@@ -29,34 +29,76 @@ LONG xstrlcpy(char *d, const char *s, LONG n)
 }
 
 /* "512 B", "12.3 KB", "4.0 MB", "1.2 GB" */
+/* a number in decimal (at least "wid" digits), without printf: these two
+ * run for every file of a folder */
+static char *put_num(char *s, ULONG n, int wid)
+{
+    char t[12];
+    int i = 0;
+    do {
+        if (n < 65536) {                /* one DIVU.W, not a 32 bit division */
+            UWORD v = n, q = v / 10;
+            t[i++] = '0' + (v - q * 10);
+            n = q;
+        } else {
+            ULONG q = n / 10;
+            t[i++] = '0' + (n - q * 10);
+            n = q;
+        }
+    } while (n);
+    while (i < wid)
+        t[i++] = '0';
+    while (i)
+        *s++ = t[--i];
+    return s;
+}
+
 void fmt_size(char *buf, ULONG len, ULONG b)
 {
-    if (b < 1024)
-        snprintf(buf, len, "%u B", b);
-    else if (b < 1024UL * 1024UL)
-        snprintf(buf, len, "%u.%u KB", b >> 10, ((b & 1023) * 10) >> 10);
-    else if (b < 1024UL * 1024UL * 1024UL)
-        snprintf(buf, len, "%u.%u MB", b >> 20, (((b >> 10) & 1023) * 10) >> 10);
-    else
-        snprintf(buf, len, "%u.%u GB", b >> 30, (((b >> 20) & 1023) * 10) >> 10);
+    char t[24], *s;
+    int sh = b < 1024UL ? 0 : b < 1024UL * 1024UL ? 10 : b < 1024UL * 1024UL * 1024UL ? 20 : 30;
+    s = put_num(t, b >> sh, 1);
+    if (sh) {
+        *s++ = '.';
+        *s++ = '0' + ((((b >> (sh - 10)) & 1023) * 10) >> 10);
+    }
+    *s++ = ' ';
+    if (sh)
+        *s++ = sh == 10 ? 'K' : sh == 20 ? 'M' : 'G';
+    *s++ = 'B';
+    *s = 0;
+    xstrlcpy(buf, t, len);
 }
 
 /* "Today 14:03", "Yesterday 09:12", "2026-12-01 18:44" */
 void fmt_date(char *buf, ULONG len, const struct DateStamp *ds)
 {
-    struct ClockData cd;
     struct DateStamp now;
-    ULONG secs = ds->ds_Days * 86400UL + ds->ds_Minute * 60UL + ds->ds_Tick / TICKS_PER_SECOND;
+    char t[32], *s = t;
+    UWORD min = (ULONG)ds->ds_Minute < 1440 ? ds->ds_Minute : 0;
 
     DateStamp(&now);
-    Amiga2Date(secs, &cd);
-    if (ds->ds_Days == now.ds_Days)
-        snprintf(buf, len, "Today %02u:%02u", cd.hour, cd.min);
-    else if (ds->ds_Days + 1 == now.ds_Days)
-        snprintf(buf, len, "Yesterday %02u:%02u", cd.hour, cd.min);
-    else
-        snprintf(buf, len, "%04u-%02u-%02u %02u:%02u",
-                 cd.year, cd.month, cd.mday, cd.hour, cd.min);
+    if (ds->ds_Days == now.ds_Days) {
+        strcpy(t, "Today ");
+        s += 6;
+    } else if (ds->ds_Days + 1 == now.ds_Days) {
+        strcpy(t, "Yesterday ");
+        s += 10;
+    } else {
+        struct ClockData cd;
+        Amiga2Date((ULONG)ds->ds_Days * 86400UL, &cd);
+        s = put_num(s, cd.year, 4);
+        *s++ = '-';
+        s = put_num(s, cd.month, 2);
+        *s++ = '-';
+        s = put_num(s, cd.mday, 2);
+        *s++ = ' ';
+    }
+    s = put_num(s, min / 60, 2);
+    *s++ = ':';
+    s = put_num(s, min % 60, 2);
+    *s = 0;
+    xstrlcpy(buf, t, len);
 }
 
 /* ------------------------------------------------------------------ */
@@ -81,6 +123,12 @@ int natcmp(const char *a, const char *b)
 
     for (;;) {
         UBYTE c = *p, d = *q;
+        if (c == d && (c < '0' || c > '9')) {
+            if (!c)
+                return 0;
+            p++; q++;
+            continue;
+        }
         if (c >= '0' && c <= '9' && d >= '0' && d <= '9') {
             /* compare whole numbers: skip zeros, longer run wins */
             const UBYTE *s1, *s2;

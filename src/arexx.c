@@ -103,8 +103,14 @@ RXF(rx_cmd)
 {
     ULONG c = cmd_from_name((STRPTR)ac->ac_ArgList[0]);
     if (!c) { ac->ac_RC = 10; return; }
-    if (!need_window(ac))
-        return;
+    switch (c) {                        /* these do without a window */
+    case CMD_NEWWINDOW: case CMD_QUIT: case CMD_ABOUT: case CMD_HELP: case CMD_REQS:
+    case CMD_EDITOPENWITH: case CMD_WALLPAPER: case CMD_THEMES: case CMD_INSTALLTHEME: case CMD_ABORT:
+        break;
+    default:
+        if (!need_window(ac))
+            return;
+    }
     if (!gui_command(c))
         zquit_request = TRUE;
     ac->ac_RC = 0;

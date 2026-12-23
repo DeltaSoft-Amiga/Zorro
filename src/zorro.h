@@ -61,7 +61,7 @@ typedef struct ZEntry {
     ULONG  prot;
     UBYTE  kind;
     UBYTE  flags;
-    UWORD  sortkey;             /* reserved */
+    UWORD  retyped;             /* kind found since the Type column was drawn */
     struct Node *lbnode;        /* listbrowser node (list view) */
     struct DiskObject *icon;    /* its .info, loaded by the icon view */
     STRPTR target;              /* full path, in virtual views (Devices, Desktop) */
@@ -143,6 +143,8 @@ typedef struct Pane {
     ULONG    dirty_since;       /* ticks */
     /* lazy kind detection progress */
     ULONG    sniffpos;
+    ULONG    typepos;                  /* the Type column is right up to here */
+    ULONG    typetime;                 /* when it was drawn */
     LONG     cursor, anchor;    /* keyboard cursor and shift-select anchor (row) */
     /* inside an archive: path is "<archive>/<inner>" for display */
     struct ZArc *arc;
@@ -248,7 +250,6 @@ BOOL zpicture_ok(const char *path);     /* preview.c: a DataTypes picture */
 void prefs_load(void);
 void prefs_save(void);
 void gui_save_state(void);
-void gui_apply_prefs(void);
 extern struct MsgPort *znotifyport;
 extern ULONG   zticks;          /* 100 ms ticks since start */
 ULONG  zmillis(void);           /* a millisecond clock (timer.device) */
