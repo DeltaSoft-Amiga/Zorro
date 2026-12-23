@@ -373,12 +373,12 @@ Tool types (or Shell arguments):
   TEMP=C|F                 Celsius or Fahrenheit
   AUTOHIDE=YES             hide at the edge until the pointer comes
   WIDTH=100                width in pixels
-  CPU=NO                   no CPU meter (see below)
+  CPU=NO                   no CPU meter
   NET=NO, DISKS=NO         leave those out
   NETUP="command"          Network Online, %i = the interface
   NETDOWN="command"        Network Offline
 
-The CPU meter counts in a task at the lowest priority, as Amiga CPU meters do, so the processor never rests. On a real Amiga or a PiStorm that costs nothing, but an emulator set to sleep when the Amiga is idle (FS-UAE cpu_idle) then works harder; use CPU=NO there if that matters.
+The CPU meter looks about 140 times a second whether a program is running, and shows the part of the looks that found one. The processor can rest in between, so an emulator set to sleep when the Amiga is idle (FS-UAE cpu_idle) does sleep. A number can be off by a few percent.
 @endnode
 
 @node Commands "Shell commands"
@@ -453,8 +453,10 @@ With a wireless card (wifipi.device on a PiStorm, prism2.device and others) Scan
   Apply  saves and sets the interface up now: a running one gets its
          new address at once; DHCP asks the router, and if no answer
          comes the old address is put back
-  Test   reaches aminet.net, which needs the name lookup (DNS) and the
-         way out (gateway) to work
+  Test   finds aminet.net (DNS), connects to it and waits for its
+         answer, 10 seconds at most for each; when a step fails it says
+         what to check. It is no ping: many networks stop those. The
+         same from a Shell: ZorroNet TEST
 
 A new device or unit for a running interface is used after a restart.
 
@@ -466,6 +468,8 @@ ZorroNet changes only the lines it sets (device, unit, address, netmask, configu
 @{b}History@{ub}
 
 next (not released yet)
+  - ZorroMeter 0.9: the CPU meter no longer keeps the processor busy: with
+    FS-UAE a whole core of the PC was at 100%, and the number was wrong
   - fixed: Zorro could hang with 100% CPU when a program added or removed
     its icon or Tools menu item while a menu was open (seen with
     Desktop > Network... soon after the start)

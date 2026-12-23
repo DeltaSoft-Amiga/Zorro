@@ -45,13 +45,19 @@
 #include <proto/listbrowser.h>
 #include <proto/label.h>
 #include <proto/bsdsocket.h>
+#include <sys/types.h>
+#include <sys/time.h>
+#include <sys/socket.h>
+#include <sys/ioctl.h>
+#include <netinet/in.h>
+#include <netdb.h>
 #include <reaction/reaction_macros.h>
 #include <clib/alib_protos.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-static const char ver[] __attribute__((used)) = "$VER: ZorroNet 0.1 (23.12.2026)";
+static const char ver[] __attribute__((used)) = "$VER: ZorroNet 0.2 (23.12.2026)";
 
 /* ReAction and the buffers here need more than the 4 KB of a plain
  * "Run": libnix's swapstack moves us to a bigger stack (without it the
@@ -1365,20 +1371,127 @@ static void do_apply(void)
                                      : "The interface did not start. Are the device\nand the unit right?");
 }
 
+/* Test: the same program, started as "ZorroNet TEST" in a window of its
+ * own, so that a slow answer does not hold this one */
 static void do_test(void)
 {
-    char host[40], cmd[200];
-    BPTR con;
-    if (cur >= 0 && ifs[cur].mode == MODE_MANUAL)
-        get_str(G_GW, gateway, sizeof(gateway));
-    strcpy(host, "aminet.net");
-    snprintf(cmd, sizeof(cmd), "ping -c 3 %s", host);
-    con = Open((STRPTR)"CON:40/60/560/180/ZorroNet - Test/AUTO/CLOSE/WAIT", MODE_NEWFILE);
-    if (!con)
+    char cmd[300];
+    BPTR con, l = Lock((STRPTR)"PROGDIR:ZorroNet", SHARED_LOCK);
+    BOOL ok;
+    cmd[0] = '"';
+    ok = l && NameFromLock(l, (STRPTR)cmd + 1, sizeof(cmd) - 10);
+    if (l)
+        UnLock(l);
+    if (!ok) {
+        status("The test could not be started.");
         return;
-    FPrintf(con, (STRPTR)"Reaching %s (name lookup and the Internet)...\n", (ULONG)host);
-    if (SystemTags((STRPTR)cmd, SYS_Input, 0, SYS_Output, con, SYS_Asynch, TRUE, NP_StackSize, 16384, TAG_DONE) == -1)
+    }
+    strcat(cmd, "\" TEST");
+    if (!(con = Open((STRPTR)"CON:40/60/560/180/ZorroNet - Test/AUTO/CLOSE/WAIT", MODE_NEWFILE)))
+        return;
+    if (SystemTags((STRPTR)cmd, SYS_Input, con, SYS_Output, 0, SYS_Asynch, TRUE, NP_StackSize, 16384, TAG_DONE) == -1)
         Close(con);
+}
+
+#define TESTHOST "aminet.net"
+#define TESTSECS 10
+
+/* wait for a socket: 1 ready, 0 too long, -1 Ctrl+C */
+static int sock_wait(LONG s, BOOL wr)
+{
+    fd_set f;
+    struct timeval tv;
+    ULONG sigs = SIGBREAKF_CTRL_C;
+    LONG n;
+    FD_ZERO(&f);
+    FD_SET(s, &f);
+    tv.tv_sec = TESTSECS;
+    tv.tv_usec = 0;
+    n = WaitSelect(s + 1, wr ? NULL : &f, wr ? &f : NULL, NULL, (APTR)&tv, &sigs);
+    return (sigs & SIGBREAKF_CTRL_C) ? -1 : n > 0;
+}
+
+/* a TCP connection, or -1; refused: somebody did answer "no" */
+static LONG test_connect(ULONG ip, UWORD port, BOOL *refused)
+{
+    struct sockaddr_in a;
+    LONG s = socket(AF_INET, SOCK_STREAM, 0), on = 1, e = 0;
+    socklen_t el = sizeof(e);
+    *refused = FALSE;
+    if (s < 0)
+        return -1;
+    memset(&a, 0, sizeof(a));
+    a.sin_len = sizeof(a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(port);
+    a.sin_addr.s_addr = ip;
+    IoctlSocket(s, FIONBIO, (APTR)&on);
+    if (connect(s, (struct sockaddr *)&a, sizeof(a)) == 0)
+        return s;
+    e = Errno();
+    if (e == 36 /* EINPROGRESS */ && sock_wait(s, TRUE) > 0 &&
+        getsockopt(s, SOL_SOCKET, SO_ERROR, (APTR)&e, &el) == 0 && e == 0)
+        return s;
+    *refused = e == 61;         /* ECONNREFUSED */
+    CloseSocket(s);
+    return -1;
+}
+
+/* a real connection, not a ping: many networks, and FS-UAE on most
+ * Linux systems, do not let a ping through */
+static int net_test(void)
+{
+    struct hostent *h;
+    char b[200], ipt[16];
+    ULONG ip;
+    LONG s, n;
+    BOOL refused;
+    static const char ask[] = "HEAD / HTTP/1.0\r\nHost: " TESTHOST "\r\n\r\n";
+
+    if (!(SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 4))) {
+        PutStr((STRPTR)"No network is running (bsdsocket.library did not open).\n");
+        return RETURN_FAIL;
+    }
+    PutStr((STRPTR)"1. The address of " TESTHOST " (DNS)... ");
+    Flush(Output());
+    h = gethostbyname((STRPTR)TESTHOST);
+    if (!h || !h->h_addr_list[0]) {
+        PutStr((STRPTR)"not found\n2. The way out, without names (1.1.1.1)... ");
+        Flush(Output());
+        s = test_connect(0x01010101, 53, &refused);
+        if (s >= 0)
+            CloseSocket(s);
+        PutStr((STRPTR)(s >= 0 || refused ?
+               "works\n\nThe Internet is there, but names are not found:\ncheck the DNS servers.\n" :
+               "no answer\n\nNo way out to the Internet: check the interface, the\ngateway and the cable or Wi-Fi.\n"));
+        CloseLibrary(SocketBase);
+        return RETURN_WARN;
+    }
+    memcpy(&ip, h->h_addr_list[0], 4);
+    ip_text(ip, ipt, sizeof(ipt));
+    snprintf(b, sizeof(b), "%s\n2. A connection to it... ", ipt);
+    PutStr((STRPTR)b);
+    Flush(Output());
+    if ((s = test_connect(ip, 80, &refused)) < 0) {
+        PutStr((STRPTR)(refused ?
+               "refused\n\nThe network works, but " TESTHOST " takes no\nconnections now.\n" :
+               "no answer\n\nNames are found, but the connection does not get out:\ncheck the gateway. Or " TESTHOST " is down now.\n"));
+        CloseLibrary(SocketBase);
+        return RETURN_WARN;
+    }
+    PutStr((STRPTR)"open\n3. Its answer... ");
+    Flush(Output());
+    n = -1;
+    if (send(s, (APTR)ask, sizeof(ask) - 1, 0) > 0 && sock_wait(s, FALSE) > 0)
+        n = recv(s, (APTR)b, sizeof(b) - 1, 0);
+    CloseSocket(s);
+    CloseLibrary(SocketBase);
+    if (n < 5 || strncmp(b, "HTTP/", 5)) {
+        PutStr((STRPTR)"none\n\nThe connection opened, but no answer came.\n");
+        return RETURN_WARN;
+    }
+    PutStr((STRPTR)"received\n\nThe Internet works.\n");
+    return RETURN_OK;
 }
 
 static void do_new(void)
@@ -1471,12 +1584,15 @@ static void drop_port(void)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     struct Screen *scr;
     ULONG sigmask, sig;
     BOOL done = FALSE;
     int tick = 0;
+
+    if (argc == 2 && !Stricmp((STRPTR)argv[1], (STRPTR)"TEST"))
+        return net_test();
 
     /* one ZorroNet: a second start brings the first to the front */
     {
