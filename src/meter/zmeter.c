@@ -9,10 +9,10 @@
  * pointer comes to it. Without the Zorro desktop, a small window.
  * The meters are drawn as bars, gauges or graphs (menu, or STYLE=).
  *
- * CPU: a task at the lowest priority counts while nothing else runs; the
- * load is what is missing from the most it can count (measured at the
- * start). Like every Amiga CPU meter it keeps the CPU from sleeping, so
- * an emulator set to idle (FS-UAE cpu_idle) works harder: CPU=NO.
+ * CPU: a software interrupt looks some 140 times a second, at uneven
+ * times, whether a task is running or all of them wait; the load is the
+ * part of the looks that found one. The CPU still sleeps in between, so
+ * a laptop with an emulator set to idle (FS-UAE cpu_idle) stays cool.
  *
  * Network: any bsdsocket.library stack. With Roadshow each interface
  * shows its address, state and traffic, whatever the card (A2065,
@@ -68,7 +68,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VERSION "0.8"
+#define VERSION "0.9"
 #ifdef ZDEBUG
 static void tr(const char *m)
 {
@@ -277,10 +277,11 @@ static BOOL widget;
 static WORD fh, fb;             /* font height, baseline */
 
 /* CPU */
-static volatile ULONG idlecount;
-static volatile BOOL idlerun;
-static struct Task *idletask;
-static ULONG idlemax;           /* counts per second with nothing else running */
+static struct timerequest *cpureq;      /* not NULL: the CPU is watched */
+static struct MsgPort cpuport;          /* PA_SOFTINT: replies call cpu_look */
+static struct Interrupt cpuint;
+static volatile ULONG cpulooks, cpubusy;
+static volatile BOOL cpurun, cpustopped;
 static struct Hist hcpu, hchip, hfast;
 static int cpuload = -1;
 
@@ -322,87 +323,92 @@ static void fmt_rate(char *b, ULONG len, ULONG bps)
 }
 
 /* ------------------------------------------------------------------ */
-/* CPU: the idle counter                                               */
+/* CPU: looks at what runs, from a software interrupt                  */
 
-#define COUNT_CHUNK 256
-
-static void idle_entry(void)
+static void cpu_next(void)
 {
-    while (idlerun) {
-        int i;
-        for (i = 0; i < COUNT_CHUNK; i++)
-            idlecount++;
-    }
-    Forbid();
-    idletask = NULL;            /* we are done; Forbid() until we exit */
+    static ULONG rnd = 12345;
+    /* uneven steps of 5 to 9 ms: tasks that wake with the vertical blank
+     * or with a timer are not always seen, or always missed */
+    rnd = rnd * 1103515245 + 12345;
+    cpureq->tr_node.io_Command = TR_ADDREQUEST;
+    cpureq->tr_time.tv_secs = 0;
+    cpureq->tr_time.tv_micro = 5000 + ((rnd >> 16) & 4095);
+    BeginIO((struct IORequest *)cpureq);
 }
 
-/* the most the loop counts in a second, measured with everything else
- * held for 60 ms */
-static void calibrate(void)
+/* the timer request came back. While every task waits, exec leaves
+ * ThisTask at the last one that ran, but its state is no longer TS_RUN.
+ * A task at -127 or less only fills the idle time (other CPU meters). */
+static void cpu_look(void)
 {
-    struct EClockVal t0, t1;
-    ULONG efreq, ticks, n = 0;
-    efreq = ReadEClock(&t0);
-    ticks = efreq * 60 / 1000;
-    Forbid();
-    ReadEClock(&t0);
-    for (;;) {
-        int i;
-        for (i = 0; i < COUNT_CHUNK; i++)
-            idlecount++;
-        n += COUNT_CHUNK;
-        ReadEClock(&t1);
-        if (t1.ev_lo - t0.ev_lo >= ticks)
-            break;
-    }
-    Permit();
-    idlemax = (ULONG)((double)n * efreq / (double)(t1.ev_lo - t0.ev_lo));
-    /* the real loop has no ReadEClock in it: a little faster */
-    idlemax += idlemax / 20;
+    struct Task *t;
+    if (!GetMsg(&cpuport))
+        return;
+    t = SysBase->ThisTask;
+    cpulooks++;
+    if (t && t->tc_State == TS_RUN && t->tc_Node.ln_Pri > -127)
+        cpubusy++;
+    if (cpurun)
+        cpu_next();
+    else
+        cpustopped = TRUE;
 }
 
 static BOOL cpu_start(void)
 {
-    calibrate();
-    idlerun = TRUE;
-    idlecount = 0;
-    idletask = (struct Task *)CreateNewProcTags(NP_Entry, (ULONG)idle_entry,
-                                                NP_Name, (ULONG)"ZorroMeter idle",
-                                                NP_Priority, -128,
-                                                NP_StackSize, 4096, TAG_DONE);
-    return idletask != NULL;
+    if (cpureq)
+        return TRUE;
+    cpuint.is_Node.ln_Type = NT_INTERRUPT;
+    cpuint.is_Node.ln_Pri = 0;
+    cpuint.is_Node.ln_Name = (char *)"ZorroMeter CPU";
+    cpuint.is_Data = NULL;
+    cpuint.is_Code = (void (*)())cpu_look;
+    memset(&cpuport, 0, sizeof(cpuport));
+    cpuport.mp_Node.ln_Type = NT_MSGPORT;
+    cpuport.mp_Flags = PA_SOFTINT;
+    cpuport.mp_SigTask = (APTR)&cpuint;
+    NewList(&cpuport.mp_MsgList);
+    if (!(cpureq = (struct timerequest *)CreateIORequest(&cpuport, sizeof(struct timerequest))))
+        return FALSE;
+    if (OpenDevice((STRPTR)TIMERNAME, UNIT_MICROHZ, (struct IORequest *)cpureq, 0)) {
+        DeleteIORequest((struct IORequest *)cpureq);
+        cpureq = NULL;
+        return FALSE;
+    }
+    cpulooks = cpubusy = 0;
+    cpustopped = FALSE;
+    cpurun = TRUE;
+    cpu_next();
+    return TRUE;
 }
 
 static void cpu_stop(void)
 {
-    if (!idletask)
+    if (!cpureq)
         return;
-    idlerun = FALSE;
-    Forbid();
-    if (idletask)
-        SetTaskPri(idletask, 0);    /* let it see that and end */
-    Permit();
-    while (idletask)
+    cpurun = FALSE;
+    while (!cpustopped)         /* the last request comes within 10 ms */
         Delay(1);
+    CloseDevice((struct IORequest *)cpureq);
+    DeleteIORequest((struct IORequest *)cpureq);
+    cpureq = NULL;
+    cpuload = -1;
 }
 
-/* per second (dt in microseconds since the last call) */
-static void cpu_sample(ULONG dt)
+/* once a second */
+static void cpu_sample(void)
 {
-    ULONG c = idlecount, per;
-    int load;
-    idlecount = 0;
-    if (!dt)
+    ULONG n, b;
+    Disable();
+    n = cpulooks;
+    b = cpubusy;
+    cpulooks = cpubusy = 0;
+    Enable();
+    if (!n)
         return;
-    per = (ULONG)((double)c * 1000000.0 / dt);
-    if (per > idlemax)
-        idlemax = per;          /* we learn the real top */
-    load = 100 - (int)((double)per * 100.0 / idlemax + 0.5);
-    if (load < 0) load = 0;
-    if (load > 100) load = 100;
-    cpuload = load;
-    hpush(&hcpu, load);
+    cpuload = (int)((b * 100 + n / 2) / n);
+    hpush(&hcpu, cpuload);
 }
 
 /* ------------------------------------------------------------------ */
@@ -3152,9 +3158,9 @@ static BOOL alerts_msg(struct IntuiMessage *m)
 /* the meters follow the settings */
 static void s_apply(void)
 {
-    if (anyshow(IT_CPU) && !idletask)
+    if (anyshow(IT_CPU) && !cpureq)
         cpu_start();
-    else if (!anyshow(IT_CPU) && idletask)
+    else if (!anyshow(IT_CPU) && cpureq)
         cpu_stop();
     if (need(IT_DISKS) && !nvols)
         read_disks();
@@ -3855,8 +3861,8 @@ int main(int argc, char **argv)
                         check_mem(&rchip, MEMF_CHIP, "Chip");
                         check_mem(&rfast, MEMF_FAST, "Fast");
                     }
-                    if (idletask)
-                        cpu_sample(dt);
+                    if (cpureq)
+                        cpu_sample();
                     if (need(IT_WEATHER) && cfg.place[0] && !wproc &&
                         (ticks == 1 || ticks % 1200 == 0 || (!wx.ok && ticks % 120 == 0)))
                         weather_fetch();
