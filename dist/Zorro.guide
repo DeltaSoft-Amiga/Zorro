@@ -194,6 +194,7 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
   Ctrl+H                    show .info files
   Ctrl++ / Ctrl+- / Ctrl+0  larger / smaller / normal icons
   Ctrl+P                    preview panel
+  Ctrl+Shift+P              all commands: type a few letters, Return
   Ctrl+L                    edit the location (typing replaces it)
   Ctrl+K                    connect to a server
   F5 or Ctrl+R              reload
@@ -209,6 +210,10 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
   Ctrl+W                    close the tab (the window on its last tab)
   Alt+F4 / Ctrl+Q           close the window / quit
   Help                      this manual      F1  about
+
+@{b}All Commands@{ub}
+
+Ctrl+Shift+P (Project > All Commands...) lists every command of the menu bar with its menu and its key, your own commands too. Type part of a name, or of several words in any order ("sort da" finds Sort by: Date); the cursor keys move in the list, Return or a double click runs the command, Esc closes the window. The commands you ran from here last come first.
 
 @{b}Mouse@{ub}
 
@@ -281,7 +286,7 @@ Port: ZORRO
                       REOPENWINDOWS, WALLPAPER (the selected picture),
                       CLOSETAB, NEXTTAB, PREVTAB, FIND, OPENWITH,
                       EDITOPENWITH, TRASH, COMPARE, LARGERICONS,
-                      SMALLERICONS, NORMALICONS,
+                      SMALLERICONS, NORMALICONS, PALETTE,
                       INFO, HELP, REQUIREMENTS,
                       THEME0..THEME16, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane

@@ -154,6 +154,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Information...  Alt+Enter", 0, 0, 0, (APTR)CMD_INFO },
     {  NM_ITEM, (STRPTR)"Open Location...", (STRPTR)"L", 0, 0, (APTR)CMD_LOCATION },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"All Commands...  Ctrl+Shift+P", 0, 0, 0, (APTR)CMD_PALETTE },
     {  NM_ITEM, (STRPTR)"Edit Open With Rules...", 0, 0, 0, (APTR)CMD_EDITOPENWITH },
     {  NM_ITEM, (STRPTR)"Reopen Windows at Start", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_SESSION },
     {  NM_ITEM, (STRPTR)"Manual...  Help",    0, 0, 0, (APTR)CMD_HELP },
@@ -1825,6 +1826,17 @@ BOOL gui_command(ULONG cmd)
     case CMD_COPY_OTHER: fileops_copy_to_other(p, FALSE); break;
     case CMD_MOVE_OTHER: fileops_copy_to_other(p, TRUE); break;
     case CMD_COMPARE:    compare_window(); break;
+    case CMD_PALETTE: {
+        ULONG c;
+        /* its list is the menu bar: that has to fit the rules as they are now */
+        if (openwith_changed())
+            menus_stale = TRUE;
+        gui_menus_tick();
+        if (menus_stale)                /* a menu is still in use */
+            break;
+        c = palette_pick(G->menus);
+        return c ? gui_command(c) : TRUE;
+    }
     case CMD_ABORT:      fileops_abort(); break;
     case CMD_PREVIEW:    toggle_preview(); break;
     case CMD_EXTRACT:    fileops_extract(p); break;
@@ -1848,7 +1860,7 @@ BOOL gui_command(ULONG cmd)
             "Alt+Left/Right history, Backspace parent,\n"
             "Tab other pane, Ctrl+H icon files, Ctrl+Q quit,\n"
             "Ctrl+T new tab, Ctrl+W close tab, Ctrl+Tab next tab,\n"
-            "Ctrl+F filter and search");
+            "Ctrl+F filter and search, Ctrl+Shift+P all commands");
         break;
     }
     return TRUE;
@@ -2026,7 +2038,7 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         case 'v': return gui_command(CMD_PASTE);
         case 'n': return gui_command(shift || ramiga ? CMD_MKDIR : CMD_NEWWINDOW);
         case 'h': return gui_command(CMD_TOGGLEINFO);
-        case 'p': return gui_command(CMD_PREVIEW);
+        case 'p': return gui_command(shift ? CMD_PALETTE : CMD_PREVIEW);
         case 'l': return gui_command(CMD_LOCATION);
         case 'r': return gui_command(CMD_REFRESH);
         case 'q': return gui_command(CMD_QUIT);
