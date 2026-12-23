@@ -317,6 +317,8 @@ void   gui_themes_changed(void);
 BOOL   gui_remove_theme(const char *name, BOOL ask);
 BOOL   theme_exists(const char *name);
 BOOL   theme_remove(const char *name);
+LONG   gui_mid_x(LONG w);            /* a window of ours goes in the middle of Zorro's */
+LONG   gui_mid_y(LONG h);
 void   themes_window(void);         /* themewin.c */
 ULONG  palette_pick(struct Menu *menus);        /* palette.c: a CMD_, 0 = none */
 void   gui_menus_tick(void);

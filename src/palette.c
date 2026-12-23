@@ -261,7 +261,7 @@ ULONG palette_pick(struct Menu *menus)
     Item *v;
     ULONG cmd = 0;
     int n, k, sel = 0;
-    LONG x, y, wd, ht;
+    LONG wd, ht;
 
     if (!zscr || !menus || !ListBrowserBase)
         return 0;
@@ -273,16 +273,8 @@ ULONG palette_pick(struct Menu *menus)
     NewList(&l);
     fill(&l, v, show, k);
     snprintf(stat, sizeof(stat), "%d commands", k);
-    /* the middle of Zorro's window (window.class centres a window by its
-     * smallest size, not by the one it opens with) */
     wd = zscr->Width < 700 ? zscr->Width * 4 / 5 : 520;
     ht = zscr->Height < 340 ? zscr->Height - zscr->BarHeight - 1 : 320;
-    x = zwin ? zwin->LeftEdge + (zwin->Width - wd) / 2 : (zscr->Width - wd) / 2;
-    y = zwin ? zwin->TopEdge + (zwin->Height - ht) / 2 : (zscr->Height - ht) / 2;
-    x = x > zscr->Width - wd ? zscr->Width - wd : x;
-    y = y > zscr->Height - ht ? zscr->Height - ht : y;
-    x = x < 0 ? 0 : x;
-    y = y < zscr->BarHeight + 1 ? zscr->BarHeight + 1 : y;
     wo = WindowObject,
         WA_Title, (ULONG)"Zorro - All Commands",
         WA_PubScreen, (ULONG)zscr,
@@ -291,7 +283,7 @@ ULONG palette_pick(struct Menu *menus)
         WA_CloseGadget, TRUE,
         WA_SizeGadget, TRUE,
         WA_Activate, TRUE,
-        WA_Left, x, WA_Top, y, WA_Width, wd, WA_Height, ht,
+        WA_Left, gui_mid_x(wd), WA_Top, gui_mid_y(ht), WA_Width, wd, WA_Height, ht,
         WA_IDCMP, IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_RAWKEY | IDCMP_NEWSIZE,
         WINDOW_ParentGroup, VLayoutObject,
             LAYOUT_SpaceOuter, TRUE,

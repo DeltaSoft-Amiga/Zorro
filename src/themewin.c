@@ -72,6 +72,7 @@ void themes_window(void)
     struct List l;
     Object *wo, *lb, *status;
     struct Window *w;
+    LONG wd, ht;
     BOOL done = FALSE;
     LONG cur;
 
@@ -79,6 +80,8 @@ void themes_window(void)
         return;
     NewList(&l);
     cur = fill(&l, stat, sizeof(stat));
+    wd = zscr->Width < 400 ? zscr->Width : 340;
+    ht = zscr->Height < 300 ? zscr->Height - zscr->BarHeight - 1 : 300;
     wo = WindowObject,
         WA_Title, (ULONG)"Zorro - Icon Themes",
         WA_PubScreen, (ULONG)zscr,
@@ -87,10 +90,8 @@ void themes_window(void)
         WA_CloseGadget, TRUE,
         WA_SizeGadget, TRUE,
         WA_Activate, TRUE,
-        WA_Width, zscr->Width < 400 ? zscr->Width : 340,
-        WA_Height, zscr->Height < 300 ? zscr->Height - zscr->BarHeight - 1 : 300,
+        WA_Left, gui_mid_x(wd), WA_Top, gui_mid_y(ht), WA_Width, wd, WA_Height, ht,
         WA_IDCMP, IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_RAWKEY,
-        WINDOW_Position, WPOS_CENTERSCREEN,
         WINDOW_ParentGroup, VLayoutObject,
             LAYOUT_SpaceOuter, TRUE,
             LAYOUT_DeferLayout, TRUE,
