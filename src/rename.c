@@ -488,6 +488,7 @@ static void fill(Batch *b, struct List *l)
  * instead and leaves a mark (the code does not come through), and the
  * window's loop activates the next one. It runs in input.device: nothing but this may be done in it. */
 static volatile LONG tabbed;            /* the field Tab was pressed in */
+static volatile BOOL escaped;           /* Esc in a field, which would keep it */
 
 static ULONG tab_hook(register struct Hook *h __asm("a0"), register struct SGWork *sgw __asm("a2"),
                       register ULONG *cmd __asm("a1"))
@@ -498,6 +499,9 @@ static ULONG tab_hook(register struct Hook *h __asm("a0"), register struct SGWor
         sgw->Actions &= ~SGA_USE;
         sgw->Actions |= SGA_END;
         tabbed = (LONG)h->h_Data;
+    } else if (sgw->IEvent && sgw->IEvent->ie_Code == 0x45) {
+        sgw->Actions &= ~(SGA_USE | SGA_BEEP);
+        escaped = TRUE;
     }
     return ~0UL;
 }
@@ -516,6 +520,7 @@ BOOL rename_window(Pane *p)
     struct List l;
     Object *wo, *root, *t, *f, *rp, *st, *ex, *lb, *status, *okb;
     struct Window *w;
+    LONG wd, ht;
     BOOL ok = FALSE, done = FALSE, usable = FALSE;
     ULONG changed = 0;
 
@@ -526,6 +531,8 @@ BOOL rename_window(Pane *p)
     memset(&r, 0, sizeof(r));
     r.start = -999999;                  /* so the first look is a change */
 
+    wd = zscr->Width < 700 ? zscr->Width : 560;
+    ht = zscr->Height < 300 ? zscr->Height - zscr->BarHeight - 1 : 330;
     wo = WindowObject,
         WA_Title, (ULONG)title,
         WA_PubScreen, (ULONG)zscr,
@@ -534,10 +541,8 @@ BOOL rename_window(Pane *p)
         WA_CloseGadget, TRUE,
         WA_SizeGadget, TRUE,
         WA_Activate, TRUE,
-        WA_Width, zscr->Width < 700 ? zscr->Width : 560,
-        WA_Height, zscr->Height < 300 ? zscr->Height - zscr->BarHeight - 1 : 330,
+        WA_Left, gui_mid_x(wd), WA_Top, gui_mid_y(ht), WA_Width, wd, WA_Height, ht,
         WA_IDCMP, IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_RAWKEY | IDCMP_NEWSIZE,
-        WINDOW_Position, WPOS_CENTERSCREEN,
         WINDOW_ParentGroup, root = VLayoutObject,
             LAYOUT_SpaceOuter, TRUE,
             LAYOUT_DeferLayout, TRUE,
@@ -612,6 +617,7 @@ BOOL rename_window(Pane *p)
     gui_busy(TRUE);
     if ((w = RA_OpenWindow(wo))) {
         tabbed = 0;
+        escaped = FALSE;
         ActivateGadget((struct Gadget *)t, w, NULL);
         while (!done) {
             ULONG m;
@@ -637,7 +643,7 @@ BOOL rename_window(Pane *p)
                     break;
                 }
             }
-            if (done)
+            if (done || escaped)
                 break;
             if (tabbed) {
                 Object *next = tabbed == G_TMPL ? f : tabbed == G_FIND ? rp : t;

@@ -613,6 +613,7 @@ void compare_window(void)
     struct List l;
     Object *wo, *lb, *status, *gob, *mo[MODE_COUNT], *so, *co;
     struct Window *w;
+    LONG wd, ht;
     BOOL ok = FALSE, done = FALSE, usable = FALSE, small = zscr->Height < 300;
     ULONG shown = 0;
     int i;
@@ -635,6 +636,8 @@ void compare_window(void)
         cols[1 + i * 2].ci_Title = (STRPTR)title[i];
     }
 
+    wd = zscr->Width < 800 ? zscr->Width : 760;
+    ht = small ? zscr->Height - zscr->BarHeight - 1 : zscr->Height < 460 ? zscr->Height - 40 : 420;
     wo = WindowObject,
         WA_Title, (ULONG)"Zorro - Compare and Sync Folders",
         WA_PubScreen, (ULONG)zscr,
@@ -643,10 +646,8 @@ void compare_window(void)
         WA_CloseGadget, TRUE,
         WA_SizeGadget, TRUE,
         WA_Activate, TRUE,
-        WA_Width, zscr->Width < 800 ? zscr->Width : 760,
-        WA_Height, small ? zscr->Height - zscr->BarHeight - 1 : zscr->Height < 460 ? zscr->Height - 40 : 420,
+        WA_Left, gui_mid_x(wd), WA_Top, gui_mid_y(ht), WA_Width, wd, WA_Height, ht,
         WA_IDCMP, IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_RAWKEY | IDCMP_NEWSIZE,
-        WINDOW_Position, WPOS_CENTERSCREEN,
         WINDOW_ParentGroup, VLayoutObject,
             LAYOUT_SpaceOuter, TRUE,
             LAYOUT_DeferLayout, TRUE,

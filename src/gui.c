@@ -692,6 +692,25 @@ static void fit_columns(void)
 
 /* ------------------------------------------------------------------ */
 
+/* where a window w wide and h high goes: the middle of Zorro's window, or of
+ * the screen. (window.class centres a window by its smallest size, not by
+ * the one it opens with: too far right and down.) */
+LONG gui_mid_x(LONG w)
+{
+    LONG x = zwin ? zwin->LeftEdge + (zwin->Width - w) / 2 : (zscr->Width - w) / 2;
+    if (x > zscr->Width - w)
+        x = zscr->Width - w;
+    return x < 0 ? 0 : x;
+}
+
+LONG gui_mid_y(LONG h)
+{
+    LONG y = zwin ? zwin->TopEdge + (zwin->Height - h) / 2 : (zscr->Height - h) / 2;
+    if (y > zscr->Height - h)
+        y = zscr->Height - h;
+    return y < zscr->BarHeight + 1 ? zscr->BarHeight + 1 : y;
+}
+
 void gui_busy(BOOL on)
 {
     G->busy += on ? 1 : -1;
