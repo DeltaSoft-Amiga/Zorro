@@ -152,7 +152,7 @@ View > Icon Theme switches between the Amiga icons and icon themes made from Lin
   mkztheme.py Papirus-Dark
   mkztheme.py downloaded-theme.tar.xz
 
-The menu shows up to 16 themes. To remove one, delete its drawer in Themes.
+The menu shows the first 16 themes. View > Icon Theme > Manage... lists all of them: Use (or a double click) changes to one, Remove... deletes one, Install... adds one. If the disk is full or write protected, the theme is not installed and the themes you had stay as they were.
 
 A theme's images replace the default icons, and the icons of drawers, disks, the trashcan and documents, in the file manager (icons, list and places) and on the desktop. Programs keep the icons their authors drew.
 
@@ -281,6 +281,10 @@ Port: ZORRO
   RENAMEALL NAME/A,FIND,REPLACE,START/N
                       renames the selected files (in quotes, write ** for *)
   INSTALLTHEME FILE/A installs a .ztheme icon theme and uses it
+  USETHEME NAME/A/F   uses an installed icon theme ("Amiga Icons": none)
+  REMOVETHEME NAME/A/F
+                      deletes an installed icon theme
+  THEMES              returns the installed themes, one on each line
   WALLPAPER FILE/A    uses a picture as the wallpaper
 
 Commands work on the window used last.
@@ -373,9 +377,16 @@ The CPU meter counts in a task at the lowest priority, as Amiga CPU meters do, s
 @node History "History"
 @{b}History@{ub}
 
-next (not released yet)
+1.1 (23.12.2026)
   - Install... in View > Icon Theme: icon themes from KDE, GNOME, Cinnamon
-    and others as one .ztheme file; up to 16 themes; ARexx INSTALLTHEME
+    and others as one .ztheme file; ARexx INSTALLTHEME
+  - View > Icon Theme > Manage...: all installed themes, also past the 16
+    in the menu; use, remove or install one; ARexx USETHEME, REMOVETHEME,
+    THEMES
+  - a full or write-protected disk no longer stops the install with a
+    system requester: Zorro says what happened and nothing is left behind
+  - fixed: with more than 16 themes the menu showed any 16, not the first
+  - fixed: picking a theme in the menu did nothing (since Install...)
 
 1.0 (23.12.2026)
   - tabs in each pane: Ctrl+T, Ctrl+W, Ctrl+Tab, the middle button and

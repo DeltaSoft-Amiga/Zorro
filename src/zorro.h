@@ -14,7 +14,7 @@
 #include <intuition/classusr.h>
 
 #define ZORRO_NAME     "Zorro"
-#define ZORRO_VERSION  "1.0"
+#define ZORRO_VERSION  "1.1"
 #define ZORRO_DATE     "23.12.2026"
 
 #define ZPATH_MAX      512
@@ -295,10 +295,18 @@ void   theme_set(const char *name);
 void   theme_free(void);
 int    theme_list(char names[][32], int max);
 #define ZTHEMES 16              /* in the menu: CMD_THEME1..16 */
+#define ZTHEMES_ALL 64          /* in the Manage window; more are not listed */
 /* a .ztheme file: 0 = not one (err), 1 = new, 2 = installed already */
 int    theme_peek(const char *file, char *name, char *err, ULONG errlen);
 BOOL   theme_install(const char *file, char *err, ULONG errlen);
 BOOL   gui_install_theme(const char *file);
+void   gui_use_theme(const char *name);
+void   gui_pick_theme(void);
+void   gui_themes_changed(void);
+BOOL   gui_remove_theme(const char *name, BOOL ask);
+BOOL   theme_exists(const char *name);
+BOOL   theme_remove(const char *name);
+void   themes_window(void);         /* themewin.c */
 void   gui_menus_tick(void);
 
 /* grid.c (icon view) */

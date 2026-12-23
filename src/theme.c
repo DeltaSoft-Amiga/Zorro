@@ -187,30 +187,39 @@ void theme_set(const char *name)
     xstrlcpy(ztheme, name ? name : "", sizeof(ztheme));
 }
 
-/* the themes in PROGDIR:Themes; returns how many fit */
+/* the themes in PROGDIR:Themes in alphabetical order; returns how many fit.
+ * All are read and sorted first: the first "max" of them, not any "max" */
 int theme_list(char names[][32], int max)
 {
     static struct FileInfoBlock fib __attribute__((aligned(4)));
+    static char all[ZTHEMES_ALL][32];
     BPTR lk = Lock((STRPTR)"PROGDIR:Themes", SHARED_LOCK);
-    int n = 0;
+    int n = 0, i, j;
+    char t[32];
     if (!lk)
         return 0;
     if (Examine(lk, &fib))
-        while (n < max && ExNext(lk, &fib))
-            if (fib.fib_DirEntryType > 0 && Strnicmp(fib.fib_FileName, (STRPTR)"zorro-theme.", 12))
-                xstrlcpy(names[n++], fib.fib_FileName, 32);
-    UnLock(lk);
-    {
-        /* in alphabetical order */
-        int i, j;
-        char t[32];
-        for (i = 1; i < n; i++)
-            for (j = i; j > 0 && Stricmp((STRPTR)names[j - 1], (STRPTR)names[j]) > 0; j--) {
-                memcpy(t, names[j], 32);
-                memcpy(names[j], names[j - 1], 32);
-                memcpy(names[j - 1], t, 32);
+        while (ExNext(lk, &fib))
+            if (fib.fib_DirEntryType > 0 && Strnicmp(fib.fib_FileName, (STRPTR)"zorro-theme.", 12)) {
+                /* past ZTHEMES_ALL: keep the ones that come first */
+                if (n < ZTHEMES_ALL)
+                    xstrlcpy(all[n++], fib.fib_FileName, 32);
+                else if (Stricmp(fib.fib_FileName, (STRPTR)all[n - 1]) < 0)
+                    xstrlcpy(all[n - 1], fib.fib_FileName, 32);
+                else
+                    continue;
+                for (j = n - 1; j > 0 && Stricmp((STRPTR)all[j - 1], (STRPTR)all[j]) > 0; j--) {
+                    memcpy(t, all[j], 32);
+                    memcpy(all[j], all[j - 1], 32);
+                    memcpy(all[j - 1], t, 32);
+                }
             }
-    }
+    UnLock(lk);
+    if (n > max)
+        n = max;
+    for (i = 0; i < n; i++)
+        if (names[i] != all[i])
+            memcpy(names[i], all[i], 32);
     return n;
 }
 
@@ -369,7 +378,7 @@ static BOOL mkdir1(const char *path)
     return lk != 0;
 }
 
-BOOL theme_install(const char *file, char *err, ULONG errlen)
+static BOOL install(const char *file, char *err, ULONG errlen)
 {
     char name[32], sub[16], dir[96], lic[96];
     UBYTE nl, m[4];
@@ -437,5 +446,54 @@ BOOL theme_install(const char *file, char *err, ULONG errlen)
         snprintf(err, errlen, disk ? "The theme could not be written.\nIs the disk full or write protected?"
                                    : "The theme file is damaged or incomplete.");
     }
+    return ok;
+}
+
+/* without the system's "Volume is full" or "write protected" requesters:
+ * the install fails at once and says so itself */
+BOOL theme_install(const char *file, char *err, ULONG errlen)
+{
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR old = me->pr_WindowPtr;
+    BOOL ok;
+    me->pr_WindowPtr = (APTR)-1;
+    ok = install(file, err, errlen);
+    me->pr_WindowPtr = old;
+    return ok;
+}
+
+/* ---- taking a theme out ---- */
+
+static BOOL good_name(const char *name)
+{
+    return name && name[0] && !strchr(name, '/') && !strchr(name, ':') &&
+           Strnicmp((STRPTR)name, (STRPTR)"zorro-theme.", 12);
+}
+
+BOOL theme_exists(const char *name)
+{
+    char path[96];
+    if (!good_name(name))
+        return FALSE;
+    snprintf(path, sizeof(path), "PROGDIR:Themes/%s", name);
+    return exists(path);
+}
+
+/* the theme's drawer and its licence; the theme must not be in use */
+BOOL theme_remove(const char *name)
+{
+    char path[96];
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR old = me->pr_WindowPtr;
+    BOOL ok;
+    if (!theme_exists(name))
+        return FALSE;
+    me->pr_WindowPtr = (APTR)-1;
+    snprintf(path, sizeof(path), "PROGDIR:Themes/%s.license", name);
+    DeleteFile((STRPTR)path);
+    snprintf(path, sizeof(path), "PROGDIR:Themes/%s", name);
+    drop(path, 0);
+    ok = !exists(path);
+    me->pr_WindowPtr = old;
     return ok;
 }
