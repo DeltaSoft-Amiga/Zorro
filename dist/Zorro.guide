@@ -80,7 +80,7 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 
 @{b}Preview@{ub} (Ctrl+P) shows the details of the file under the cursor, pictures (through datatypes, scaled) and the start of text files.
 
-@{b}Tabs@{ub}: each pane can hold several folders as tabs. Ctrl+T (Project > New Tab) opens the current folder in a new tab, the middle button opens the folder under the pointer in a new tab behind the current one, and so does Open in New Tab in a folder's right-click menu. Click a tab to show it; Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+PgDn / Ctrl+PgUp) go to the next and previous tab. The gadget on a tab, Ctrl+W or Project > Close Tab close it; Ctrl+W on the last tab closes the window. The tab bar shows only while a pane has more than one tab (up to 12). Each tab keeps its own history, view and sort order; a server tab keeps its connection, so going back to it needs no new login. A tab shows its folder read afresh.
+@{b}Tabs@{ub}: each pane can hold several folders as tabs. Ctrl+T (Project > New Tab) opens the current folder in a new tab, the middle button opens the folder under the pointer in a new tab behind the current one, and so does Open in New Tab in a folder's right-click menu. Click a tab to show it; Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+PgDn / Ctrl+PgUp) go to the next and previous tab. The gadget on a tab, Ctrl+W or Project > Close Tab close it; Ctrl+W on the last tab closes the window. The tab bar shows only while a pane has more than one tab (up to 12). Each tab keeps its own history, view and sort order; a server tab keeps its connection, so going back to it needs no new login. A tab shows its folder read afresh. Drag a tab to put it in another place; drop files on a tab to copy them to its folder (Shift moves them, as elsewhere). The middle button on a tab closes it.
 
 @{b}Reopen Windows at Start@{ub} (Project menu, off at first): the open windows, their panes, tabs, views and places on the screen are there again at the next start. They are noted a few seconds after you stop changing them, so you can just switch the Amiga off. Folders on a disk that is not in, servers and archives are left out.
 
@@ -90,6 +90,7 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 
 @{b}Filter and search@{ub}: Ctrl+F (Edit > Find..., or Find... in the menu of empty pane space) shows a Filter field below the pane. While you type, only the names that contain the text stay in the list, without regard to case; with wildcards (* ? #? | and the other AmigaDOS patterns) the whole name has to match, so *.info shows only icons. The status bar counts what is shown. Esc or the X button ends the filter, and so does going to another folder.
 Search Subfolders, or Shift+Return in the field, looks for the text in the folder and all folders below it. The results fill a list while the search goes on (the nearest folders first); Zorro stays usable, and Esc stops the search and keeps what was found. Each result shows its path below the folder searched. Open them as usual; Open Containing Folder in the right-click menu shows a result in its own folder, and Parent goes back to the folder searched. F5 searches again. A search can also be typed in the location field as search://Work:?name, and it stops after 5000 results.
+"Text in files" next to it (below it in a narrow pane) finds words inside files, without regard to case: type them and press Return. The Filter field can limit it to some names, such as *.txt. Both kinds of search also work on FTP, SFTP and SMB servers and inside archives; there each file is fetched to look into it, so files over 1 MB are left out, and the status bar says how many.
 
 @{b}Open With and your own menu items@{ub}: the right-click menu of a file offers the programs that suit it (View with MultiView for pictures, Edit with TextEdit for text and so on), and Open With... (also in the Project menu) to pick any program; it starts like a Workbench program with the selected files, as if they were dropped on its icon. Afterwards Zorro offers to add that program to the menu of all files with the same extension.
 The items come from rules in ENVARC:Zorro/OpenWith, a text file that Project > Edit Open With Rules opens in TextEdit. Zorro writes a first one with examples, and reads it again when it changes. Each group starts with a section line that says what its items are for, then one "Menu text = command" line per item:
@@ -110,6 +111,10 @@ In the command, %f stands for the selected files (full paths, quoted), %n for th
   Copy to RAM = C:Copy %f RAM:
   [here]
   Make a backup = rx Work:Backup.rexx %p
+
+A name with a slash makes a sub-menu: "Pack/With LhA = ..." and "Pack/With Zip = ..." are two items below Pack. The items of the section [menu] are in the Commands menu of the menu bar; there %f stands for whatever is selected.
+
+@{b}Compare and Sync Folders@{ub} (Edit menu, or the right-click menu of a split window) lists what differs between the folders of the two panes, by size and date, with or without their subfolders; "Compare the contents too" also reads files of the same size, on drives only. An arrow shows which way each one will be copied: choose Update right, left or both (the newer file wins), or Make right like left or left like right, which also deletes what the other side does not have. Click a row to change what is done with it. Two files with the same date and different sizes are left alone by Update both. Nothing is copied or deleted before Synchronize, and deletions are asked about once more; they do not go to the Trash. One of the two folders may be on a server.
 
 @{b}Windows@{ub}: Project > New Window opens another window on the same folder; each window has its own panes, view and preview. Closing a window closes only it; Zorro ends with the last one (unless the desktop runs).
 
@@ -183,6 +188,7 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
   Ctrl+A                    select all       Esc  select none / stop job
   Ctrl+1 / Ctrl+2           list view / icon view
   Ctrl+H                    show .info files
+  Ctrl++ / Ctrl+- / Ctrl+0  larger / smaller / normal icons
   Ctrl+P                    preview panel
   Ctrl+L                    edit the location (typing replaces it)
   Ctrl+K                    connect to a server
@@ -212,13 +218,15 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
 
 The right button over a file or folder opens a menu for it: Open, Open in New Tab, New Window or Other Pane, Open with Workbench, Cut, Copy, Rename, Move to Trash, Delete, Extract Here, Compress, Leave Out and Information. A file outside the selection becomes the selection first; over a selected one the menu works on the whole selection.
 
-Over empty space in a pane: Back, Forward, Parent Folder, New Tab, Close Tab, New Folder, Paste, Select All, Reload, the view (list or icons, icon files, split), sorting, and Open Shell Here.
+Over empty space in a pane: Back, Forward, Parent Folder, New Tab, Close Tab, New Folder, Paste, Select All, Reload, the view (list or icons, icon files, split), Sort by, Compare and Sync Folders (split) and Open Shell Here.
 
 Over Places: Open, Open in New Window or Other Pane, Paste Here, Open Shell Here, Information and Format Disk (drives), and Add to Bookmarks; on a bookmark Move Up, Move Down and Remove Bookmark. Below the places: Bookmark Current Folder and Reload Places.
 
 Over a desktop icon: Open, Set as Wallpaper (pictures), Information, Snapshot, Put Away, Format Disk and Empty Trash, as they apply. Over empty desktop space: File Manager, Open Shell, Execute Command, Select All Icons, Clean Up, Snapshot All, Update, Change Wallpaper and About.
 
 Hold the button, move to an item and let go; or click and let go, then pick with either button or with the cursor keys and Return. Esc or a click elsewhere closes the menu. Over the toolbar and the screen's title bar the right button shows the menu bar as usual.
+
+Ctrl and the wheel change the size of the icons (50 to 200%, also View > Icon Size); Shift and the wheel move a list sideways.
 
 The wheel and the extra buttons need a mouse driver that sends them, as most USB and PS/2 mouse adapters, Subway, Poseidon and UAE do.
 @endnode
@@ -268,7 +276,8 @@ Port: ZORRO
                       OPENWB, TOGGLEINFO, LEAVEOUT, NEWWINDOW, NEWTAB,
                       REOPENWINDOWS, WALLPAPER (the selected picture),
                       CLOSETAB, NEXTTAB, PREVTAB, FIND, OPENWITH,
-                      EDITOPENWITH, TRASH,
+                      EDITOPENWITH, TRASH, COMPARE, LARGERICONS,
+                      SMALLERICONS, NORMALICONS,
                       INFO, HELP, REQUIREMENTS,
                       THEME0..THEME16, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
@@ -279,9 +288,17 @@ Port: ZORRO
   BUSY PANE/N         returns 1 while file types and icons still load
   ACTIVATE            brings the window to front
   FILTER TEXT,PANE/N  shows only the names that match (no text: all)
-  SEARCH NAME/A,FOLDER
+  SEARCH NAME/A,FOLDER,TEXT/K
                       searches the folder (the pane's by default) and
-                      its subfolders; BUSY is 1 while it runs
+                      its subfolders; BUSY is 1 while it runs. TEXT:
+                      inside the files that match NAME ("" for all)
+  SYNC MODE/N/A,NOSUB/S,CONTENTS/S,RUN/S
+                      compares the folders of the two panes. MODE: 0
+                      update right, 1 left, 2 both, 3 make right like
+                      left, 4 left like right. Only RUN copies and
+                      deletes, without asking. Returns how many are
+                      only left, only right, newer left, newer right,
+                      different, file against folder, same, unreadable
   SELECTED INDEX/N,PANE/N
                       returns how many are selected, or with INDEX
                       the full path of that one (from 1)
@@ -309,7 +326,9 @@ Example:
 @node Settings "Settings"
 @{b}Settings@{ub}
 
-Zorro remembers its window, the split, the view of each pane, sorting, the preview panel and the last folders in ENVARC:Zorro/Zorro.prefs. Delete that file to start afresh.
+Zorro remembers its window, the split, the view of each pane, sorting, the preview panel and the last folders in ENVARC:Zorro/Zorro.prefs. Delete that file to start afresh. Settings are written to a new file that then takes the place of the old one, so a crash or a full disk never leaves half of them.
+
+On screens with less than 350 lines, such as 640x256, lists and Places use low rows.
 
 Start options (Shell or tool types): PATH (a folder to open), SPLIT and DESKTOP. The icon theme is kept as IconTheme.
 @endnode
@@ -474,6 +493,19 @@ ZorroNet changes only the lines it sets (device, unit, address, netmask, configu
 @{b}History@{ub}
 
 next (not released yet)
+  - Compare and Sync Folders for the two panes of a split window
+  - search inside files ("Text in files"), and both searches also on
+    servers and in archives
+  - tabs: drag them to another place, drop files on them, close them with
+    the middle button
+  - sub-menus in the right-click menu, and a Commands menu in the menu bar
+    with your own commands (see Open With)
+  - Ctrl+wheel: icon size; Shift+wheel: sideways
+  - settings are saved so that a crash never leaves half a file
+  - low rows on screens like 640x256: nearly twice as many files
+  - fixed: the Amiga could freeze when a window with Places was made
+    larger or moved up at the start (Zorro asked DOS for the drives while
+    the system was drawing)
   - ZorroNet: Speed Test, and the speed of the network card in the line
     above the buttons
   - tooltips: rest the pointer on a button of the file window or on a

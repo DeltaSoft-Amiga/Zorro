@@ -69,6 +69,10 @@ static struct DiskObject *load_key(const char *key, int small)
         if (!strcmp(keys[i], key)) {
             if (!ttried[small][i]) {
                 char path[96];
+                /* a render hook may run in input.device (a window is made
+                 * larger): no disk access there, the next one loads it */
+                if (FindTask(NULL)->tc_Node.ln_Type != NT_PROCESS)
+                    return NULL;
                 ttried[small][i] = TRUE;
                 snprintf(path, sizeof(path), "PROGDIR:Themes/%s/%s%s", ztheme, small ? "16/" : "", key);
                 tobj[small][i] = GetIconTags((STRPTR)path,
@@ -98,7 +102,7 @@ const char *theme_kind_key(int kind)
 }
 
 /* the kind of drive behind a volume: "media-floppy" for DF0: ... */
-const char *theme_volume_key(const char *vol)
+static const char *volume_key(const char *vol)
 {
     struct DosList *dl;
     struct MsgPort *task = NULL;
@@ -145,6 +149,40 @@ const char *theme_volume_key(const char *vol)
     return key;
 }
 
+/* What is known already, for drawing: a render hook holds the window's
+ * layers or runs in input.device, and must not wait for the DOS list */
+#define NVOLS 32
+static struct { char name[32]; const char *key; } vols[NVOLS];
+static UWORD volnext;
+
+const char *theme_volume_known(const char *vol)
+{
+    int i;
+    for (i = 0; i < NVOLS; i++)
+        if (vols[i].key && !Stricmp((STRPTR)vols[i].name, (STRPTR)vol))
+            return vols[i].key;
+    return "drive-harddisk";
+}
+
+const char *theme_volume_key(const char *vol)
+{
+    const char *key = volume_key(vol);
+    int i;
+    if (strlen(vol) >= sizeof(vols[0].name))
+        return key;
+    for (i = 0; i < NVOLS; i++)
+        if (vols[i].key && !Stricmp((STRPTR)vols[i].name, (STRPTR)vol)) {
+            vols[i].key = key;
+            return key;
+        }
+    Forbid();
+    strcpy(vols[volnext].name, vol);
+    vols[volnext].key = key;
+    Permit();
+    volnext = (volnext + 1) % NVOLS;
+    return key;
+}
+
 /* the image to draw instead of an object's own or default icon; NULL:
  * keep that one. own is the object's .info (or NULL), vol its volume
  * name ("Work:") for disks. */
@@ -158,12 +196,12 @@ struct DiskObject *theme_for(int kind, struct DiskObject *own, const char *vol)
         if (own->do_Type == WBGARBAGE)
             return theme_icon("user-trash");
         if (own->do_Type == WBDISK && vol)
-            return theme_icon(theme_volume_key(vol));
+            return theme_icon(theme_volume_known(vol));
         if (own->do_Type == WBDRAWER)
             return theme_icon("folder");
     }
     if (kind == KIND_VOLUME && vol)
-        return theme_icon(theme_volume_key(vol));
+        return theme_icon(theme_volume_known(vol));
     if (kind == KIND_EXEC && own)
         return NULL;
     return theme_icon(kind_key(kind));

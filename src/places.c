@@ -20,6 +20,9 @@
 
 #include "zorro.h"
 #include "icons16.h"
+
+#define BM_FILE "ENVARC:Zorro/Bookmarks"
+#define PL_SPACE (zcompact ? 0 : 2)     /* between rows */
 #include "net.h"
 
 #define MAX_PLACES 48
@@ -54,14 +57,14 @@ static ULONG place_render(struct Hook *h, struct Node *node, struct LBDrawMsg *m
     GetListBrowserNodeAttrs(node, LBNA_UserData, (ULONG)&pl, TAG_DONE);
     if (pl && pl->icon >= 0) {
         WORD x = b->MinX + ((b->MaxX - b->MinX + 1) - 16) / 2;
-        WORD y = b->MinY + ((b->MaxY - b->MinY + 1) - 16) / 2;
+        WORD y = b->MinY + ((b->MaxY - b->MinY + 1) - ZICONH) / 2;
         const char *key = zi_theme_key(pl->icon);
         LONG l = strlen(pl->path);
         SetDrMd(msg->lbdm_RastPort, JAM1);
         if (ztheme[0]) {
             if ((pl->icon == ZI_DRIVE || pl->icon == ZI_FLOPPY || pl->icon == ZI_RAM) &&
                 l && pl->path[l - 1] == ':')
-                key = theme_volume_key(pl->path);
+                key = theme_volume_known(pl->path);
             else if (!strcmp(pl->path, VIRT_DESKTOP_PATH))
                 key = "user-desktop";
         }
@@ -80,6 +83,8 @@ static void add_place(const char *label, const char *path, WORD icon)
     xstrlcpy(pl->label, label, sizeof(pl->label));
     xstrlcpy(pl->path, path, sizeof(pl->path));
     pl->icon = icon;
+    if (icon == ZI_DRIVE || icon == ZI_FLOPPY || icon == ZI_RAM)
+        theme_volume_key(pl->path);     /* looked up now, for place_render */
 }
 
 static BOOL exists(const char *path)
@@ -140,7 +145,7 @@ static void collect(void)
     }
 
     /* bookmarks: one path per line in ENVARC:Zorro/Bookmarks */
-    if ((fh = Open("ENVARC:Zorro/Bookmarks", MODE_OLDFILE))) {
+    if ((fh = safe_read(BM_FILE))) {
         char line[ZPATH_MAX / 2];
         BOOL first = TRUE;
         while (FGets(fh, line, sizeof(line))) {
@@ -184,7 +189,7 @@ static void build(void)
             n = AllocListBrowserNode(2,
                     LBNA_UserData, (ULONG)pl,
                     LBNA_Column, 0, LBNCA_RenderHook, (ULONG)&phook,
-                                    LBNCA_HookHeight, 16,
+                                    LBNCA_HookHeight, ZICONH,
                     LBNA_Column, 1, LBNCA_Text, (ULONG)pl->label,
                     TAG_DONE);
         if (n)
@@ -209,7 +214,7 @@ Object *places_create(void)
         LISTBROWSER_Labels, (ULONG)&PS->pnodes,
         LISTBROWSER_ShowSelected, TRUE,
         LISTBROWSER_AutoWheel, TRUE,
-        LISTBROWSER_Spacing, 2,
+        LISTBROWSER_Spacing, PL_SPACE,
     End;
 }
 
@@ -304,7 +309,7 @@ LONG places_hit(ZWinCtx *c, WORD x, WORD y)
     fh = w->RPort->Font ? w->RPort->Font->tf_YSize : 8;
     GetAttr(LISTBROWSER_Top, (Object *)g, (ULONG *)&top);
     /* rows differ: section headers are text only, the others have a
-     * 16 pixel icon; spacing 2 */
+     * 16 pixel icon (ZICONH); spacing PL_SPACE */
     yy = g->TopEdge + 2;
     for (n = ps->pnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, row++) {
         struct Place *pl = NULL;
@@ -312,7 +317,7 @@ LONG places_hit(ZWinCtx *c, WORD x, WORD y)
         if (row < top)
             continue;
         GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&pl, TAG_DONE);
-        h = (pl && pl->icon < 0 ? fh : (fh > 16 ? fh : 16)) + 2;
+        h = (pl && pl->icon < 0 ? fh : (fh > ZICONH ? fh : ZICONH)) + PL_SPACE;
         if (y < yy + h)
             return row;
         yy += h;
@@ -363,7 +368,6 @@ int places_kind(ZWinCtx *c, LONG index, char *path, ULONG len, char *label, ULON
     return PLK_STANDARD;
 }
 
-#define BM_FILE "ENVARC:Zorro/Bookmarks"
 #define BM_MAX  64
 
 /* the bookmark lines, NULL-terminated, in one block (free with FreeVec) */
@@ -377,7 +381,7 @@ static char **bm_read(LONG *count)
     if (!(v = AllocVec(BM_MAX * sizeof(char *) + BM_MAX * (ZPATH_MAX / 2), MEMF_ANY | MEMF_CLEAR)))
         return NULL;
     buf = (char *)(v + BM_MAX);
-    if ((fh = Open((STRPTR)BM_FILE, MODE_OLDFILE))) {
+    if ((fh = safe_read(BM_FILE))) {
         while (n < BM_MAX - 1 && FGets(fh, buf, ZPATH_MAX / 2)) {
             LONG l = strlen(buf);
             while (l && (buf[l - 1] == '\n' || buf[l - 1] == '\r')) buf[--l] = 0;
@@ -394,20 +398,24 @@ static char **bm_read(LONG *count)
 
 static BOOL bm_write(char **v, LONG n)
 {
-    BPTR fh, lk;
-    LONG i;
+    BPTR lk;
+    LONG i, len = 0, k = 0;
+    char *b;
+    BOOL ok;
     if ((lk = CreateDir((STRPTR)"ENVARC:Zorro")))
         UnLock(lk);
-    if (!(fh = Open((STRPTR)BM_FILE, MODE_NEWFILE)))
+    for (i = 0; i < n; i++)
+        if (v[i])
+            len += strlen(v[i]) + 1;
+    if (!(b = AllocVec(len + 1, MEMF_ANY)))
         return FALSE;
     for (i = 0; i < n; i++)
-        if (v[i]) {
-            FPuts(fh, (STRPTR)v[i]);
-            FPutC(fh, '\n');
-        }
-    Close(fh);
+        if (v[i])
+            k += sprintf(b + k, "%s\n", v[i]);
+    ok = safe_write(BM_FILE, b, len);
+    FreeVec(b);
     places_refresh();
-    return TRUE;
+    return ok;
 }
 
 static LONG bm_find(char **v, LONG n, const char *path)

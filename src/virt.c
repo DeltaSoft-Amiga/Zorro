@@ -79,6 +79,7 @@ static void add_volume(ZListing *l, struct Vol *v)
     e->dtype = ST_ROOT;
     e->date = v->date;
     e->target = pool_strdup(l->pool, path);
+    theme_volume_key(path);             /* looked up now, for the drawing */
     snprintf(tmp, sizeof(tmp), "%sDisk.info", path);
     if (quiet_exists(tmp))
         e->flags |= ZEF_HASINFO;

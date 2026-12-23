@@ -52,7 +52,8 @@ static const char *cmd_names[CMD_COUNT] = {
     "BOOKMARK",
     "NEWTAB", "CLOSETAB", "NEXTTAB", "PREVTAB",
     "FIND", "OPENWITH", "EDITOPENWITH",
-    "REOPENWINDOWS", "WALLPAPER", "THEMES"
+    "REOPENWINDOWS", "WALLPAPER", "THEMES",
+    "LARGERICONS", "SMALLERICONS", "NORMALICONS", "COMPARE"
 };
 
 ULONG cmd_from_name(const char *name)
@@ -105,7 +106,8 @@ RXF(rx_filter)
     ac->ac_RC = 0;
 }
 
-/* SEARCH NAME/A [FOLDER]: files and folders below the folder (the pane's
+/* SEARCH NAME/A [FOLDER] [TEXT words]: files that have the words in them;
+ * without TEXT files and folders below the folder (the pane's
  * by default) whose names match */
 RXF(rx_search)
 {
@@ -120,7 +122,7 @@ RXF(rx_search)
         ac->ac_RC = 10;                 /* desktop only: no folder to search */
         return;
     }
-    search_url(url, sizeof(url), root, (STRPTR)ac->ac_ArgList[0]);
+    search_url(url, sizeof(url), root, (STRPTR)ac->ac_ArgList[0], (char *)ac->ac_ArgList[2]);
     if (!zwin) {                        /* desktop only: a window for it */
         ac->ac_RC = 10;
         if (gui_new_window(url, FALSE)) {
@@ -245,6 +247,20 @@ RXF(rx_rename)
     zrexx_quiet = FALSE;
 }
 
+/* SYNC MODE/N/A [NOSUB] [CONTENTS] [RUN]: compare the two panes' folders;
+ * RESULT = how many are only left, only right, newer left, newer right,
+ * different, file against folder, the same, not readable. RUN makes them
+ * the same: 0 update right, 1 update left, 2 both, 3 right like left, 4
+ * left like right (3 and 4 delete, and do not ask) */
+RXF(rx_sync)
+{
+    zrexx_quiet = TRUE;
+    ac->ac_RC = compare_batch(*(LONG *)ac->ac_ArgList[0], !ac->ac_ArgList[1], ac->ac_ArgList[2] != 0,
+                              ac->ac_ArgList[3] != 0, rxresult, sizeof(rxresult)) ? 0 : 10;
+    zrexx_quiet = FALSE;
+    ac->ac_Result = rxresult;
+}
+
 RXF(rx_usetheme)
 {
     char *name = (char *)ac->ac_ArgList[0];
@@ -289,13 +305,14 @@ static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"ERROR",  10, (APTR)rx_error, NULL,                    0, NULL, 0, 0, NULL },
     { (STRPTR)"BUSY",   11, (APTR)rx_busy,  (STRPTR)"PANE/N",        0, NULL, 0, 0, NULL },
     { (STRPTR)"FILTER", 12, (APTR)rx_filter, (STRPTR)"TEXT,PANE/N",  0, NULL, 0, 0, NULL },
-    { (STRPTR)"SEARCH", 13, (APTR)rx_search, (STRPTR)"NAME/A,FOLDER", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"SEARCH", 13, (APTR)rx_search, (STRPTR)"NAME/A,FOLDER,TEXT/K", 0, NULL, 0, 0, NULL },
     { (STRPTR)"SELECTED", 14, (APTR)rx_selected, (STRPTR)"INDEX/N,PANE/N", 0, NULL, 0, 0, NULL },
     { (STRPTR)"RENAMEALL", 16, (APTR)rx_rename, (STRPTR)"NAME/A,FIND,REPLACE,START/N", 0, NULL, 0, 0, NULL },
     { (STRPTR)"WALLPAPER", 15, (APTR)rx_wallpaper, (STRPTR)"FILE/A", 0, NULL, 0, 0, NULL },
     { (STRPTR)"INSTALLTHEME", 17, (APTR)rx_installtheme, (STRPTR)"FILE/A", 0, NULL, 0, 0, NULL },
     { (STRPTR)"USETHEME", 18, (APTR)rx_usetheme, (STRPTR)"NAME/A/F", 0, NULL, 0, 0, NULL },
     { (STRPTR)"REMOVETHEME", 19, (APTR)rx_removetheme, (STRPTR)"NAME/A/F", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"SYNC", 21, (APTR)rx_sync, (STRPTR)"MODE/N/A,NOSUB/S,CONTENTS/S,RUN/S", 0, NULL, 0, 0, NULL },
     { (STRPTR)"THEMES", 20, (APTR)rx_themes, NULL, 0, NULL, 0, 0, NULL },
     { NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL }
 };

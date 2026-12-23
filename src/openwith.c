@@ -10,8 +10,11 @@
  *   [here]
  *   List the folder = C:List %p
  *
+ * "Convert/To JPEG = ..." puts the item into the sub-menu Convert.
+ *
  * A section is one of: all (anything selected), files, folders, here (the
- * menu of empty space in a folder), type:<Type> (as in the Type column)
+ * menu of empty space in a folder), menu (the Commands menu of the menu
+ * bar, whatever is selected), type:<Type> (as in the Type column)
  * or an AmigaDOS pattern for the name ("*" works as "#?"). An item shows
  * when everything selected matches its section.
  *
@@ -44,12 +47,12 @@
 #define OW_ARGS   16            /* files given to a program */
 #define OW_CMDMAX 2048
 
-enum { OS_ALL, OS_FILES, OS_FOLDERS, OS_HERE, OS_TYPE, OS_PATTERN };
+enum { OS_ALL, OS_FILES, OS_FOLDERS, OS_HERE, OS_TYPE, OS_PATTERN, OS_MENU };
 
 typedef struct {
     UBYTE sect;
     char  match[64];            /* type name, or parsed pattern */
-    char  label[40];
+    char  label[64];            /* "Sub-menu/Item", or just "Item" */
     char *cmd;
 } Rule;
 
@@ -68,10 +71,11 @@ static const char default_rules[] =
 "; [section] says which items a group is for:\n"
 ";   [all] [files] [folders]   whatever is selected\n"
 ";   [here]                    the menu of empty space in a folder\n"
+";   [menu]                    the Commands menu at the top of the screen\n"
 ";   [type:Image]              a type as in the Type column (Text, Image,\n"
 ";                             Audio, Video, Archive, Program, Script ...)\n"
 ";   [#?.(lha|lzx)]            an AmigaDOS pattern for the name\n"
-"; then lines   Menu text = command\n"
+"; then lines   Menu text = command   (Sub-menu/Text = command for a sub-menu)\n"
 ";   %f  the selected files (full paths, quoted)   %n  the first name\n"
 ";   %p  the folder shown                           %%  a percent sign\n"
 "; \"WB program\" starts a Workbench program with the files, as if they\n"
@@ -93,7 +97,12 @@ static const char default_rules[] =
 "Show Version = C:Version %f FULL\n"
 "\n"
 "[here]\n"
-"List Folder = C:List %p\n";
+"List Folder = C:List %p\n"
+"\n"
+"[menu]\n"
+"Free Space = C:Info\n"
+"Show/Assigns = C:Assign\n"
+"Show/Versions = C:Version FULL\n";
 
 /* ------------------------------------------------------------------ */
 /* the rules file                                                      */
@@ -131,6 +140,7 @@ static BOOL parse_section(const char *s, UBYTE *sect, char *match, ULONG mlen)
     if (!Stricmp((STRPTR)s, (STRPTR)"files"))   { *sect = OS_FILES; return TRUE; }
     if (!Stricmp((STRPTR)s, (STRPTR)"folders")) { *sect = OS_FOLDERS; return TRUE; }
     if (!Stricmp((STRPTR)s, (STRPTR)"here"))    { *sect = OS_HERE; return TRUE; }
+    if (!Stricmp((STRPTR)s, (STRPTR)"menu"))    { *sect = OS_MENU; return TRUE; }
     if (!Strnicmp((STRPTR)s, (STRPTR)"type:", 5)) {
         *sect = OS_TYPE;
         xstrlcpy(match, trim((char *)s + 5), mlen);
@@ -152,13 +162,10 @@ static BOOL parse_section(const char *s, UBYTE *sect, char *match, ULONG mlen)
 
 static void write_default(void)
 {
-    BPTR fh, l;
+    BPTR l;
     if ((l = CreateDir((STRPTR)"ENVARC:Zorro")))
         UnLock(l);
-    if ((fh = Open((STRPTR)OW_FILE, MODE_NEWFILE))) {
-        Write(fh, (APTR)default_rules, sizeof(default_rules) - 1);
-        Close(fh);
-    }
+    safe_write(OW_FILE, default_rules, sizeof(default_rules) - 1);
 }
 
 static BOOL file_date(struct DateStamp *ds, LONG *size)
@@ -260,7 +267,7 @@ static BOOL rule_matches(Rule *r, ZEntry *e)
 /* files with full paths: not on servers or inside archives */
 static BOOL usable(Pane *p)
 {
-    return !p->rem && !p->arc && p->virt != VIRT_DEVICES;
+    return !p->rem && !p->arc && p->virt != VIRT_DEVICES && !search_foreign(p);
 }
 
 int openwith_items(Pane *p, BOOL here, const char **labels, int max)
@@ -281,7 +288,7 @@ int openwith_items(Pane *p, BOOL here, const char **labels, int max)
         if (here)
             ok = r->sect == OS_HERE;
         else {
-            ok = r->sect != OS_HERE;
+            ok = r->sect != OS_HERE && r->sect != OS_MENU;
             for (i = 0; ok && i < n; i++)
                 ok = rule_matches(r, v[i]);
         }
@@ -472,6 +479,46 @@ static BOOL run_rule(Pane *p, Rule *r, BOOL here)
         gui_message("Open With", "The command could not be started.");
     FreeVec(buf);
     return ok;
+}
+
+/* the rules of the Commands menu: the label of the ith, NULL after the last.
+ * i = 0 looks at the file again */
+const char *openwith_menu(int i, int *rule)
+{
+    int k;
+    if (i == 0)
+        load_rules();
+    for (k = 0; k < nrules; k++)
+        if (rules[k].sect == OS_MENU && i-- == 0) {
+            *rule = k;
+            return rules[k].label;
+        }
+    return NULL;
+}
+
+/* did the rules change since the menus were made? */
+BOOL openwith_changed(void)
+{
+    static struct DateStamp ds;
+    static LONG size;
+    load_rules();
+    if (!CompareDates(&ds, &ruledate) && size == rulesize)
+        return FALSE;
+    ds = ruledate;
+    size = rulesize;
+    return TRUE;
+}
+
+/* one of them was picked: with what is selected, or just the folder */
+BOOL openwith_menu_run(Pane *p, int rule)
+{
+    if (rule < 0 || rule >= nrules || rules[rule].sect != OS_MENU)
+        return FALSE;
+    if (!usable(p) || p->virt) {
+        gui_flash("Open a drive or folder for this command");
+        return FALSE;
+    }
+    return run_rule(p, &rules[rule], pane_selected_count(p) == 0);
 }
 
 BOOL openwith_run(Pane *p, int i, BOOL here)

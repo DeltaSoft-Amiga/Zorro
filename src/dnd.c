@@ -105,7 +105,7 @@ static void sweep_to(Class *cl, Object *o, struct gpInput *in, struct ZlbInst *z
     struct Window *w = in->gpi_GInfo ? in->gpi_GInfo->gi_Window : NULL;
     Pane *p = zi->pane;
     LONG fh = w && w->RPort->Font ? w->RPort->Font->tf_YSize : 8;
-    LONG th = fh + 6, rowh = (fh > 16 ? fh : 16) + 1;
+    LONG th = fh + 6, rowh = (fh > ZICONH ? fh : ZICONH) + 1;
     LONG top = 0, total = 0, vis, row, ntop, a, b, i;
     WORD y = in->gpi_Mouse.Y;
     struct Node *n;
@@ -140,6 +140,20 @@ static void sweep_to(Class *cl, Object *o, struct gpInput *in, struct ZlbInst *z
     }
     if (in->gpi_GInfo)
         redraw(o, in->gpi_GInfo);
+}
+
+/* the left edge after a notch of sideways scrolling, -1 if it stays */
+LONG dnd_list_left(Object *o, LONG d)
+{
+    struct Gadget *g = (struct Gadget *)o;
+    LONG left = 0, virt = 0, max, to;
+    GetAttr(LISTBROWSER_Left, o, (ULONG *)&left);
+    GetAttr(LISTBROWSER_VirtualWidth, o, (ULONG *)&virt);
+    max = virt - (g->Width - 24);       /* the scroller and the borders */
+    to = left + d * 40;
+    if (to > max) to = max;
+    if (to < 0) to = 0;
+    return to == left ? -1 : to;
 }
 
 static ULONG zlb_dispatch(register Class *cl __asm("a0"), register Object *o __asm("a2"),
@@ -253,6 +267,23 @@ static ULONG zlb_dispatch(register Class *cl __asm("a0"), register Object *o __a
             }
         }
         return r;
+    }
+    case GM_HANDLESCROLL: {
+        /* the wheel (Intuition V47): Shift scrolls sideways */
+        struct gpInput *in = (struct gpInput *)msg;
+        struct InputEvent *ie = in->gpi_IEvent;
+        if (ie && !(ie->ie_Code & IECODE_UP_PREFIX) && (ie->ie_Code == 0x7A || ie->ie_Code == 0x7B) &&
+            (ie->ie_Qualifier & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT))) {
+            LONG left = dnd_list_left(o, ie->ie_Code == 0x7A ? -1 : 1);
+            if (left >= 0) {
+                struct TagItem t[2] = { { LISTBROWSER_Left, (ULONG)left }, { TAG_DONE, 0 } };
+                DoSuperMethod(cl, o, OM_SET, (ULONG)t, 0);
+                if (in->gpi_GInfo)
+                    redraw(o, in->gpi_GInfo);
+            }
+            return GMR_NOREUSE;
+        }
+        break;
     }
     case GM_GOINACTIVE:
         zi = INST_DATA(cl, o);
@@ -407,7 +438,7 @@ LONG dnd_list_hit(Pane *p, WORD x, WORD y)
         return -1;
     fh = w->RPort->Font ? w->RPort->Font->tf_YSize : 8;
     th = fh + 6;                        /* see title_h() */
-    rowh = (fh > 16 ? fh : 16) + 1;     /* 16 pixel icons, spacing 1 */
+    rowh = (fh > ZICONH ? fh : ZICONH) + 1;     /* the icons, spacing 1 */
     y -= g->TopEdge + th;
     if (y < 0)
         return -1;

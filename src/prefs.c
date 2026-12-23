@@ -25,6 +25,7 @@ static void set_value(const char *k, const char *v)
     else if (!Stricmp((STRPTR)k, (STRPTR)"Preview"))      zprefs.preview = n != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"ShowIconFiles"))zprefs.showinfo = n != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"ReopenWindows"))zprefs.session = n != 0;
+    else if (!Stricmp((STRPTR)k, (STRPTR)"IconSize"))     zprefs.iconsize = n < 50 || n > 200 ? 0 : n;
     else if (!Stricmp((STRPTR)k, (STRPTR)"IconTheme"))    xstrlcpy(zprefs.theme, v, sizeof(zprefs.theme));
     else if (!Strnicmp((STRPTR)k, (STRPTR)"Pane", 4) && k[4] >= '0' && k[4] < '0' + ZPANES) {
         int i = k[4] - '0';
@@ -41,7 +42,7 @@ void prefs_load(void)
     BPTR fh;
     char line[ZPATH_MAX + 32];
     memset(&zprefs, 0, sizeof(zprefs));
-    if (!(fh = Open((STRPTR)"ENV:Zorro/Zorro.prefs", MODE_OLDFILE)))
+    if (!(fh = safe_read("ENV:Zorro/Zorro.prefs")) && !(fh = safe_read("ENVARC:Zorro/Zorro.prefs")))
         return;
     while (FGets(fh, (STRPTR)line, sizeof(line))) {
         char *eq = strchr(line, '='), *nl;
@@ -54,33 +55,42 @@ void prefs_load(void)
     Close(fh);
 }
 
-static void write_to(const char *file)
+static ULONG put(char *out, ULONG n, ULONG len, const char *key, int pane, const char *sub, LONG v)
 {
-    BPTR fh = Open((STRPTR)file, MODE_NEWFILE);
-    int i;
-    if (!fh)
-        return;
-    FPrintf(fh, (STRPTR)"# Zorro settings\n");
-    FPrintf(fh, (STRPTR)"WindowLeft=%ld\nWindowTop=%ld\nWindowWidth=%ld\nWindowHeight=%ld\n",
-            (LONG)zprefs.x, (LONG)zprefs.y, (LONG)zprefs.w, (LONG)zprefs.h);
-    FPrintf(fh, (STRPTR)"Split=%ld\nPreview=%ld\nShowIconFiles=%ld\n",
-            (LONG)zprefs.split, (LONG)zprefs.preview, (LONG)zprefs.showinfo);
-    FPrintf(fh, (STRPTR)"ReopenWindows=%ld\n", (LONG)zprefs.session);
-    FPrintf(fh, (STRPTR)"IconTheme=%s\n", (ULONG)ztheme);
-    for (i = 0; i < ZPANES; i++) {
-        FPrintf(fh, (STRPTR)"Pane%ldView=%ld\nPane%ldSort=%ld\nPane%ldReverse=%ld\n",
-                (LONG)i, (LONG)zprefs.view[i], (LONG)i, (LONG)zprefs.sort[i], (LONG)i, (LONG)zprefs.rev[i]);
-        if (zprefs.path[i][0])
-            FPrintf(fh, (STRPTR)"Pane%ldPath=%s\n", (LONG)i, (ULONG)zprefs.path[i]);
-    }
-    Close(fh);
+    if (n >= len)
+        return n;
+    if (pane >= 0)
+        return n + snprintf(out + n, len - n, "%s%d%s=%ld\n", key, pane, sub, (long)v);
+    return n + snprintf(out + n, len - n, "%s=%ld\n", key, (long)v);
 }
 
 void prefs_save(void)
 {
+    static char out[ZPANES * (ZPATH_MAX + 80) + 400];
+    ULONG n;
     BPTR l;
+    int i;
+    n = snprintf(out, sizeof(out), "# Zorro settings\nIconTheme=%s\n", ztheme);
+    n = put(out, n, sizeof(out), "WindowLeft", -1, "", zprefs.x);
+    n = put(out, n, sizeof(out), "WindowTop", -1, "", zprefs.y);
+    n = put(out, n, sizeof(out), "WindowWidth", -1, "", zprefs.w);
+    n = put(out, n, sizeof(out), "WindowHeight", -1, "", zprefs.h);
+    n = put(out, n, sizeof(out), "Split", -1, "", zprefs.split);
+    n = put(out, n, sizeof(out), "Preview", -1, "", zprefs.preview);
+    n = put(out, n, sizeof(out), "ShowIconFiles", -1, "", zprefs.showinfo);
+    n = put(out, n, sizeof(out), "ReopenWindows", -1, "", zprefs.session);
+    n = put(out, n, sizeof(out), "IconSize", -1, "", zprefs.iconsize);
+    for (i = 0; i < ZPANES; i++) {
+        n = put(out, n, sizeof(out), "Pane", i, "View", zprefs.view[i]);
+        n = put(out, n, sizeof(out), "Pane", i, "Sort", zprefs.sort[i]);
+        n = put(out, n, sizeof(out), "Pane", i, "Reverse", zprefs.rev[i]);
+        if (zprefs.path[i][0] && n < sizeof(out))
+            n += snprintf(out + n, sizeof(out) - n, "Pane%dPath=%s\n", i, zprefs.path[i]);
+    }
+    if (n >= sizeof(out))
+        return;                         /* never half a file */
     if ((l = CreateDir((STRPTR)"ENV:Zorro"))) UnLock(l);
     if ((l = CreateDir((STRPTR)"ENVARC:Zorro"))) UnLock(l);
-    write_to("ENV:Zorro/Zorro.prefs");
-    write_to("ENVARC:Zorro/Zorro.prefs");
+    safe_write("ENVARC:Zorro/Zorro.prefs", out, n);
+    plain_write("ENV:Zorro/Zorro.prefs", out, n);
 }

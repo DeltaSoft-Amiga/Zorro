@@ -61,27 +61,31 @@ int kind_icon(int kind)
     }
 }
 
+/* 16x16; on screens with few, tall lines every second line of it (ZICONH) */
 void icon_draw(struct RastPort *rp, int icon, WORD x, WORD y)
 {
     const struct ZIconRun *r;
     UWORD n;
     LONG last = -1;
+    BOOL half = zcompact;
 
     if (!ipens_ok || icon < 0 || icon >= ZI_COUNT)
         return;
     r = &zicon_runs[zicon_defs[icon].first];
     n = zicon_defs[icon].count;
-    while (n--) {
+    for (; n--; r++) {
         LONG pen = ipen[r->c];
+        WORD ry = y + (half ? r->y >> 1 : r->y);
+        if (half && !(r->y & 1) && icon < ZI_TB_BACK)   /* (the toolbar's are line drawings) */
+            continue;
         if (pen != last) {
             SetAPen(rp, pen);
             last = pen;
         }
         if (r->x0 == r->x1)
-            WritePixel(rp, x + r->x0, y + r->y);
+            WritePixel(rp, x + r->x0, ry);
         else
-            RectFill(rp, x + r->x0, y + r->y, x + r->x1, y + r->y);
-        r++;
+            RectFill(rp, x + r->x0, ry, x + r->x1, ry);
     }
 }
 
@@ -106,9 +110,10 @@ static void icon_draw_mono(struct RastPort *rp, int icon, WORD x, WORD y, LONG p
     const struct ZIconRun *r = &zicon_runs[zicon_defs[icon].first];
     UWORD n = zicon_defs[icon].count;
     SetAPen(rp, pen);
-    while (n--) {
-        RectFill(rp, x + r->x0, y + r->y, x + r->x1, y + r->y);
-        r++;
+    for (; n--; r++) {
+        WORD ry = y + (zcompact ? r->y >> 1 : r->y);
+        /* (one colour: two lines become one, none is lost) */
+        RectFill(rp, x + r->x0, ry, x + r->x1, ry);
     }
 }
 
@@ -147,7 +152,7 @@ BOOL theme_draw16(struct RastPort *rp, const char *key, WORD x, WORD y)
     struct DiskObject *dob;
     struct Rectangle r;
     WORD w, h;
-    if (!ztheme[0] || !key || !(dob = theme_icon16(key)))
+    if (!ztheme[0] || zcompact || !key || !(dob = theme_icon16(key)))
         return FALSE;
     if (!GetIconRectangle(rp, dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE))
         return FALSE;
@@ -173,10 +178,10 @@ static ULONG lb_render(struct Hook *h, struct Node *node, struct LBDrawMsg *msg)
     b = &msg->lbdm_Bounds;
     GetListBrowserNodeAttrs(node, LBNA_UserData, (ULONG)&e, TAG_DONE);
     x = b->MinX + ((b->MaxX - b->MinX + 1) - 16) / 2;
-    y = b->MinY + ((b->MaxY - b->MinY + 1) - 16) / 2;
+    y = b->MinY + ((b->MaxY - b->MinY + 1) - ZICONH) / 2;
     SetDrMd(msg->lbdm_RastPort, JAM1);
     if (ztheme[0] && e) {
-        const char *key = e->kind == KIND_VOLUME && e->target ? theme_volume_key(e->target)
+        const char *key = e->kind == KIND_VOLUME && e->target ? theme_volume_known(e->target)
                                                               : theme_kind_key(e->kind);
         if (theme_draw16(msg->lbdm_RastPort, key, x, y))
             return LBCB_OK;
@@ -205,7 +210,7 @@ static ULONG zicon_dispatch(Class *cl, Object *o, Msg msg)
             struct Image *im = (struct Image *)n;
             d->icon = GetTagData(ZIA_Icon, ZI_FILE, ((struct opSet *)msg)->ops_AttrList);
             im->Width = 16;
-            im->Height = 16;
+            im->Height = ZICONH;
         }
         return (ULONG)n;
     }
@@ -218,7 +223,7 @@ static ULONG zicon_dispatch(Class *cl, Object *o, Msg msg)
         WORD y = im->TopEdge + m->imp_Offset.Y;
         if (msg->MethodID == IM_DRAWFRAME) {
             x += (m->imp_Dimensions.Width - 16) / 2;
-            y += (m->imp_Dimensions.Height - 16) / 2;
+            y += (m->imp_Dimensions.Height - ZICONH) / 2;
         }
         SetDrMd(m->imp_RPort, JAM1);
         if (m->imp_State == IDS_DISABLED || m->imp_State == IDS_SELECTEDDISABLED ||
@@ -237,7 +242,7 @@ Object *icon_image(int icon)
     if (!zicon_class)
         return NULL;
     return NewObject(zicon_class, NULL, ZIA_Icon, icon,
-                     IA_Width, 16, IA_Height, 16, TAG_DONE);
+                     IA_Width, 16, IA_Height, ZICONH, TAG_DONE);
 }
 
 /* ------------------------------------------------------------------ */

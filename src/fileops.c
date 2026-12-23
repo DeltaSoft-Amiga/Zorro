@@ -130,6 +130,7 @@ static void job_free(ZJob *j)
 {
     if (!j) return;
     free_paths(j->src, j->nsrc);
+    free_paths(j->dsts, j->nsrc);
     FreeVec(j);
 }
 
@@ -789,15 +790,42 @@ static void worker(void)
     /* totals first, for the percentage */
     j->phase = PHASE_SCAN;
     for (i = 0; i < j->nsrc && !j->abort && j->op != OP_PACK && j->op != OP_EXTRACT; i++) {
-        scan(j, j->src[i], 0);
-        if (companion(j, i, info, sizeof(info)))
+        if (j->op == OP_SYNC && j->dsts[i])
+            xstrlcpy(j->dest, j->dsts[i], sizeof(j->dest));
+        {
+            ULONG b = j->total_bytes;
+            scan(j, j->src[i], 0);
+            if (j->op == OP_SYNC && !j->dsts[i])
+                j->total_bytes = b;         /* nothing to copy */
+        }
+        if (j->op != OP_SYNC && companion(j, i, info, sizeof(info)))
             scan(j, info, 0);
     }
     j->phase = PHASE_WORK;
 
     for (i = 0; i < j->nsrc && !j->abort; i++) {
-        BOOL hasinfo = companion(j, i, info, sizeof(info));
+        BOOL hasinfo = j->op != OP_SYNC && companion(j, i, info, sizeof(info));
         switch (j->op) {
+        case OP_SYNC: {
+            /* icons are files like the others here */
+            BOOL ok;
+            if (!j->dsts[i]) {
+                j->policy = POL_ASK;        /* protected files: ask */
+                if (url_is_remote(j->src[i])) {
+                    char rp[ZPATH_MAX];
+                    ZRemote *f = job_ftp(j, j->src[i], rp, sizeof(rp));
+                    if (f) delete_remote(j, f, rp, 0);
+                    else j->abort = TRUE;
+                } else
+                    delete_tree(j, j->src[i], 0);
+                break;
+            }
+            j->policy = POL_REPLACE_ALL;    /* that was decided in the window */
+            xstrlcpy(j->dest, j->dsts[i], sizeof(j->dest));
+            if (!remote_copy(j, j->src[i], &ok))
+                copy_tree(j, j->src[i], j->dest, 0);
+            break;
+        }
         case OP_COPY: {
             BOOL ok;
             if (remote_copy(j, j->src[i], &ok))
@@ -1113,6 +1141,17 @@ void fileops_free_paths(char **v, ULONG n)
     free_paths(v, n);
 }
 
+BOOL fileops_sync(char **src, char **dst, ULONG n)
+{
+    ZJob *j = job_new(OP_SYNC, src, n, NULL);
+    if (!j) {
+        free_paths(dst, n);
+        return FALSE;
+    }
+    j->dsts = dst;
+    return job_start(j);
+}
+
 /* copy or move the given paths into a folder (drops from the desktop) */
 void fileops_transfer(const char **paths, ULONG n, const char *dest, BOOL move)
 {
@@ -1359,7 +1398,7 @@ void fileops_mkdir(Pane *p)
 BOOL fileops_progress(char *buf, ULONG len)
 {
     ZJob *j = zjob;
-    static const char *verbs[] = { "Copying", "Moving", "Deleting", "Extracting", "Compressing" };
+    static const char *verbs[] = { "Copying", "Moving", "Deleting", "Extracting", "Compressing", "Syncing" };
     ULONG pct = 0;
     if (!j)
         return FALSE;

@@ -20,6 +20,7 @@ const char *arc_error(LONG err);
 ZArc *arc_open(const char *path, LONG *err);
 void  arc_close(ZArc *a);
 struct xadFileInfo *arc_files(ZArc *a);
+void  arc_date(struct xadFileInfo *fi, struct DateStamp *ds);
 LONG  arc_list(ZArc *a, const char *inner, ZListing *l);
 BOOL  arc_has_dir(ZArc *a, const char *inner);
 LONG  arc_extract_entry(ZArc *a, struct xadFileInfo *fi, const char *out);

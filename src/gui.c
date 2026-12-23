@@ -12,7 +12,6 @@
 #include <gadgets/listbrowser.h>
 #include <gadgets/button.h>
 #include <gadgets/string.h>
-#include <gadgets/clicktab.h>
 #include <images/bevel.h>
 #include <reaction/reaction_macros.h>
 #include <proto/exec.h>
@@ -29,7 +28,6 @@
 #include <proto/listbrowser.h>
 #include <proto/button.h>
 #include <proto/string.h>
-#include <proto/clicktab.h>
 #include <proto/input.h>
 #include <proto/scroller.h>
 #include <gadgets/scroller.h>
@@ -60,7 +58,7 @@ enum {
     GID_LB0 = 50, GID_LB1, GID_HDR0 = 60, GID_HDR1,
     GID_GRID0 = 70, GID_GRID1, GID_GSCR0 = 80, GID_GSCR1,
     GID_TAB0 = 90, GID_TAB1,
-    GID_FSTR0 = 110, GID_FSTR1, GID_FSRCH0, GID_FSRCH1, GID_FCLOSE0, GID_FCLOSE1,
+    GID_FSTR0 = 110, GID_FSTR1, GID_FSRCH0, GID_FSRCH1, GID_FCLOSE0, GID_FCLOSE1, GID_FTEXT0, GID_FTEXT1,
     GID_PLACES = 100
 };
 
@@ -96,14 +94,13 @@ struct GuiWin {
     struct MsgPort *appport;    /* iconified: the AppIcon's messages */
     WORD    zoombox[4];         /* the zoom gadget's other box: the whole screen */
     struct DiskObject *appicon;
-    struct Hook idcmphook;      /* IDCMPUPDATE: a tab's close gadget */
-    int     closepane;
-    LONG    closetab;           /* tab to close after the input, or -1 */
 };
 static struct GuiWin nogui;
 #define G ((struct GuiWin *)(zcur->gui ? zcur->gui : &nogui))
 static Pane *pane_under_mouse(void);
 static void wheel_scroll(Pane *p, LONG d);
+static void wheel_side(Pane *p, LONG d);
+static void icon_zoom(int dir);
 static void show_info(Pane *p);
 static void info_path(const char *path);
 static void add_bookmark(const char *path);
@@ -138,7 +135,7 @@ static void measure_columns(void)
             WORD l = TextLength(&rp, (STRPTR)samples[c][i], strlen(samples[c][i]));
             if (l > w) w = l;
         }
-        colsrc[2 + c].ci_Width = w + 28;
+        colsrc[2 + c].ci_Width = w + (zcompact ? 14 : 28);
     }
 }
 
@@ -172,6 +169,8 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Copy to Other Pane  Shift+F5", 0, 0, 0, (APTR)CMD_COPY_OTHER },
     {  NM_ITEM, (STRPTR)"Move to Other Pane  Shift+F6", 0, 0, 0, (APTR)CMD_MOVE_OTHER },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Compare and Sync Folders...", 0, 0, 0, (APTR)CMD_COMPARE },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Rename...  F2",      0, 0, 0, (APTR)CMD_RENAME },
     {  NM_ITEM, (STRPTR)"Move to Trash  Del", 0, 0, 0, (APTR)CMD_TRASH },
     {  NM_ITEM, (STRPTR)"Delete...  Shift+Del", 0, 0, 0, (APTR)CMD_DELETE },
@@ -202,6 +201,10 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"as List      Ctrl+1", 0, 0, 0, (APTR)CMD_VIEW_LIST },
     {  NM_ITEM, (STRPTR)"as Icons     Ctrl+2", 0, 0, 0, (APTR)CMD_VIEW_ICONS },
+    {  NM_ITEM, (STRPTR)"Icon Size",         0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"Larger   Ctrl++",   0, 0, 0, (APTR)CMD_ICONS_LARGER },
+    {   NM_SUB, (STRPTR)"Smaller  Ctrl+-",   0, 0, 0, (APTR)CMD_ICONS_SMALLER },
+    {   NM_SUB, (STRPTR)"Normal   Ctrl+0",   0, 0, 0, (APTR)CMD_ICONS_NORMAL },
     {  NM_ITEM, (STRPTR)"Icon Theme",        0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"Amiga Icons",       0, CHECKIT, 0, (APTR)CMD_THEME0 },
     {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME1 },
@@ -237,6 +240,72 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Connect to Server...", (STRPTR)"K", 0, 0, (APTR)CMD_CONNECT },
     {  NM_END,  0, 0, 0, 0, 0 }
 };
+
+#define UCMD_MAX   32           /* the user's commands in the menu bar */
+#define NEWMENUS   (sizeof(newmenu) / sizeof(newmenu[0]))
+
+/* the part of a label before the "/": "Convert/To JPEG" -> "Convert",
+ * *item: the rest. FALSE: a plain item */
+static BOOL label_split(const char *label, char *group, ULONG glen, const char **item)
+{
+    const char *s = strchr(label, '/');
+    *item = label;
+    if (!s || s == label || !s[1])
+        return FALSE;
+    xstrlcpy(group, label, (ULONG)(s - label) + 1 < glen ? (LONG)(s - label) + 1 : (LONG)glen);
+    *item = s + 1;
+    return TRUE;
+}
+
+/* the menu bar: the table above, and a Commands menu with the user's own
+ * items ([menu] in the Open With rules) */
+static struct Menu *make_menus(void)
+{
+    static struct NewMenu nm[NEWMENUS + 2 * UCMD_MAX + 4];
+    static char text[UCMD_MAX][64], group[UCMD_MAX][40];
+    struct Menu *m;
+    const char *l, *item;
+    int k = NEWMENUS - 1, i, j, rule[UCMD_MAX], n = 0;
+    BOOL ingroup[UCMD_MAX], used[UCMD_MAX];
+
+    memset(nm, 0, sizeof(nm));
+    memcpy(nm, newmenu, sizeof(newmenu));
+    while (n < UCMD_MAX && (l = openwith_menu(n, &rule[n]))) {
+        ingroup[n] = label_split(l, group[n], sizeof(group[n]), &item);
+        xstrlcpy(text[n], item, sizeof(text[n]));
+        used[n] = FALSE;
+        n++;
+    }
+#define MENU(t, l, c) do { nm[k].nm_Type = (t); nm[k].nm_Label = (STRPTR)(l); \
+                           nm[k].nm_UserData = (APTR)(c); k++; } while (0)
+    MENU(NM_TITLE, "Commands", 0);
+    for (i = 0; i < n; i++) {
+        if (used[i])
+            continue;
+        if (!ingroup[i]) {
+            MENU(NM_ITEM, text[i], CMD_USER0 + rule[i]);
+            continue;
+        }
+        /* a group: its items, wherever they are in the file */
+        MENU(NM_ITEM, group[i], 0);
+        for (j = i; j < n; j++)
+            if (ingroup[j] && !used[j] && !Stricmp((STRPTR)group[i], (STRPTR)group[j])) {
+                MENU(NM_SUB, text[j], CMD_USER0 + rule[j]);
+                used[j] = TRUE;
+            }
+    }
+    if (n)
+        MENU(NM_ITEM, NM_BARLABEL, 0);
+    MENU(NM_ITEM, "Edit Commands...", CMD_EDITOPENWITH);
+#undef MENU
+    nm[k].nm_Type = NM_END;
+    if ((m = CreateMenus(nm, GTMN_FrontPen, 0, TAG_DONE)) &&
+        !LayoutMenus(m, vi, GTMN_NewLookMenus, TRUE, TAG_DONE)) {
+        FreeMenus(m);
+        m = NULL;
+    }
+    return m;
+}
 
 /* the split items are a mutually exclusive group (items 5..7 of View) */
 static void fix_mutex(void)
@@ -331,6 +400,8 @@ static struct HintInfo hints[] = {
     { GID_PATH, -1, (STRPTR)"The folder shown; type another and press Return (Ctrl+L)", 0 },
     { GID_FSTR0, -1, (STRPTR)"Show only names with this text", 0 },
     { GID_FSTR1, -1, (STRPTR)"Show only names with this text", 0 },
+    { GID_FTEXT0, -1, (STRPTR)"Find files with these words in them (Return starts)", 0 },
+    { GID_FTEXT1, -1, (STRPTR)"Find files with these words in them (Return starts)", 0 },
     { GID_FSRCH0, -1, (STRPTR)"Look in the subfolders too", 0 },
     { GID_FSRCH1, -1, (STRPTR)"Look in the subfolders too", 0 },
     { GID_FCLOSE0, -1, (STRPTR)"Close the filter (Esc)", 0 },
@@ -436,62 +507,25 @@ static void set_header(int i)
 }
 
 /* the tab bar of a pane: only when it has more than one tab */
-static Object *tabclose;        /* the tabs' close image, shared */
-
-/* the close gadget of a tab reports through IDCMPUPDATE, not GADGETUP:
- * note it here (inside WM_HANDLEINPUT), close it after the input */
-static ULONG idcmp_hook(register struct Hook *h __asm("a0"), register Object *o __asm("a2"),
-                        register struct IntuiMessage *im __asm("a1"))
-{
-    struct GuiWin *g = (struct GuiWin *)h->h_Data;
-    if (im->Class == IDCMP_IDCMPUPDATE) {
-        struct TagItem *tags = (struct TagItem *)im->IAddress;
-        ULONG id = GetTagData(GA_ID, 0, tags);
-        struct Node *n = (struct Node *)GetTagData(CLICKTAB_NodeClosed, 0, tags);
-        if ((id == GID_TAB0 || id == GID_TAB1) && n) {
-            ULONG num = 0;
-            GetClickTabNodeAttrs(n, TNA_Number, (ULONG)&num, TAG_DONE);
-            g->closepane = id - GID_TAB0;
-            g->closetab = num;
-        }
-    }
-    return 0;
-}
-
 static Object *make_tabbar(int i)
 {
     Pane *p = &zpane[i];
-    struct List *l;
-    p->tabbar = NULL;
-    if (p->ntabs < 2)
-        return NULL;
-    l = tabs_build_list(p);
-    if (!tabclose && zdri)
-        tabclose = NewObject(NULL, (STRPTR)"sysiclass",
-                             SYSIA_Which, CLOSEIMAGE,
-                             SYSIA_Size, SYSISIZE_LOWRES,
-                             SYSIA_DrawInfo, (ULONG)zdri,
-                             TAG_DONE);
-    return p->tabbar = ClickTabObject,
-        GA_ID, GID_TAB0 + i,
-        GA_RelVerify, TRUE,
-        CLICKTAB_Labels, (ULONG)l,
-        CLICKTAB_Current, p->curtab,
-        CLICKTAB_AutoFit, TRUE,
-        tabclose ? CLICKTAB_CloseImage : TAG_IGNORE, (ULONG)tabclose,
-        CLICKTAB_ClosePlacement, PLACECLOSE_RIGHT,
-        ICA_TARGET, ICTARGET_IDCMP,
-    End;
+    return p->tabbar = p->ntabs < 2 ? NULL : tabbar_create(p, GID_TAB0 + i);
 }
 
-/* the filter bar below a pane (Ctrl+F) */
+/* the filter bar below a pane (Ctrl+F): a text for the names, and words to
+ * find inside the files. In a narrow pane it takes two rows */
 static Object *make_filterbar(int i)
 {
     Pane *p = &zpane[i];
-    p->fstr = NULL;
+    BOOL two = G->lbgw[i] && G->lbgw[i] < 480;
+    Object *names, *inside;
+    p->fstr = p->ftext = NULL;
     if (!p->fshow)
         return NULL;
-    return HLayoutObject,
+    if (!p->inside[0] && p->virt == VIRT_SEARCH)
+        search_text(p->path, p->inside, sizeof(p->inside));
+    names = HLayoutObject,
         LAYOUT_SpaceOuter, FALSE,
         LAYOUT_AddChild, p->fstr = StringObject,
             GA_ID, GID_FSTR0 + i,
@@ -503,7 +537,7 @@ static Object *make_filterbar(int i)
         LAYOUT_AddChild, ButtonObject,
             GA_ID, GID_FSRCH0 + i,
             GA_RelVerify, TRUE,
-            GA_Text, (ULONG)"Search Subfolders",
+            GA_Text, (ULONG)(two ? "Search" : "Search Subfolders"),
         End,
         CHILD_WeightedWidth, 0,
         LAYOUT_AddChild, ButtonObject,
@@ -512,6 +546,26 @@ static Object *make_filterbar(int i)
             GA_Text, (ULONG)" X ",
         End,
         CHILD_WeightedWidth, 0,
+    End;
+    inside = HLayoutObject,
+        LAYOUT_SpaceOuter, FALSE,
+        LAYOUT_AddChild, p->ftext = StringObject,
+            GA_ID, GID_FTEXT0 + i,
+            GA_RelVerify, TRUE,
+            STRINGA_MaxChars, sizeof(p->inside) - 1,
+            STRINGA_TextVal, (ULONG)p->inside,
+        End,
+        CHILD_Label, LabelObject, LABEL_Text, (ULONG)"Text in files", End,
+    End;
+    return LayoutObject,
+        LAYOUT_Orientation, two ? LAYOUT_ORIENT_VERT : LAYOUT_ORIENT_HORIZ,
+        LAYOUT_SpaceOuter, FALSE,
+        LAYOUT_AddChild, two ? names : inside,
+        CHILD_WeightedHeight, 0,
+        CHILD_WeightedWidth, two ? 100 : 40,
+        LAYOUT_AddChild, two ? inside : names,
+        CHILD_WeightedHeight, 0,
+        CHILD_WeightedWidth, two ? 100 : 60,
     End;
 }
 
@@ -566,6 +620,7 @@ static Object *make_panes(void)
         zpane[i].tabbar = NULL;
         zpane[i].tabgrp = NULL;
         zpane[i].fstr = NULL;
+        zpane[i].ftext = NULL;
     }
     if (zsplit == SPLIT_NONE)
         return G->panesgrp = VLayoutObject,
@@ -669,29 +724,10 @@ void gui_message(const char *title, const char *text)
 /* new labels or current tab in a pane's tab bar */
 static void refresh_tabbar(Pane *p)
 {
-    struct Node *n;
-    int cnt = 0;
-    ULONG cur = 0;
     if (!p->tabbar)
         return;
-    for (n = p->tablist[p->tlcur].lh_Head; n->ln_Succ; n = n->ln_Succ)
-        cnt++;
-    if (cnt != p->ntabs || tabs_labels(p)) {
-        /* new labels: a new gadget in place of the old one (see
-         * tabs_build_list) */
-        Object *old = p->tabbar, *nt;
-        if (!p->tabgrp || !(nt = make_tabbar(p->id))) {
-            rebuild_panes();
-            return;
-        }
-        SetAttrs(p->tabgrp, LAYOUT_ModifyChild, (ULONG)old, CHILD_ReplaceObject, (ULONG)nt, TAG_DONE);
-        tabs_commit(p);
-        DoMethod(zwinobj, WM_RETHINK);
-        return;
-    }
-    GetAttr(CLICKTAB_Current, p->tabbar, &cur);
-    if ((int)cur != p->curtab)
-        SetGadgetAttrs((struct Gadget *)p->tabbar, zwin, NULL, CLICKTAB_Current, p->curtab, TAG_DONE);
+    tabs_labels(p);
+    tabbar_redraw(p);
 }
 
 void gui_update_location(void)
@@ -795,15 +831,18 @@ static void rebuild_panes(void)
 {
     Object *np;
     int i;
-    for (i = 0; i < ZPANES; i++)
+    for (i = 0; i < ZPANES; i++) {
+        STRPTR t = NULL;
         pane_detach(&zpane[i]);
+        if (zpane[i].ftext) {
+            GetAttr(STRINGA_TextVal, zpane[i].ftext, (ULONG *)&t);
+            xstrlcpy(zpane[i].inside, zpane[i].fshow && t ? (char *)t : "", sizeof(zpane[i].inside));
+        }
+    }
     /* SetAttrs, not SetGadgetAttrs: nothing may render before WM_RETHINK
      * has laid the new gadgets out */
     SetAttrs(G->holder, LAYOUT_RemoveChild, (ULONG)G->panesgrp, TAG_DONE);
     np = make_panes();
-    for (i = 0; i < ZPANES; i++)
-        if (zpane[i].tabbar)
-            tabs_commit(&zpane[i]);     /* the old gadgets are gone */
     SetAttrs(G->holder, LAYOUT_AddChild, (ULONG)np, TAG_DONE);
     /* the new listbrowsers were created with their lists attached */
     DoMethod(zwinobj, WM_RETHINK);
@@ -941,9 +980,9 @@ BOOL gui_new_window(const char *path, BOOL split)
     zcur = c;
 
     fix_themes();                       /* the theme checked now */
-    if ((G->menus = CreateMenus(newmenu, GTMN_FrontPen, 0, TAG_DONE)))
-        LayoutMenus(G->menus, vi, GTMN_NewLookMenus, TRUE, TAG_DONE);
-    menus_init(G->menus);
+    openwith_changed();                 /* the menu is made from the rules as they are */
+    if ((G->menus = make_menus()))
+        menus_init(G->menus);
 
     w = zscr->Width * 3 / 4;
     h = zscr->Height * 3 / 4;
@@ -985,9 +1024,6 @@ BOOL gui_new_window(const char *path, BOOL split)
             G->zoombox[3] = fh;
         }
     }
-    G->closetab = -1;
-    G->idcmphook.h_Entry = (ULONG (*)())idcmp_hook;
-    G->idcmphook.h_Data = G;
     G->appport = CreateMsgPort();
     if (!(G->appicon = GetDiskObject((STRPTR)"PROGDIR:Zorro")))
         G->appicon = GetDefDiskObject(WBDRAWER);
@@ -1009,10 +1045,7 @@ BOOL gui_new_window(const char *path, BOOL split)
         WA_SizeBBottom, TRUE,
         WA_Zoom, (ULONG)G->zoombox,
         WA_IDCMP, IDCMP_RAWKEY | IDCMP_MENUPICK | IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE |
-                  IDCMP_ACTIVEWINDOW | IDCMP_GADGETDOWN | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE |
-                  IDCMP_IDCMPUPDATE,
-        WINDOW_IDCMPHook, (ULONG)&G->idcmphook,
-        WINDOW_IDCMPHookBits, IDCMP_IDCMPUPDATE,
+                  IDCMP_ACTIVEWINDOW | IDCMP_GADGETDOWN | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE,
         zprefs.w ? TAG_IGNORE : WINDOW_Position, WPOS_CENTERSCREEN,
         WINDOW_IconifyGadget, TRUE,
         WINDOW_IconTitle, (ULONG)"Zorro",
@@ -1215,9 +1248,7 @@ void gui_close(void)
         for (i = 0; i < ZPANES; i++)
             pane_free(&nowin.pane[i]);
     }
-    if (tabclose)
-        DisposeObject(tabclose);
-    tabclose = NULL;
+    tabbar_cleanup();
     openwith_free();
     if (ioreq.io_Device)
         CloseDevice((struct IORequest *)&ioreq);
@@ -1271,12 +1302,6 @@ BOOL gui_input(ULONG sig)
             }
             if (c->closing)
                 break;
-        }
-        if (G->closetab >= 0 && !c->closing) {
-            LONG t = G->closetab;
-            G->closetab = -1;
-            gui_set_active(G->closepane);
-            tab_close(&zpane[G->closepane], t);
         }
     }
     return gui_reap();
@@ -1388,26 +1413,29 @@ static void filter_close(Pane *p)
     gui_update_status();
 }
 
-/* the text of the filter bar searches the folder and its subfolders */
+/* the texts of the filter bar search the folder and its subfolders */
 static void filter_search(Pane *p)
 {
-    STRPTR t = NULL;
-    char url[ZPATH_MAX], root[ZPATH_MAX], pat[64];
+    STRPTR t = NULL, w = NULL;
+    char url[ZPATH_MAX], root[ZPATH_MAX], pat[64], text[64];
     if (p->fstr)
         GetAttr(STRINGA_TextVal, p->fstr, (ULONG *)&t);
-    if (!t || !t[0]) {
-        gui_flash("Type a name to search for");
+    if (p->ftext)
+        GetAttr(STRINGA_TextVal, p->ftext, (ULONG *)&w);
+    if ((!t || !t[0]) && (!w || !w[0])) {
+        gui_flash("Type a name, or words to find inside the files");
         return;
     }
     if (p->virt == VIRT_SEARCH && search_parse(p->path, root, sizeof(root), pat, sizeof(pat)))
         ;                               /* a new search in the same folder */
-    else if (p->virt || p->rem || p->arc) {
-        gui_flash("Searching works in folders on disks");
+    else if (p->virt) {
+        gui_flash("Open a drive or folder to search it");
         return;
     } else
         xstrlcpy(root, p->path, sizeof(root));
-    xstrlcpy(pat, t, sizeof(pat));
-    search_url(url, sizeof(url), root, pat);
+    xstrlcpy(pat, t ? (char *)t : "", sizeof(pat));
+    xstrlcpy(text, w ? (char *)w : "", sizeof(text));
+    search_url(url, sizeof(url), root, pat, text);
     if (p->view != VIEW_LIST) {         /* results are paths: a list shows them */
         p->view = VIEW_LIST;
         rebuild_panes();
@@ -1419,6 +1447,8 @@ static void filter_search(Pane *p)
 void gui_filter_tick(void)
 {
     int i;
+    if ((i = grid_zoom_wanted()))
+        icon_zoom(i);
     if (!zwin)
         return;
     for (i = 0; i < ZPANES; i++) {
@@ -1498,12 +1528,8 @@ void gui_menus_tick(void)
     FOR_WINDOWS(c) {
         struct Menu *old, *m;
         zcur = c;
-        if (!zwin || !(m = CreateMenus(newmenu, GTMN_FrontPen, 0, TAG_DONE)))
+        if (!zwin || !(m = make_menus()))
             continue;
-        if (!LayoutMenus(m, vi, GTMN_NewLookMenus, TRUE, TAG_DONE)) {
-            FreeMenus(m);
-            continue;
-        }
         old = G->menus;
         ClearMenuStrip(zwin);
         if (menus_picked(zwin)) {
@@ -1666,6 +1692,10 @@ BOOL gui_command(ULONG cmd)
     Pane *p = &zpane[zactive];
     Pane *o = &zpane[zactive ^ 1];
 
+    if (cmd >= CMD_USER0) {
+        openwith_menu_run(p, cmd - CMD_USER0);
+        return TRUE;
+    }
     switch (cmd) {
     case CMD_CUT: case CMD_PASTE: case CMD_DELETE: case CMD_TRASH: case CMD_RENAME: case CMD_MKDIR:
     case CMD_MOVE_OTHER:
@@ -1735,7 +1765,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_WALLPAPER: {
         ZEntry *v[1];
         char f[ZPATH_MAX];
-        if (pane_selected_entries(p, v, 1) == 1 && !p->rem && !p->arc) {
+        if (pane_selected_entries(p, v, 1) == 1 && !p->rem && !p->arc && !search_foreign(p)) {
             pane_entry_path(p, v[0], f, sizeof(f));
             wallpaper_set(f);
         }
@@ -1761,6 +1791,9 @@ BOOL gui_command(ULONG cmd)
         }
         break;
     }
+    case CMD_ICONS_LARGER:  icon_zoom(1); break;
+    case CMD_ICONS_SMALLER: icon_zoom(-1); break;
+    case CMD_ICONS_NORMAL:  icon_zoom(0); break;
     case CMD_SPLIT_TOGGLE: gui_set_split(zsplit == SPLIT_NONE ? SPLIT_VERT : SPLIT_NONE); break;
     case CMD_SPLIT_ORIENT: gui_set_split(zsplit == SPLIT_HORIZ ? SPLIT_VERT : SPLIT_HORIZ); break;
     case CMD_SORT_NAME:  pane_set_sort(p, SORT_NAME); break;
@@ -1784,6 +1817,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_MKDIR:      fileops_mkdir(p); break;
     case CMD_COPY_OTHER: fileops_copy_to_other(p, FALSE); break;
     case CMD_MOVE_OTHER: fileops_copy_to_other(p, TRUE); break;
+    case CMD_COMPARE:    compare_window(); break;
     case CMD_ABORT:      fileops_abort(); break;
     case CMD_PREVIEW:    toggle_preview(); break;
     case CMD_EXTRACT:    fileops_extract(p); break;
@@ -1868,7 +1902,7 @@ static LONG page_rows(Pane *p)
     if (p->grid)
         return grid_page(p);
     if (g && tf && g->Height > 0)
-        vis = g->Height / (tf->tf_YSize > 16 ? tf->tf_YSize + 1 : 17);
+        vis = g->Height / ((tf->tf_YSize > ZICONH ? tf->tf_YSize : ZICONH) + 1);
     return vis > 2 ? vis - 2 : 1;
 }
 
@@ -1915,10 +1949,20 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         return TRUE;
     case RAWKEY_WHEEL_UP:       /* a wheel the gadget under it did not take */
     case RAWKEY_WHEEL_DOWN:
-        wheel_scroll(pane_under_mouse(), code == RAWKEY_WHEEL_UP ? -1 : 1);
+    {
+        Pane *wp = pane_under_mouse();
+        LONG d = code == RAWKEY_WHEEL_UP ? -1 : 1;
+        if (shift)
+            wheel_side(wp, d);
+        else if (ctrl && wp && wp->grid)
+            icon_zoom(-d);
+        else
+            wheel_scroll(wp, d);
         return TRUE;
+    }
     case RAWKEY_WHEEL_LEFT:
     case RAWKEY_WHEEL_RIGHT:
+        wheel_side(pane_under_mouse(), code == RAWKEY_WHEEL_LEFT ? -1 : 1);
         return TRUE;
     case NM_BUTTON_FOURTH:      /* the mouse's back and forward buttons */
     case NM_BUTTON_FIFTH: {
@@ -1985,6 +2029,9 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         case 'k': return gui_command(CMD_CONNECT);
         case '1': return gui_command(CMD_VIEW_LIST);
         case '2': return gui_command(CMD_VIEW_ICONS);
+        case '+': case '=': return gui_command(CMD_ICONS_LARGER);
+        case '-': return gui_command(CMD_ICONS_SMALLER);
+        case '0': return gui_command(CMD_ICONS_NORMAL);
         }
         return TRUE;
     }
@@ -2015,8 +2062,12 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
 
 static void drag_end(void)
 {
-    if (G->dragsrc)
+    if (G->dragsrc) {
+        int i;
         places_highlight(-1);
+        for (i = 0; i < ZPANES; i++)
+            tabbar_target(&zpane[i], -1);
+    }
     G->dragsrc = NULL;
     if (!zwin)
         return;
@@ -2081,6 +2132,34 @@ static void wheel_scroll(Pane *p, LONG d)
     }
 }
 
+/* scroll a list sideways by d notches: Shift+wheel, or a wheel that tilts */
+static void wheel_side(Pane *p, LONG d)
+{
+    LONG left;
+    if (p && p->lb && (left = dnd_list_left(p->lb, d)) >= 0)
+        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL, LISTBROWSER_Left, left, TAG_DONE);
+}
+
+/* another size for the icons, in all windows */
+static void icon_zoom(int dir)
+{
+    ZWinCtx *cur = zcur, *c;
+    char msg[40];
+    int i;
+    if (grid_zoom(dir)) {
+        FOR_WINDOWS(c) {
+            zcur = c;
+            for (i = 0; i < ZPANES; i++)
+                if (zpane[i].grid)
+                    grid_show(&zpane[i], zpane[i].cursor);
+        }
+        zcur = cur;
+        prefs_save();
+    }
+    snprintf(msg, sizeof(msg), "Icon size: %ld%%", (long)(zprefs.iconsize ? zprefs.iconsize : 100));
+    gui_flash(msg);
+}
+
 /* the entry under the pointer in pane p, or NULL */
 static ZEntry *entry_under_mouse(Pane *p)
 {
@@ -2109,6 +2188,14 @@ static void middle_click(void)
     Pane *p = pane_under_mouse();
     ZEntry *e = p ? entry_under_mouse(p) : NULL;
     char path[ZPATH_MAX];
+    int i, k;
+    /* on a tab: close it */
+    for (i = 0; i < ZPANES; i++)
+        if ((k = tabbar_hit(&zpane[i], zwin->MouseX, zwin->MouseY)) >= 0) {
+            gui_set_active(i);
+            tab_close(&zpane[i], k);
+            return;
+        }
     if (!e || !(e->dtype > 0 || e->kind == KIND_DIR || e->kind == KIND_LINKDIR || e->kind == KIND_VOLUME))
         return;
     pane_entry_path(p, e, path, sizeof(path));
@@ -2163,7 +2250,7 @@ enum { CX_OW0 = 0x6f00, CX_OWHERE0 = 0x6f40,
        CX_PL_ADDBM, CX_PL_RMBM, CX_PL_UP, CX_PL_DOWN, CX_PL_RELOAD };
 
 #define ADD(l, k, c, f) do { if (n < CTX_MAX) { it[n].label = (l); it[n].key = (k); \
-                             it[n].cmd = (c); it[n].flags = (f); n++; } } while (0)
+                             it[n].cmd = (c); it[n].flags = (f); it[n].sub = NULL; n++; } } while (0)
 #define SEP() do { if (n && !(it[n - 1].flags & CTX_SEP)) ADD("", NULL, 0, CTX_SEP); } while (0)
 
 /* a Shell in the pane's folder (it inherits our current directory) */
@@ -2182,9 +2269,43 @@ static void open_shell(const char *path)
     UnLock(lk);
 }
 
+/* the user's items, with their sub-menus; returns the new count */
+static int add_rules(CtxItem *it, int n, ULONG base, const char **labels, int m)
+{
+    static CtxItem sub[OPENWITH_MAX];
+    static char group[OPENWITH_MAX][40];
+    const char *item[OPENWITH_MAX];
+    BOOL in[OPENWITH_MAX], used[OPENWITH_MAX];
+    int i, j, k = 0;
+    for (i = 0; i < m; i++) {
+        in[i] = label_split(labels[i], group[i], sizeof(group[i]), &item[i]);
+        used[i] = FALSE;
+    }
+    for (i = 0; i < m && n < CTX_MAX; i++) {
+        if (used[i])
+            continue;
+        if (!in[i]) {
+            ADD(item[i], NULL, base + i, 0);
+            continue;
+        }
+        ADD(group[i], NULL, 0, 0);
+        it[n - 1].sub = &sub[k];
+        it[n - 1].nsub = 0;
+        for (j = i; j < m; j++)
+            if (in[j] && !used[j] && !Stricmp((STRPTR)group[i], (STRPTR)group[j])) {
+                memset(&sub[k], 0, sizeof(sub[k]));
+                sub[k].label = item[j];
+                sub[k++].cmd = base + j;
+                it[n - 1].nsub++;
+                used[j] = TRUE;
+            }
+    }
+    return n;
+}
+
 static void context_menu(Pane *p)
 {
-    CtxItem it[CTX_MAX];
+    CtxItem it[CTX_MAX], sortit[4];
     int n = 0;
     LONG idx = -1;
     ZEntry *e = NULL;
@@ -2228,18 +2349,17 @@ static void context_menu(Pane *p)
         {
             /* Open With rules and your own items for what is selected */
             const char *ow[OPENWITH_MAX];
-            int k, m = openwith_items(p, FALSE, ow, OPENWITH_MAX);
+            int m = openwith_items(p, FALSE, ow, OPENWITH_MAX);
             if (!dir || m) {
                 SEP();
-                for (k = 0; k < m; k++)
-                    ADD(ow[k], NULL, CX_OW0 + k, 0);
+                n = add_rules(it, n, CX_OW0, ow, m);
                 if (!dir)
                     ADD("Open With...", NULL, CMD_OPENWITH,
-                        p->rem || p->arc || p->virt == VIRT_DEVICES ? CTX_OFF : 0);
+                        p->rem || p->arc || p->virt == VIRT_DEVICES || search_foreign(p) ? CTX_OFF : 0);
             }
         }
         if (e->kind == KIND_IMAGE)
-            ADD("Set as Wallpaper", NULL, CMD_WALLPAPER, nsel == 1 && !p->rem && !p->arc ? 0 : CTX_OFF);
+            ADD("Set as Wallpaper", NULL, CMD_WALLPAPER, nsel == 1 && !p->rem && !p->arc && !search_foreign(p) ? 0 : CTX_OFF);
         SEP();
         ADD("Cut", "Ctrl+X", CMD_CUT, p->virt || p->arc ? CTX_OFF : 0);
         ADD("Copy", "Ctrl+C", CMD_COPY, p->virt == VIRT_DEVICES ? CTX_OFF : 0);
@@ -2278,17 +2398,27 @@ static void context_menu(Pane *p)
         ADD("Show Icon Files", "Ctrl+H", CMD_TOGGLEINFO, p->showinfo ? CTX_CHECKED : CTX_CHECKABLE);
         ADD("Split View", "F3", CMD_SPLIT_TOGGLE, split ? CTX_CHECKED : CTX_CHECKABLE);
         SEP();
-        ADD("Sort by Name", NULL, CMD_SORT_NAME, p->sortby == SORT_NAME ? CTX_CHECKED : CTX_CHECKABLE);
-        ADD("Sort by Size", NULL, CMD_SORT_SIZE, p->sortby == SORT_SIZE ? CTX_CHECKED : CTX_CHECKABLE);
-        ADD("Sort by Type", NULL, CMD_SORT_TYPE, p->sortby == SORT_TYPE ? CTX_CHECKED : CTX_CHECKABLE);
-        ADD("Sort by Date", NULL, CMD_SORT_DATE, p->sortby == SORT_DATE ? CTX_CHECKED : CTX_CHECKABLE);
+        {
+            static const char *by[4] = { "Name", "Size", "Type", "Date" };
+            int k;
+            memset(sortit, 0, sizeof(sortit));
+            for (k = 0; k < 4; k++) {
+                sortit[k].label = by[k];
+                sortit[k].cmd = CMD_SORT_NAME + k;
+                sortit[k].flags = p->sortby == SORT_NAME + k ? CTX_CHECKED : CTX_CHECKABLE;
+            }
+            ADD("Sort by", NULL, 0, 0);
+            it[n - 1].sub = sortit;
+            it[n - 1].nsub = 4;
+        }
+        if (split)
+            ADD("Compare and Sync Folders...", NULL, CMD_COMPARE, 0);
         if (local) {
             const char *ow[OPENWITH_MAX];
-            int k, m = openwith_items(p, TRUE, ow, OPENWITH_MAX);
+            int m = openwith_items(p, TRUE, ow, OPENWITH_MAX);
             SEP();
             ADD("Open Shell Here", NULL, CX_SHELL, 0);
-            for (k = 0; k < m; k++)
-                ADD(ow[k], NULL, CX_OWHERE0 + k, 0);
+            n = add_rules(it, n, CX_OWHERE0, ow, m);
         }
     }
 
@@ -2453,7 +2583,7 @@ static void show_info(Pane *p)
 {
     ULONG n = 0;
     char **v;
-    if (p->rem || p->arc || p->virt == VIRT_DEVICES) {
+    if (p->rem || p->arc || p->virt == VIRT_DEVICES || search_foreign(p)) {
         gui_flash("Information works on local files");
         return;
     }
@@ -2502,6 +2632,12 @@ BOOL gui_drop_target(struct Window *w, WORD sx, WORD sy, char *dest, ULONG len, 
                 !in_gadget(p->tabbar, x, y))
                 continue;
             *tp = p;
+            if (in_gadget(p->tabbar, x, y)) {
+                /* on a tab: its folder; beside the tabs: the one shown */
+                int k = tabbar_hit(p, x, y);
+                tab_path(p, k >= 0 ? k : p->curtab, dest, len);
+                return TRUE;
+            }
             if (p->grid)
                 idx = grid_hit(p, x, y);
             else if (p->lb)
@@ -2620,7 +2756,7 @@ static void drag_drop(void)
         }
         if (tp == src && !Stricmp(dest, src->path))
             return;                     /* back where they were */
-        if (tp->arc) {
+        if (tp->arc && !Strnicmp(dest, tp->path, strlen(tp->path))) {
             gui_flash("This archive is read-only: copy files out of it instead");
             return;
         }
@@ -2745,6 +2881,16 @@ BOOL gui_handle(ULONG result, UWORD code)
                 gui_filter_tick();
             break;
         }
+        case GID_FTEXT0:
+        case GID_FTEXT1: {
+            Pane *fp = &zpane[id - GID_FTEXT0];
+            STRPTR w = NULL;
+            gui_set_active(fp->id);
+            GetAttr(STRINGA_TextVal, fp->ftext, (ULONG *)&w);
+            if (w && w[0])
+                filter_search(fp);
+            break;
+        }
         case GID_FSRCH0:
         case GID_FSRCH1:
             gui_set_active(id - GID_FSRCH0);
@@ -2757,13 +2903,15 @@ BOOL gui_handle(ULONG result, UWORD code)
             break;
         case GID_TAB0:
         case GID_TAB1: {
-            /* a tab clicked (its close gadget: see idcmp_hook) */
             Pane *tp = &zpane[id - GID_TAB0];
-            ULONG cur = 0;
+            int a = 0, b = 0, ev = tabbar_event(tp, &a, &b);
             gui_set_active(tp->id);
-            GetAttr(CLICKTAB_Current, tp->tabbar, &cur);
-            if ((int)cur != tp->curtab)
-                tab_select(tp, cur);
+            if (ev == TBE_SELECT)
+                tab_select(tp, a);
+            else if (ev == TBE_CLOSE)
+                tab_close(tp, a);
+            else if (ev == TBE_MOVE)
+                tab_move(tp, a, b);
             break;
         }
         case GID_LB0:
@@ -2848,6 +2996,17 @@ BOOL gui_handle(ULONG result, UWORD code)
                            !path[0] || !strncmp(path, "desktop:", 8)))
                 r = -1;
             places_highlight(r);
+            for (r = 0; r < ZPANES; r++) {
+                /* ... or the tab */
+                int k = tabbar_hit(&zpane[r], zwin->MouseX, zwin->MouseY);
+                if (k >= 0) {
+                    char tpath[ZPATH_MAX];
+                    tab_path(&zpane[r], k, tpath, sizeof(tpath));
+                    if (!tpath[0])
+                        k = -1;
+                }
+                tabbar_target(&zpane[r], k);
+            }
         }
         break;
 
@@ -2875,6 +3034,12 @@ BOOL gui_handle(ULONG result, UWORD code)
                 gui_update_status();
             }
         }
+        break;
+
+    case WMHI_ACTIVE:
+        /* back from the text editor, perhaps with other rules */
+        if (openwith_changed())
+            menus_stale = TRUE;
         break;
 
     case WMHI_NEWSIZE:
