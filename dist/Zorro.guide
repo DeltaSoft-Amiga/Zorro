@@ -423,6 +423,10 @@ Small commands for the Shell and for scripts. The installer puts them in C: if y
 next (not released yet)
   - Shell commands zopen, zsel, zdel, zps and zdu (see Shell commands);
     the installer puts them in C: if you like
+  - desktop Clean Up keeps the order you made: each icon goes to the
+    nearest free place on the grid; Window > Clean Up By > Name, Type,
+    Date or Size arranges them anew (also Clean Up by Name in the
+    right-click menu)
 
 1.1 (23.12.2026)
   - Install... in View > Icon Theme: icon themes from KDE, GNOME, Cinnamon
