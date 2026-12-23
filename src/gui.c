@@ -7,6 +7,7 @@
 #include <intuition/icclass.h>
 #include <libraries/gadtools.h>
 #include <devices/inputevent.h>
+#include <intuition/sghooks.h>
 #include <classes/window.h>
 #include <gadgets/layout.h>
 #include <gadgets/listbrowser.h>
@@ -3108,6 +3109,28 @@ BOOL gui_handle(ULONG result, UWORD code)
 /* ------------------------------------------------------------------ */
 /* a small modal text requester                                        */
 
+/* Esc in the text field: the field would keep the key, so this leaves a
+ * mark and wakes the window's loop. It runs in input.device. (A password
+ * field has the system's own hook.) */
+static volatile BOOL ask_escaped;
+static struct Task *ask_task;
+
+static ULONG ask_hook(register struct Hook *h __asm("a0"), register struct SGWork *sgw __asm("a2"),
+                      register ULONG *cmd __asm("a1"))
+{
+    (void)h;
+    if (*cmd != SGH_KEY)
+        return 0;
+    if (sgw->IEvent && sgw->IEvent->ie_Code == K_ESC) {
+        sgw->Actions &= ~(SGA_USE | SGA_BEEP);
+        ask_escaped = TRUE;
+        Signal(ask_task, SIGBREAKF_CTRL_E);
+    }
+    return ~0UL;
+}
+
+static struct Hook askhook = { { NULL, NULL }, (ULONG (*)())ask_hook, NULL, NULL };
+
 static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG len, BOOL secret)
 {
     Object *wo, *str, *lay;
@@ -3131,7 +3154,7 @@ static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG l
                 GA_RelVerify, TRUE,
                 STRINGA_TextVal, (ULONG)buf,
                 STRINGA_MaxChars, len - 1,
-                secret ? STRINGA_HookType : TAG_IGNORE, SHK_PASSWORD,
+                secret ? STRINGA_HookType : STRINGA_EditHook, secret ? SHK_PASSWORD : (ULONG)&askhook,
             End,
             CHILD_Label, LabelObject, LABEL_Text, (ULONG)prompt, End,
             CHILD_MinWidth, 320,
@@ -3149,11 +3172,15 @@ static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG l
     if ((w = RA_OpenWindow(wo))) {
         ULONG sig = 0;
         GetAttr(WINDOW_SigMask, wo, &sig);
+        ask_escaped = FALSE;
+        ask_task = FindTask(NULL);
         ActivateLayoutGadget((struct Gadget *)lay, w, NULL, (ULONG)str);
         while (!done) {
             ULONG r;
             UWORD code;
-            Wait(sig);
+            Wait(sig | SIGBREAKF_CTRL_E);
+            if (ask_escaped)
+                break;
             while ((r = RA_HandleInput(wo, &code)) != WMHI_LASTMSG) {
                 switch (r & WMHI_CLASSMASK) {
                 case WMHI_CLOSEWINDOW:

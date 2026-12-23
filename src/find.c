@@ -271,7 +271,7 @@ static void find_remote(ZFind *f)
                     f->st.files++;
                     if (!(fh = Open((STRPTR)f->tmp, MODE_NEWFILE)))
                         break;
-                    err = rem_get(r, full, fh, &f->abort, &bytes);
+                    err = rem_get(r, full, fh, NULL, &f->abort, &bytes);
                     Close(fh);
                     y = err ? -1 : in_file(f, f->tmp);
                     DeleteFile((STRPTR)f->tmp);

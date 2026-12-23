@@ -1,4 +1,4 @@
-; $VER: Install-Zorro 1.3 (24.12.2026)
+; $VER: Install-Zorro 1.4 (24.12.2026)
 ; Installer script for Zorro, a file manager for AmigaOS 3.2+
 
 (set @app-name "Zorro")
@@ -6,7 +6,7 @@
 (if (< (/ (getversion "intuition.library" (resident)) 65536) 47)
     (abort "Zorro needs AmigaOS 3.2 or newer."))
 
-(welcome "Welcome to the installation of Zorro 1.3, a modern file manager and desktop for AmigaOS 3.2.")
+(welcome "Welcome to the installation of Zorro 1.4, a modern file manager and desktop for AmigaOS 3.2.")
 
 (set #dest
     (askdir
@@ -164,20 +164,112 @@
 (copyfiles (source "ENVARC:Zorro/Zorro.prefs") (dest "ENV:Zorro"))
 (makedir "ENVARC:Zorro/ssh" (safe))
 
+; ---- the software of others that some features use ------------------------
+; AmiSSL and Zip come with the full package, in Extras; XAD and LhA may not
+; be passed on with Zorro, so the user shows where they are.
+
 (set #notes "")
 (if (not (or (exists "LIBS:bsdsocket.library" (noreq)) (exists "DEVS:NetInterfaces" (noreq))
              (exists "AmiTCP:" (noreq)) (exists "Miami:" (noreq))))
     (set #notes (cat #notes "\n- a TCP/IP stack (Roadshow...): FTP, SFTP, SMB")))
-(if (not (or (exists "LIBS:amisslmaster.library" (noreq)) (exists "AmiSSL:Libs/amisslmaster.library" (noreq))))
+
+; AmiSSL: missing, or older than 5
+(set #sslver 0)
+(if (exists "LIBS:amisslmaster.library" (noreq))
+    (set #sslver (/ (getversion "LIBS:amisslmaster.library") 65536)))
+(if (and (< #sslver 5) (exists "Extras/AmiSSL/Install-AmiSSL" (noreq)))
+    (if (askbool
+            (prompt "Install AmiSSL 5 too?\n\nZorro needs it for SFTP (secure file\ntransfer). It takes about 7 MB.")
+            (help "AmiSSL is the encryption library of the Amiga, by the AmiSSL Open Source Team (Apache License 2.0, see Licences/AmiSSL.txt). Its own installer opens now and asks a few questions of its own; when it ends, this one goes on. AmiSSL works after the next restart.\n\nWithout it everything but SFTP works. You can also install it later: open Extras/AmiSSL and start Install-AmiSSL.")
+            (choices "Yes" "No")
+            (default 1))
+        (
+            (working "The installer of AmiSSL is open.\nThis one goes on when it ends.")
+            (execute "Extras/Start-AmiSSL")
+            ; its LIBS: assign comes with the next restart
+            (if (exists "S:User-Startup" (noreq))
+                (if (= 0 (run "Search >NIL: S:User-Startup \"AmiSSL:Libs\" QUIET"))
+                    (set #sslver 5)))
+        )))
+(if (< #sslver 5)
     (set #notes (cat #notes "\n- AmiSSL 5: SFTP")))
-(if (not (exists "LIBS:xadmaster.library" (noreq)))
-    (set #notes (cat #notes "\n- xadmaster.library: open archives")))
-(if (not (and (exists "C:DAControl" (noreq)) (exists "DEVS:trackfile.device" (noreq))))
-    (set #notes (cat #notes "\n- C:DAControl, DEVS:trackfile.device: disk images")))
-(if (not (exists "C:LhA" (noreq)))
-    (set #notes (cat #notes "\n- C:LhA: make .lha archives")))
+
+; Zip
+(if (and (not (exists "C:Zip" (noreq))) (exists "Extras/Zip/Zip" (noreq)))
+    (if (askbool
+            (prompt "Install Zip too?\n\nZorro uses it to make .zip archives.\nOne file, C:Zip.")
+            (help "Zip 2.32 by Info-ZIP, free software (see Licences/Zip.txt). Without it Zorro still opens .zip archives, if XAD is installed; it only cannot make them.")
+            (choices "Yes" "No")
+            (default 1))
+        (copyfiles
+            (source "Extras/Zip/Zip")
+            (dest "C:"))))
 (if (not (exists "C:Zip" (noreq)))
     (set #notes (cat #notes "\n- C:Zip: make .zip archives")))
+
+; XAD: from the unpacked xadmaster drawer of the user
+(if (not (exists "LIBS:xadmaster.library" (noreq)))
+    (
+        (set #have
+            (askchoice
+                (prompt "XAD is not installed. Zorro uses it to\nopen archives (LhA, Zip, LZX, RAR...).\n\nIt is shareware by Dirk Stoecker, on Aminet:\nutil/arc/xadmaster020.lha")
+                (help "XAD may not be passed on with Zorro, so it has to be fetched from aminet.net. If you have unpacked it already, choose the second line and show the drawer named \"xad\": its library and its clients are copied to LIBS:.\n\nYou can do it later too, with the Install program in that drawer.")
+                (choices "Later" "I have it: show the drawer")
+                (default 0)))
+        (if (= #have 1)
+            (
+                (set #dir (askdir
+                    (prompt "Where is the unpacked \"xad\" drawer?")
+                    (help @askdir-help)
+                    (default "RAM:")))
+                (if (exists (tackon #dir "Libs/xadmaster.library") (noreq))
+                    (
+                        (copylib
+                            (prompt "Copying xadmaster.library")
+                            (help @copylib-help)
+                            (source (tackon #dir "Libs/xadmaster.library"))
+                            (dest "LIBS:"))
+                        (copyfiles
+                            (source (tackon #dir "Libs/xad"))
+                            (dest "LIBS:xad")
+                            (all))
+                    )
+                    (message "There is no Libs/xadmaster.library\nin that drawer. Nothing was copied."))
+            ))
+    ))
+(if (not (exists "LIBS:xadmaster.library" (noreq)))
+    (set #notes (cat #notes "\n- xadmaster.library: open archives")))
+
+(if (not (and (exists "C:DAControl" (noreq)) (exists "DEVS:trackfile.device" (noreq))))
+    (set #notes (cat #notes "\n- C:DAControl, DEVS:trackfile.device: disk images")))
+
+; LhA: the program for this processor, from where the user has it
+(if (not (exists "C:LhA" (noreq)))
+    (
+        (set #have
+            (askchoice
+                (prompt "LhA is not installed. Zorro uses it to\nmake .lha archives.\n\nIt is on Aminet: util/arc/lha")
+                (help "LhA (by Stefan Boberg and Jim Cooper) may not be passed on with Zorro, so it has to be fetched from aminet.net. If you have it, choose the second line and show the program, for example lha_68020; it is copied to C:LhA.")
+                (choices "Later" "I have it: show the program")
+                (default 0)))
+        (if (= #have 1)
+            (
+                (set #file (askfile
+                    (prompt "Which file is the LhA program?\n(lha_68020 for a 68020 and 68030,\nlha_68040 for a 68040 and 68060)")
+                    (help @askfile-help)
+                    (default "RAM:")))
+                ; 1: a file, and not only a drawer
+                (if (= 1 (exists #file (noreq)))
+                    (copyfiles
+                        (source #file)
+                        (dest "C:")
+                        (newname "LhA"))
+                    (message "That is not a file. Nothing was copied."))
+            ))
+    ))
+(if (not (exists "C:LhA" (noreq)))
+    (set #notes (cat #notes "\n- C:LhA: make .lha archives")))
+
 ; short lines: the message has to fit a 640x256 Workbench
 (if (<> #notes "")
     (message (cat "Zorro works without these, but some\nfeatures need them. Not found:\n" #notes

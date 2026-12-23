@@ -1182,7 +1182,7 @@ static BOOL fetch_result(const char *full, char *out, ULONG len)
         if (url_parse(full, &u) && (r = rem_open(&u, err, sizeof(err)))) {
             path_join(out, len, "T:Zorro", path_file(u.path));
             if ((fh = Open((STRPTR)out, MODE_NEWFILE))) {
-                ok = rem_get(r, u.path, fh, &abort, &bytes) == 0;
+                ok = rem_get(r, u.path, fh, NULL, &abort, &bytes) == 0;
                 Close(fh);
                 if (!ok) {
                     DeleteFile((STRPTR)out);
@@ -1231,7 +1231,7 @@ static void open_entry(Pane *p, ZEntry *e)
         pane_remote_path(p, e->name, rp, sizeof(rp));
         gui_busy(TRUE);
         if ((fh = Open((STRPTR)tmp, MODE_NEWFILE))) {
-            LONG err = rem_get(p->rem, rp, fh, &abort, &bytes);
+            LONG err = rem_get(p->rem, rp, fh, NULL, &abort, &bytes);
             Close(fh);
             gui_busy(FALSE);
             if (err) {

@@ -325,7 +325,11 @@ LONG smb_stat(ZSmb *z, const char *path, BOOL *dir, ULONG *size)
     return 0;
 }
 
-LONG smb_get(ZSmb *z, const char *path, BPTR out, volatile BOOL *abort, volatile ULONG *bytes)
+/* patched into libsmb2: third_party/libsmb2/write-time.patch */
+int smb2_set_write_time(struct smb2_context *smb2, struct smb2fh *fh, time_t secs);
+
+/* utc: the file's date, seconds since 1978 (NULL: not wanted) */
+LONG smb_get(ZSmb *z, const char *path, BPTR out, LONG *utc, volatile BOOL *abort, volatile ULONG *bytes)
 {
     char share[128], rest[ZPATH_MAX * 2];
     struct smb2fh *fh;
@@ -350,8 +354,11 @@ LONG smb_get(ZSmb *z, const char *path, BPTR out, volatile BOOL *abort, volatile
          * servers answer badly, and one round trip less */
         struct smb2_stat_64 st;
         uint64_t left = ~0ULL;
-        if (smb2_fstat(z->ctx, fh, &st) >= 0)
+        if (smb2_fstat(z->ctx, fh, &st) >= 0) {
             left = st.smb2_size;
+            if (utc && st.smb2_mtime > EPOCH_DIFF)
+                *utc = (LONG)(st.smb2_mtime - EPOCH_DIFF);
+        }
         while (!*abort && left > 0 &&
                (n = smb2_read(z->ctx, fh, buf, left < (uint64_t)chunk ? (ULONG)left : (ULONG)chunk)) > 0) {
             if (Write(out, buf, n) != n) {
@@ -371,7 +378,7 @@ LONG smb_get(ZSmb *z, const char *path, BPTR out, volatile BOOL *abort, volatile
     return *abort ? ERROR_BREAK : err;
 }
 
-LONG smb_put(ZSmb *z, const char *path, BPTR in, volatile BOOL *abort, volatile ULONG *bytes)
+LONG smb_put(ZSmb *z, const char *path, BPTR in, LONG utc, volatile BOOL *abort, volatile ULONG *bytes)
 {
     char share[128], rest[ZPATH_MAX * 2];
     struct smb2fh *fh;
@@ -411,6 +418,8 @@ LONG smb_put(ZSmb *z, const char *path, BPTR in, volatile BOOL *abort, volatile 
     }
     if (n < 0 && !err)
         err = IoErr();
+    if (utc > 0 && !err && !*abort)     /* a server may refuse: no error */
+        smb2_set_write_time(z->ctx, fh, (time_t)((ULONG)utc + EPOCH_DIFF));
     smb2_close(z->ctx, fh);
     FreeVec(buf);
     return *abort ? ERROR_BREAK : err;

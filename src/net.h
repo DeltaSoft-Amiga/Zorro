@@ -31,6 +31,7 @@ typedef struct ZFtp {
     int   code;                    /* last reply code */
     char  reply[512];              /* last reply line */
     BOOL  mlsd;                    /* server supports MLSD */
+    BOOL  utf8, saw8;              /* names in UTF-8 (FEAT says so) */
     char  rbuf[1024];
     LONG  rlen, rpos;
 } ZFtp;
@@ -65,8 +66,12 @@ const char *rem_proto_name(ZRemote *r);
 LONG  rem_list(ZRemote *r, const char *path, ZListing *l);
 BOOL  rem_isdir(ZRemote *r, const char *path);
 BOOL  rem_size(ZRemote *r, const char *path, ULONG *size);   /* TRUE if a file */
-LONG  rem_get(ZRemote *r, const char *path, BPTR out, volatile BOOL *abort, volatile ULONG *bytes);
-LONG  rem_put(ZRemote *r, const char *path, BPTR in, volatile BOOL *abort, volatile ULONG *bytes);
+/* date: the file's own, in seconds since 1978 local time, 0 = not known. get
+ * fills it in (NULL: not wanted); put gives it to the new file. Not on FTP. */
+LONG  rem_get(ZRemote *r, const char *path, BPTR out, LONG *date, volatile BOOL *abort, volatile ULONG *bytes);
+LONG  rem_put(ZRemote *r, const char *path, BPTR in, LONG date, volatile BOOL *abort, volatile ULONG *bytes);
+LONG  net_local_secs(LONG utc);     /* seconds since 1978, UTC -> local time */
+LONG  net_utc_secs(LONG local);     /* and back */
 BOOL  rem_mkdir(ZRemote *r, const char *path);
 BOOL  rem_delete(ZRemote *r, const char *path);
 BOOL  rem_rmdir(ZRemote *r, const char *path);
@@ -82,8 +87,8 @@ struct ZSftp *sftp_open(ZUrl *u, char *err, ULONG errlen);
 void  sftp_close(struct ZSftp *s);
 LONG  sftp_list(struct ZSftp *s, const char *path, ZListing *l, char *err, ULONG errlen);
 LONG  sftp_stat(struct ZSftp *s, const char *path, BOOL *dir, ULONG *size);
-LONG  sftp_get(struct ZSftp *s, const char *path, BPTR out, volatile BOOL *abort, volatile ULONG *bytes);
-LONG  sftp_put(struct ZSftp *s, const char *path, BPTR in, volatile BOOL *abort, volatile ULONG *bytes);
+LONG  sftp_get(struct ZSftp *s, const char *path, BPTR out, LONG *utc, volatile BOOL *abort, volatile ULONG *bytes);
+LONG  sftp_put(struct ZSftp *s, const char *path, BPTR in, LONG utc, volatile BOOL *abort, volatile ULONG *bytes);
 LONG  sftp_op(struct ZSftp *s, int op, const char *a, const char *b);  /* 0 = ok */
 enum { SOP_MKDIR, SOP_DELETE, SOP_RMDIR, SOP_RENAME };
 void  sftp_errtext(struct ZSftp *s, char *buf, ULONG len);
@@ -98,8 +103,8 @@ struct ZSmb *smb_open(ZUrl *u, char *err, ULONG errlen);
 void  smb_close(struct ZSmb *s);
 LONG  smb_list(struct ZSmb *s, const char *path, ZListing *l, char *err, ULONG errlen);
 LONG  smb_stat(struct ZSmb *s, const char *path, BOOL *dir, ULONG *size);
-LONG  smb_get(struct ZSmb *s, const char *path, BPTR out, volatile BOOL *abort, volatile ULONG *bytes);
-LONG  smb_put(struct ZSmb *s, const char *path, BPTR in, volatile BOOL *abort, volatile ULONG *bytes);
+LONG  smb_get(struct ZSmb *s, const char *path, BPTR out, LONG *utc, volatile BOOL *abort, volatile ULONG *bytes);
+LONG  smb_put(struct ZSmb *s, const char *path, BPTR in, LONG utc, volatile BOOL *abort, volatile ULONG *bytes);
 LONG  smb_op(struct ZSmb *s, int op, const char *a, const char *b);  /* 0 = ok */
 void  smb_errtext(struct ZSmb *s, char *buf, ULONG len);
 BOOL  smb_lost(struct ZSmb *s);
