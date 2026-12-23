@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 0.8 (21.12.2026)
+@$VER: Zorro.guide 1.1 (23.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 0.8@{ub}
+                    @{b}Zorro 1.1@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -13,6 +13,7 @@
    @{" Using Zorro        " link Using}
    @{" The desktop        " link Desktop}
    @{" Icon themes        " link Themes}
+   @{" Shell commands     " link Commands}
    @{" Keyboard           " link Keys}
    @{" Archives and disks " link Archives}
    @{" FTP, SFTP and SMB  " link Network}
@@ -374,8 +375,54 @@ Tool types (or Shell arguments):
 The CPU meter counts in a task at the lowest priority, as Amiga CPU meters do, so the processor never rests. On a real Amiga or a PiStorm that costs nothing, but an emulator set to sleep when the Amiga is idle (FS-UAE cpu_idle) then works harder; use CPU=NO there if that matters.
 @endnode
 
+@node Commands "Shell commands"
+@{b}Shell commands@{ub}
+
+Small commands for the Shell and for scripts. The installer puts them in C: if you like. Each shows its template with ?, as other commands do. They write messages to the error stream, so that `backticks` get only results.
+
+@{b}zopen@{ub} FILE/M,WITH/K,NEWTAB/S
+  Opens folders in Zorro (no FILE: the current folder); a second folder
+  and the ones after it each get a tab of their own, NEWTAB puts the first
+  in a new tab too. Files open as a double click opens them, or with the
+  program given by WITH. Without Zorro folders open on Workbench.
+    zopen SYS:Devs
+    zopen pic.jpg WITH SYS:Utilities/MultiView
+
+@{b}zsel@{ub} LFORMAT/K,PANE/N/K
+  Prints what is selected in Zorro: on one line, each name in quotes,
+  for `backticks`. LFORMAT prints one line each: %s the full path, %n the
+  name, %p the folder. RC 5 when nothing is selected, 20 without Zorro.
+    copy `zsel` RAM:
+    zsel LFORMAT "lha a RAM:backup.lha %s" >T:pack
+
+@{b}zdel@{ub} FILE/A/M,ALL/S,QUIET/S
+  Like Delete, but into the Trashcan of the volume, the one Zorro and
+  Workbench use, so that files can come back. Patterns work; drawers only
+  with ALL. An icon goes with its file; a name the Trashcan has already
+  becomes "name (2)". On a volume without a Trashcan nothing is deleted.
+    zdel old#?.txt
+    zdel Work:Projects/Test ALL
+
+@{b}zps@{ub} NAME/K,SORT/K
+  Every task and process, not only the Shells that Status lists: the
+  priority, the state, the stack and how much of it is in use now, the
+  Shell number and the command. NAME is a pattern; SORT is PRI (the
+  default), NAME or STACK.
+    zps NAME #?tcp#?
+
+@{b}zdu@{ub} DIR,DEPTH/N/K,TREE/S
+  How much room a drawer takes with everything in it: its drawers, the
+  biggest first, then the files right in it and the total. TREE shows
+  the drawers as a tree down to DEPTH levels. Ctrl+C stops.
+    zdu Work: DEPTH 2 TREE
+@endnode
+
 @node History "History"
 @{b}History@{ub}
+
+next (not released yet)
+  - Shell commands zopen, zsel, zdel, zps and zdu (see Shell commands);
+    the installer puts them in C: if you like
 
 1.1 (23.12.2026)
   - Install... in View > Icon Theme: icon themes from KDE, GNOME, Cinnamon
