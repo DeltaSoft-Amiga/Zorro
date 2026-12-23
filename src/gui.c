@@ -935,6 +935,14 @@ BOOL gui_open(BOOL show)
     return show ? gui_new_window(NULL, FALSE) : TRUE;
 }
 
+/* a window did not open: say so (it used to look as if nothing happened) */
+static BOOL no_window(void)
+{
+    gui_message("Zorro", "There is not enough free memory to open a window.\n"
+                         "Close other windows or programs and try again.");
+    return FALSE;
+}
+
 static int nwindows(void)
 {
     ZWinCtx *c;
@@ -960,10 +968,10 @@ BOOL gui_new_window(const char *path, BOOL split)
         return FALSE;
     }
     if (!(c = AllocVec(sizeof(ZWinCtx), MEMF_ANY | MEMF_CLEAR)))
-        return FALSE;
+        return no_window();
     if (!(c->gui = AllocVec(sizeof(struct GuiWin), MEMF_ANY | MEMF_CLEAR))) {
         FreeVec(c);
-        return FALSE;
+        return no_window();
     }
     off = gui_exact_box ? 0 : nwindows() * 24;  /* cascade */
     for (i = 0; i < ZPANES; i++) {
@@ -1116,7 +1124,7 @@ BOOL gui_new_window(const char *path, BOOL split)
     DBG("winobj %x", zwinobj);
     if (!zwinobj || !(zwin = RA_OpenWindow(zwinobj))) {
         gui_close_window(c);
-        return FALSE;
+        return no_window();
     }
     /* window.class opens it some lines higher than asked (9 on 3.2), so it
      * would grow each time it is opened where it was: put it right, and ask

@@ -45,17 +45,27 @@ BOOL zsock_open(void)
 {
     struct Task *me = FindTask(NULL);
     int i, freei = -1;
-    for (i = 0; i < MAXTASKS; i++) {
+    BOOL mine = FALSE;
+    /* the slot is taken before OpenLibrary(): that waits, and another task
+     * could find the same slot free */
+    Forbid();
+    for (i = 0; i < MAXTASKS && !mine; i++) {
         if (socks[i].task == me)
-            return TRUE;
-        if (!socks[i].task && freei < 0)
+            mine = TRUE;
+        else if (!socks[i].task && freei < 0)
             freei = i;
     }
+    if (!mine && freei >= 0)
+        socks[freei].task = me;
+    Permit();
+    if (mine)
+        return TRUE;
     if (freei < 0)
         return FALSE;
-    if (!(socks[freei].base = OpenLibrary((STRPTR)"bsdsocket.library", 4)))
+    if (!(socks[freei].base = OpenLibrary((STRPTR)"bsdsocket.library", 4))) {
+        socks[freei].task = NULL;
         return FALSE;
-    socks[freei].task = me;
+    }
     return TRUE;
 }
 
@@ -66,8 +76,8 @@ void zsock_close(void)
     for (i = 0; i < MAXTASKS; i++)
         if (socks[i].task == me) {
             CloseLibrary(socks[i].base);
-            socks[i].task = NULL;
             socks[i].base = NULL;
+            socks[i].task = NULL;       /* last: now another task may have it */
         }
 }
 

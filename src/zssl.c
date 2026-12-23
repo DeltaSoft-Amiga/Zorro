@@ -73,16 +73,26 @@ BOOL zssl_open(char *err, ULONG errlen)
         snprintf(err, errlen, "No TCP/IP stack is running (bsdsocket.library)");
         return FALSE;
     }
-    Forbid();
-    if (!AmiSSLMasterBase)
-        AmiSSLMasterBase = OpenLibrary((STRPTR)"amisslmaster.library", AMISSLMASTER_MIN_VERSION);
-    Permit();
+    if (!AmiSSLMasterBase) {
+        /* OpenLibrary() may wait: another task can have opened it meanwhile */
+        struct Library *m = OpenLibrary((STRPTR)"amisslmaster.library", AMISSLMASTER_MIN_VERSION);
+        Forbid();
+        if (!AmiSSLMasterBase) {
+            AmiSSLMasterBase = m;
+            m = NULL;
+        }
+        Permit();
+        if (m)
+            CloseLibrary(m);
+    }
     if (!AmiSSLMasterBase) {
         snprintf(err, errlen, "SFTP needs AmiSSL 5 (amisslmaster.library)");
         return FALSE;
     }
+    Forbid();                           /* taken before the opening, as in net.c */
     for (i = 0; i < MAXTASKS; i++)
-        if (!ssl[i].task) { freei = i; break; }
+        if (!ssl[i].task) { freei = i; ssl[i].task = me; break; }
+    Permit();
     if (freei < 0) {
         snprintf(err, errlen, "Too many network tasks");
         return FALSE;
@@ -95,12 +105,12 @@ BOOL zssl_open(char *err, ULONG errlen)
                        AmiSSL_SocketBase, (ULONG)zsock_base(),
                        AmiSSL_ErrNoPtr, (ULONG)&errno,
                        TAG_DONE) != 0 || !b) {
+        ssl[freei].task = NULL;
         snprintf(err, errlen, "AmiSSL could not be opened (version 5.x needed)");
         return FALSE;
     }
     ssl[freei].base = b;
     ssl[freei].ext = x;
-    ssl[freei].task = me;
     return TRUE;
 }
 
@@ -110,8 +120,8 @@ void zssl_close(void)
     if (i < 0)
         return;
     CloseAmiSSL();                      /* the calling task's instance */
-    ssl[i].task = NULL;
     ssl[i].base = ssl[i].ext = NULL;
+    ssl[i].task = NULL;                 /* last: now another task may have it */
 }
 
 void zssl_cleanup(void)

@@ -98,6 +98,10 @@ The items come from rules in ENVARC:Zorro/OpenWith, a text file that Project > E
   [all] [files] [folders]  what is selected (every item must match)
   [type:Image]             a type as in the Type column: Text, Image,
                            Audio, Video, Archive, Program, Script ...
+  [datatype:JPEG]          what the system's DataTypes say the file is:
+                           a format (JPEG, ILBM, GIF ...) or a group
+                           (Picture, Sound, Text, Document, Animation ...);
+                           works for files without an extension too
   [#?.(lha|lzx)]           an AmigaDOS pattern for the name (* = #?)
   [here]                   the menu of empty space in a folder
 
