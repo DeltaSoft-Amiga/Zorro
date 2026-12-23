@@ -1,15 +1,21 @@
 /*
- * ZorroNet - network settings for Roadshow (AmigaOS 3.2)
+ * ZorroNet - network settings for AmigaOS 3.2 and the TCP/IP stacks
  *
- * One window for what Roadshow keeps in text files:
+ * Roadshow, AmiTCP_NG and AmiNetXDuo keep the same text files and take the
+ * same commands and calls; for them one window has
  *   DEVS:NetInterfaces/<name>       an interface: device, unit, DHCP or a
  *                                   fixed address (SYS:Storage/NetInterfaces
  *                                   holds the ones not started at boot)
  *   DEVS:Internet/routes            the default gateway ("DEFAULT=...")
  *   DEVS:Internet/name_resolution   the DNS servers ("nameserver ...")
  *   ENV(ARC):Sys/Wireless.prefs     the Wi-Fi network, for WirelessManager
- * and shows what each interface is doing now (Roadshow's interface API).
- * Apply starts the interface again with the new settings.
+ * and shows what each interface is doing now. Apply starts the interface
+ * again with the new settings. AmiTCP_NG does not read the two files in
+ * DEVS:Internet: there gateway= and nameserver= go into the interface's.
+ *
+ * Miami, Genesis, AmiTCP, AmiBSDNet and the emulation in UAE have settings
+ * of their own: ZorroNet shows the addresses, tests the connection and
+ * opens the stack's own program (do_options).
  *
  * Lines ZorroNet does not know stay as they are; the ones it sets are
  * written at the end of the file. The file as it was goes to
@@ -51,6 +57,7 @@
 #include <sys/time.h>
 #include <sys/socket.h>
 #include <sys/ioctl.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <netdb.h>
 #include <reaction/reaction_macros.h>
@@ -59,7 +66,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static const char ver[] __attribute__((used)) = "$VER: ZorroNet 0.2 (23.12.2026)";
+static const char ver[] __attribute__((used)) = "$VER: ZorroNet 0.3 (23.12.2026)";
 
 /* ReAction and the buffers here need more than the 4 KB of a plain
  * "Run": libnix's swapstack moves us to a bigger stack (without it the
@@ -70,6 +77,8 @@ unsigned long __stack = 32768;
 
 struct Library *SocketBase;
 struct Device *TimerBase;       /* only while the speed test runs */
+
+#include "stack.h"
 
 /* ------------------------------------------------------------------ */
 /* SANA-II wireless (devices/sana2wireless.h, Neil Cafferkey)          */
@@ -117,8 +126,9 @@ typedef struct {
     BOOL atboot;                /* in DEVS:NetInterfaces */
     char device[64];
     LONG unit;
-    int  mode;
+    int  mode, filemode;        /* as shown; as in the file */
     char addr[16], mask[16];
+    char gw[16], dns[2][16];    /* in its own file: AmiTCP_NG, AmiNetXDuo */
     BOOL wireless, wchecked;
     /* now */
     BOOL live;
@@ -147,7 +157,7 @@ typedef struct {
 static Net nets[MAXNET];
 static int nnets;
 
-static char msg[160];
+static char msg[160], stacktext[80];
 
 #define IFDIR   "DEVS:NetInterfaces"
 #define OFFDIR  "SYS:Storage/NetInterfaces"
@@ -310,6 +320,10 @@ static void read_iface(Iface *f)
             addr = TRUE;
         } else if (!Stricmp((STRPTR)k, (STRPTR)"netmask"))
             strncpy(f->mask, v, sizeof(f->mask) - 1);
+        else if (!Stricmp((STRPTR)k, (STRPTR)"gateway") && ip_ok(v, FALSE))
+            strncpy(f->gw, v, sizeof(f->gw) - 1);
+        else if (!Stricmp((STRPTR)k, (STRPTR)"nameserver") && ip_ok(v, FALSE))
+            strncpy(f->dns[f->dns[0][0] != 0], v, sizeof(f->dns[0]) - 1);
         else if (!Stricmp((STRPTR)k, (STRPTR)"configure")) {
             conf = TRUE;
             if (!Stricmp((STRPTR)v, (STRPTR)"dhcp"))
@@ -321,6 +335,7 @@ static void read_iface(Iface *f)
     }
     if (!addr && !conf)
         f->mode = MODE_PEER;            /* PPP: no address in the file */
+    f->filemode = f->mode;
     FreeVec(b);
 }
 
@@ -480,38 +495,55 @@ static void read_devices(void)
 static BOOL rewrite(const char *path, const char *const *keys, BOOL (*is_key)(const char *, const char *const *),
                     const char *add, const char *header)
 {
-    char *b = slurp(path), *l, *next;
+    char *b = slurp(path), *l, *next, *o, *p;
     BPTR fh;
     LONG len;
-    if (!(fh = Open((STRPTR)path, MODE_NEWFILE))) {
+    BOOL ok;
+    /* there but not readable: its other lines would be lost */
+    if (!b && exists(path))
+        return FALSE;
+    if (!(o = AllocVec((b ? strlen(b) : 0) + strlen(header) + strlen(add) + 8, MEMF_ANY))) {
         if (b) FreeVec(b);
         return FALSE;
     }
-    if (b) {
-        for (l = b; *l; l = next) {
-            char line[LINE];
-            int n, m;
-            next = strchr(l, '\n');
-            n = next ? next - l + 1 : (int)strlen(l);
-            next = l + n;
-            m = n >= LINE ? LINE - 1 : n;
-            memcpy(line, l, m);
-            line[m] = 0;
-            trim(line);
-            if (!strcmp(line, header) || is_key(line, keys))
-                continue;
-            Write(fh, l, n);
-            if (l[n - 1] != '\n')
-                Write(fh, "\n", 1);
-        }
-        FreeVec(b);
+    p = o;
+    for (l = b; l && *l; l = next) {
+        char line[LINE];
+        int n, m;
+        next = strchr(l, '\n');
+        n = next ? next - l + 1 : (int)strlen(l);
+        next = l + n;
+        m = n >= LINE ? LINE - 1 : n;
+        memcpy(line, l, m);
+        line[m] = 0;
+        trim(line);
+        if (!strcmp(line, header) || is_key(line, keys))
+            continue;
+        memcpy(p, l, n);
+        p += n;
+        if (l[n - 1] != '\n')
+            *p++ = '\n';
     }
-    len = strlen(header);
-    Write(fh, (APTR)header, len);
-    Write(fh, "\n", 1);
-    len = Write(fh, (APTR)add, strlen(add));
-    Close(fh);
-    return len == (LONG)strlen(add);
+    /* (amiga.lib's sprintf returns no length) */
+    strcpy(p, header);
+    strcat(p, "\n");
+    strcat(p, add);
+    len = p - o + strlen(p);
+    ok = FALSE;
+    if ((fh = Open((STRPTR)path, MODE_NEWFILE))) {
+        ok = Write(fh, o, len) == len;
+        if (!Close(fh))
+            ok = FALSE;
+        /* a full disk: the file as it was (a second file beside it would
+         * be one more interface at boot) */
+        if (!ok && b && (fh = Open((STRPTR)path, MODE_NEWFILE))) {
+            Write(fh, b, strlen(b));
+            Close(fh);
+        }
+    }
+    FreeVec(o);
+    if (b) FreeVec(b);
+    return ok;
 }
 
 static BOOL copy_icon(const char *from, const char *to)
@@ -561,10 +593,12 @@ static BOOL word_line(const char *line, const char *const *keys)
 
 #define HEADER "# set by ZorroNet"
 
+static BOOL own_keys(void);             /* AmiTCP_NG: see below */
+
 static BOOL save_iface(Iface *f, char *err, ULONG elen)
 {
-    static const char *const keys[] = { "device", "unit", "address", "netmask", "configure", NULL };
-    char add[400], path[160], old[160], dir[64];
+    static const char *const keys[] = { "device", "unit", "address", "netmask", "configure", "gateway", "nameserver", NULL };
+    char add[500], path[160], old[160], dir[64];
     const char *want = f->atboot ? IFDIR : OFFDIR;
 
     ensure_dir("ENVARC:ZorroNet");
@@ -612,10 +646,25 @@ static BOOL save_iface(Iface *f, char *err, ULONG elen)
         snprintf(add, sizeof(add), "device=%s\nunit=%ld\naddress=%s\nnetmask=%s\n", f->device, (long)f->unit,
                  f->addr, f->mask);
     }
+    /* AmiTCP_NG reads the gateway and the DNS servers only from here, the
+     * others from DEVS:Internet, where save_globals puts them as well */
+    if (own_keys()) {
+        ULONG n = strlen(add);
+        if (f->mode == MODE_MANUAL && gateway[0])
+            n += snprintf(add + n, sizeof(add) - n, "gateway=%s\n", gateway);
+        if (dns1[0])
+            n += snprintf(add + n, sizeof(add) - n, "nameserver=%s\n", dns1);
+        if (dns2[0])
+            snprintf(add + n, sizeof(add) - n, "nameserver=%s\n", dns2);
+        strcpy(f->gw, f->mode == MODE_MANUAL ? gateway : "");
+        strcpy(f->dns[0], dns1);
+        strcpy(f->dns[1], dns2);
+    }
     if (!rewrite(path, keys, key_line, add, HEADER)) {
         snprintf(err, elen, "%s could not be written.\nIs the disk write protected?", path);
         return FALSE;
     }
+    f->filemode = f->mode;
     /* an icon like the others in the drawer */
     {
         char icon[170];
@@ -702,13 +751,37 @@ static BOOL save_wireless(char *err, ULONG elen)
 }
 
 /* ------------------------------------------------------------------ */
-/* what the interfaces do now (Roadshow)                               */
+/* what the interfaces do now                                         */
 
-static BOOL roadshow(void)
+/* the stack in use; asked again until there is one */
+static TcpStack stack;
+
+static void find_stack(void)
 {
     if (!SocketBase)
-        SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 4);
-    return SocketBase && SocketBase->lib_IdString && strstr((char *)SocketBase->lib_IdString, "Roadshow");
+        SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 3);
+    if (stack.kind == TS_NONE)
+        stack_ident(SocketBase, &stack);
+}
+
+/* one that takes Roadshow's calls, commands and files */
+static BOOL can_set(void)
+{
+    find_stack();
+    return stack.api;
+}
+
+static BOOL own_keys(void)
+{
+    find_stack();
+    return stack.kind == TS_AMITCP_NG;
+}
+
+/* one with settings of its own (Miami, Genesis, AmiTCP ...) */
+static BOOL foreign(void)
+{
+    find_stack();
+    return stack.kind != TS_NONE && !stack.api;
 }
 
 static void ip_text(ULONG ip, char *out, ULONG len)
@@ -740,16 +813,22 @@ static const char *link_speed(Iface *f)
     return b;
 }
 
+static void read_foreign(void);
+
 static void read_live(void)
 {
     struct List *l;
     struct Node *n;
     int i;
+    if (foreign()) {
+        read_foreign();
+        return;
+    }
     for (i = 0; i < nifs; i++) {
         ifs[i].live = FALSE;
         strcpy(ifs[i].now, "not running");
     }
-    if (!roadshow() || !(l = ObtainInterfaceList()))
+    if (!can_set() || !(l = ObtainInterfaceList()))
         return;
     for (n = l->lh_Head; n->ln_Succ; n = n->ln_Succ) {
         struct sockaddr_in a, m;
@@ -778,7 +857,9 @@ static void read_live(void)
         if (a.sin_addr.s_addr)
             ip_text(a.sin_addr.s_addr, ifs[i].liveaddr, sizeof(ifs[i].liveaddr));
         ip_text(m.sin_addr.s_addr, ifs[i].livemask, sizeof(ifs[i].livemask));
-        ifs[i].dynamic = bind == IFABT_Dynamic;
+        /* AmiTCP_NG does not say how it got the address, and AmiNetXDuo
+         * still says "dynamic" after it was set by hand: the file knows */
+        ifs[i].dynamic = stack.kind == TS_ROADSHOW ? bind == IFABT_Dynamic : ifs[i].filemode == MODE_DHCP;
         ifs[i].state = state;
         ip_text(a.sin_addr.s_addr, as, sizeof(as));
         ip_text(m.sin_addr.s_addr, ms, sizeof(ms));
@@ -787,30 +868,110 @@ static void read_live(void)
         else if (!a.sin_addr.s_addr)
             strcpy(ifs[i].now, "up, waiting for an address");
         else
-            snprintf(ifs[i].now, sizeof(ifs[i].now), "up, %s%s", as, bind == IFABT_Dynamic ? " (DHCP)" : "");
+            snprintf(ifs[i].now, sizeof(ifs[i].now), "up, %s%s", as, ifs[i].dynamic ? " (DHCP)" : "");
     }
     ReleaseInterfaceList(l);
 }
 
+/* any other stack: its interfaces and addresses, only to look at */
+static void read_foreign(void)
+{
+    static char buf[2048];
+    struct ifconf ic;
+    LONG s = socket(AF_INET, SOCK_DGRAM, 0);
+    char *p, *e;
+    nifs = 0;
+    if (s < 0)
+        return;
+    memset(&ic, 0, sizeof(ic));
+    memset(buf, 0, sizeof(buf));
+    ic.ifc_len = sizeof(buf);
+    ic.ifc_buf = buf;
+    if (IoctlSocket(s, SIOCGIFCONF, (APTR)&ic) == 0 && ic.ifc_len > 0 && ic.ifc_len <= (int)sizeof(buf))
+        for (p = buf, e = buf + ic.ifc_len; p + sizeof(struct ifreq) <= e && nifs < MAXIF;) {
+            struct ifreq *r = (struct ifreq *)p, q;
+            struct sockaddr_in *a = (struct sockaddr_in *)&r->ifr_addr;
+            int step = IFNAMSIZ + (r->ifr_addr.sa_len > sizeof(struct sockaddr) ? r->ifr_addr.sa_len
+                                                                              : sizeof(struct sockaddr));
+            p += step;
+            if (r->ifr_addr.sa_family != AF_INET || !r->ifr_name[0] || !strncmp(r->ifr_name, "lo", 2) ||
+                !a->sin_addr.s_addr)
+                continue;
+            {
+                Iface *f = &ifs[nifs++];
+                memset(f, 0, sizeof(*f));
+                strncpy(f->name, r->ifr_name, sizeof(f->name) - 1 < IFNAMSIZ ? sizeof(f->name) - 1 : IFNAMSIZ);
+                ip_text(a->sin_addr.s_addr, f->liveaddr, sizeof(f->liveaddr));
+                f->live = TRUE;
+                f->state = SM_Up;
+                f->mode = MODE_PEER;
+                memset(&q, 0, sizeof(q));
+                memcpy(q.ifr_name, r->ifr_name, IFNAMSIZ);
+                if (IoctlSocket(s, SIOCGIFFLAGS, (APTR)&q) == 0 && !(q.ifr_flags & IFF_UP))
+                    f->state = SM_Down;
+                memset(&q, 0, sizeof(q));
+                memcpy(q.ifr_name, r->ifr_name, IFNAMSIZ);
+                if (IoctlSocket(s, SIOCGIFNETMASK, (APTR)&q) == 0)
+                    ip_text(((struct sockaddr_in *)&q.ifr_addr)->sin_addr.s_addr, f->livemask, sizeof(f->livemask));
+                snprintf(f->now, sizeof(f->now), "%s, %s", f->state == SM_Up ? "up" : "down", f->liveaddr);
+            }
+        }
+    if (!nifs) {
+        /* it does not tell: the address a connection would go out with
+         * (nothing is sent by this) */
+        struct sockaddr_in a;
+        socklen_t al = sizeof(a);
+        memset(&a, 0, sizeof(a));
+        a.sin_len = sizeof(a);
+        a.sin_family = AF_INET;
+        a.sin_port = htons(53);
+        a.sin_addr.s_addr = 0x01010101;
+        if (connect(s, (struct sockaddr *)&a, sizeof(a)) == 0 && getsockname(s, (struct sockaddr *)&a, &al) == 0 &&
+            a.sin_addr.s_addr && (ntohl(a.sin_addr.s_addr) >> 24) != 127) {
+            Iface *f = &ifs[nifs++];
+            memset(f, 0, sizeof(*f));
+            strcpy(f->name, "network");
+            ip_text(a.sin_addr.s_addr, f->liveaddr, sizeof(f->liveaddr));
+            f->live = TRUE;
+            f->state = SM_Up;
+            f->mode = MODE_PEER;
+            snprintf(f->now, sizeof(f->now), "up, %s", f->liveaddr);
+        }
+    }
+    CloseSocket(s);
+}
+
 /* the default gateway in use, from ShowNetStatus ("" if none) */
+static char leasegw[16];         /* AmiNetXDuo: the router the DHCP server named */
+
+/* the address after p, "" if there is none */
+static void ip_at(const char *p, char *out)
+{
+    char a[16];
+    int n = 0;
+    while (*p == ' ')
+        p++;
+    while (n < 15 && ((*p >= '0' && *p <= '9') || *p == '.'))
+        a[n++] = *p++;
+    a[n] = 0;
+    if (ip_ok(a, FALSE))
+        strcpy(out, a);
+}
+
 static void read_livegw(void)
 {
     char *b, *p;
-    livegw[0] = 0;
-    if (run("ShowNetStatus >T:ZorroNet.tmp") != 0)
+    livegw[0] = leasegw[0] = 0;
+    if (!can_set() || run("ShowNetStatus >T:ZorroNet.tmp") != 0)
         return;
     if ((b = slurp("T:ZorroNet.tmp"))) {
-        if ((p = strstr(b, "Default gateway address")) && (p = strchr(p, '='))) {
-            char a[16];
-            int n = 0;
-            for (p++; *p == ' '; p++)
-                ;
-            while (n < 15 && ((*p >= '0' && *p <= '9') || *p == '.'))
-                a[n++] = *p++;
-            a[n] = 0;
-            if (ip_ok(a, FALSE))
-                strcpy(livegw, a);
-        }
+        /* "Default gateway address = 1.2.3.4"; AmiNetXDuo: "Default route:  1.2.3.4"
+         * and "offered     router      1.2.3.4" */
+        if (((p = strstr(b, "Default gateway address")) && (p = strchr(p, '='))) ||
+            ((p = strstr(b, "Default route:")) && (p = strchr(p, ':'))))
+            ip_at(p + 1, livegw);
+        if (stack.kind == TS_NETXDUO && (p = strstr(b, "offered ")) && (p = strstr(p, "router ")))
+            ip_at(p + 7, leasegw);
         FreeVec(b);
     }
     DeleteFile((STRPTR)"T:ZorroNet.tmp");
@@ -824,7 +985,7 @@ static void sync_dns(void)
     char gone[3][16];
     int ng = 0, i;
     BOOL have1 = !dns1[0], have2 = !dns2[0];
-    if (!roadshow() || !(l = ObtainDomainNameServerList()))
+    if (!can_set() || !(l = ObtainDomainNameServerList()))
         return;
     for (n = l->lh_Head; n->ln_Succ; n = n->ln_Succ) {
         struct DomainNameServerNode *d = (struct DomainNameServerNode *)n;
@@ -1032,7 +1193,8 @@ static BOOL startup_add_wm(Iface *f, char *err, ULONG elen)
 
 enum {
     G_LIST = 1, G_NEW, G_REMOVE, G_NAME, G_DEVICE, G_UNIT, G_BOOT, G_MODE, G_ADDR, G_MASK, G_GW,
-    G_DNS1, G_DNS2, G_NETS, G_SCAN, G_SSID, G_PSK, G_SAVE, G_APPLY, G_TEST, G_SPEED, G_CLOSE, G_STATUS
+    G_DNS1, G_DNS2, G_NETS, G_SCAN, G_SSID, G_PSK, G_SAVE, G_APPLY, G_TEST, G_SPEED, G_CLOSE,
+    G_STACK, G_OPTS, G_STATUS
 };
 
 /* shown by window.class when the pointer rests on a gadget */
@@ -1040,7 +1202,7 @@ static struct HintInfo hints[] = {
     { G_LIST, -1, (STRPTR)"The network interfaces and what each does now", 0 },
     { G_NEW, -1, (STRPTR)"Make a new interface", 0 },
     { G_REMOVE, -1, (STRPTR)"Take this interface out (a copy is kept)", 0 },
-    { G_NAME, -1, (STRPTR)"The name of the interface, as Roadshow shows it", 0 },
+    { G_NAME, -1, (STRPTR)"The name of the interface, as the network commands show it", 0 },
     { G_DEVICE, -1, (STRPTR)"The driver of the network card", 0 },
     { G_UNIT, -1, (STRPTR)"Which card, if there are more: 0 is the first", 0 },
     { G_BOOT, -1, (STRPTR)"Start this interface together with the Amiga", 0 },
@@ -1059,6 +1221,8 @@ static struct HintInfo hints[] = {
     { G_TEST, -1, (STRPTR)"Try a real connection to the Internet", 0 },
     { G_SPEED, -1, (STRPTR)"Measure how fast the Internet is (uses some MB)", 0 },
     { G_CLOSE, -1, (STRPTR)"Close, without saving", 0 },
+    { G_STACK, -1, (STRPTR)"The TCP/IP stack that runs now", 0 },
+    { G_OPTS, -1, (STRPTR)"The stack's own settings, or another stack", 0 },
     { -1, -1, NULL, 0 }
 };
 
@@ -1178,6 +1342,10 @@ static void ghost(void)
             off = none || !wl;
         set(g, GA_Disabled, off);
     }
+    if (foreign())
+        for (none = TRUE, g = G_NAME; g <= G_PSK; g++)
+            set(g, GA_Disabled, TRUE);
+    set(G_NEW, GA_Disabled, foreign());
     set(G_REMOVE, GA_Disabled, none);
     set(G_SAVE, GA_Disabled, none);
     set(G_APPLY, GA_Disabled, none);
@@ -1203,7 +1371,8 @@ static void show(int i)
         return;
     }
     f = &ifs[i];
-    check_wireless(f);
+    if (!foreign())
+        check_wireless(f);
     set(G_NAME, STRINGA_TextVal, (ULONG)f->name);
     if (dev_index(f->device) >= 0)
         set(G_DEVICE, CHOOSER_Selected, dev_index(f->device));
@@ -1347,8 +1516,8 @@ static void do_apply(void)
     if (!do_save())
         return;
     f = &ifs[cur];
-    if (!roadshow()) {
-        request("Roadshow is not running. The settings are saved\nand used when the network starts.");
+    if (!can_set()) {
+        request("No TCP/IP stack is running. The settings are saved\nand used when the network starts.");
         return;
     }
     if (f->live && (Stricmp((STRPTR)f->livedev, (STRPTR)f->device) || f->liveunit != f->unit)) {
@@ -1411,11 +1580,22 @@ static void do_apply(void)
         snprintf(cmd, sizeof(cmd), "AddNetRoute QUIET DEFAULT=%s", gateway);
         run(cmd);
     }
+    if (rc == 0 && f->mode != MODE_MANUAL && stack.kind == TS_NETXDUO) {
+        /* it does not put the router of the lease back once the default
+         * route was deleted (above) */
+        read_livegw();
+        if (!livegw[0] && leasegw[0]) {
+            snprintf(cmd, sizeof(cmd), "AddNetRoute QUIET DEFAULT=%s", leasegw);
+            run(cmd);
+        }
+    }
     if (rc == 0)
         sync_dns();
     read_live();
     read_livegw();
     fill_ifaces();
+    show_addr(f);
+    RefreshGList((struct Gadget *)gad[G_LIST], w, NULL, -1);
     SetWindowPointer(w, WA_BusyPointer, FALSE, TAG_DONE);
     if (rc == 0) {
         snprintf(s, sizeof(s), "%s: %s%s%s%s", f->name, f->now, link_speed(f), livegw[0] ? ", gateway " : "", livegw);
@@ -1447,6 +1627,97 @@ static void do_test(const char *what, const char *window)
         return;
     if (SystemTags((STRPTR)cmd, SYS_Input, con, SYS_Output, 0, SYS_Asynch, TRUE, NP_StackSize, 16384, TAG_DONE) == -1)
         Close(con);
+}
+
+/* The settings program of the stack, and one that changes the stack
+ * (CaffeineOS has TCPStackSelector). The first that exists is taken;
+ * ENVARC:ZorroNet/Programs can name others: "settings=..." and "selector=..." */
+static const struct { int kind; const char *path; } owntools[] = {
+    { TS_MIAMI, "Miami:MiamiDx" }, { TS_MIAMI, "Miami:Miami" },
+    { TS_GENESIS, "SYS:Prefs/Genesis" }, { TS_GENESIS, "SYS:System/Networks/Genesis" },
+    { TS_GENESIS, "Genesis:Genesis" }, { TS_GENESIS, "AmiTCP:Genesis" },
+    { TS_NETXDUO, "SYS:Prefs/NetPrefs" }, { TS_NETXDUO, "C:NetPrefs" },
+    { TS_BSDNET, "SYS:Prefs/NetCtrl" }, { TS_BSDNET, "SYS:Utilities/NetCtrl" },
+    { TS_NONE, "SYS:Prefs/TCPStackSelector" }, { TS_NONE, "SYS:System/TCPStackSelector" },
+    { TS_NONE, "SYS:System/Networks/TCPStackSelector" }, { TS_NONE, "SYS:Utilities/TCPStackSelector" },
+    { TS_NONE, "SYS:Tools/TCPStackSelector" }, { TS_NONE, "C:TCPStackSelector" }
+};
+
+/* quiet: no "Please insert volume Miami:" */
+static BOOL tool_path(int kind, char *out, ULONG len)
+{
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR old = me->pr_WindowPtr;
+    char *b, *l, *k, *v, *next;
+    int i;
+    out[0] = 0;
+    if ((b = slurp("ENVARC:ZorroNet/Programs"))) {
+        for (l = b; l && *l; l = next) {
+            if ((next = strchr(l, '\n')))
+                *next++ = 0;
+            if (keyval(l, &k, &v) && !Stricmp((STRPTR)k, (STRPTR)(kind == TS_NONE ? "selector" : "settings")) && *v)
+                snprintf(out, len, "%s", v);
+        }
+        FreeVec(b);
+        if (out[0])
+            return TRUE;
+    }
+    me->pr_WindowPtr = (APTR)-1;
+    for (i = 0; i < (int)(sizeof(owntools) / sizeof(owntools[0])) && !out[0]; i++)
+        if (owntools[i].kind == kind && exists(owntools[i].path))
+            snprintf(out, len, "%s", owntools[i].path);
+    me->pr_WindowPtr = old;
+    return out[0] != 0;
+}
+
+/* as from Workbench when it has an icon, or else as a command */
+static void start_tool(const char *path)
+{
+    char cmd[260];
+    BPTR in = Open((STRPTR)"NIL:", MODE_OLDFILE);
+    BPTR out = Open((STRPTR)"CON:40/60/560/180/Network/AUTO/CLOSE/WAIT", MODE_NEWFILE);
+    snprintf(cmd, sizeof(cmd), "\"%s\"", path);
+    if (SystemTags((STRPTR)cmd, SYS_Input, in, SYS_Output, out, SYS_Asynch, TRUE,
+                   NP_StackSize, 32768, TAG_DONE) == -1) {
+        if (in) Close(in);
+        if (out) Close(out);
+        status("It could not be started.");
+    }
+}
+
+static void do_options(void)
+{
+    char own[200], sel[200], text[300];
+    BOOL o = stack.kind != TS_NONE && tool_path(stack.kind, own, sizeof(own)), s = tool_path(TS_NONE, sel, sizeof(sel));
+    LONG r;
+    struct EasyStruct es = { sizeof(es), 0, (STRPTR)"ZorroNet", (STRPTR)"%s", NULL };
+    if (!o && !s) {
+        snprintf(text, sizeof(text), "%s\n\nA line \"settings=<program>\" or \"selector=<program>\"\n"
+                 "in ENVARC:ZorroNet/Programs adds one here.",
+                 stack.kind == TS_NONE ? "No TCP/IP stack is running, and no program\nto choose one was found." :
+                 stack.api ? "This stack has no settings program of its own:\nall of it is in this window." :
+                 "The settings program of this stack was not found.");
+        request(text);
+        return;
+    }
+    snprintf(text, sizeof(text), "%s%s%s%s", o ? "Settings of the stack:\n" : "", o ? own : "",
+             s ? (o ? "\n\nAnother stack:\n" : "Another stack:\n") : "", s ? sel : "");
+    es.es_GadgetFormat = (STRPTR)(o && s ? "Settings|Another Stack|Cancel" : o ? "Settings|Cancel" : "Another Stack|Cancel");
+    r = EasyRequest(w, &es, NULL, (ULONG)text);
+    if (!r)
+        return;
+    if (o && r == 1) {
+        /* a Miami that runs already shows its window */
+        BOOL up;
+        Forbid();
+        up = stack.kind == TS_MIAMI && FindPort((STRPTR)"MIAMI.1");
+        Permit();
+        if (up && exists("SYS:Rexxc/rx"))
+            run("SYS:Rexxc/rx \"address MIAMI.1; SHOW\"");
+        else
+            start_tool(own);
+    } else
+        start_tool(sel);
 }
 
 #define TESTHOST "aminet.net"
@@ -1504,7 +1775,7 @@ static int net_test(void)
     BOOL refused;
     static const char ask[] = "HEAD / HTTP/1.0\r\nHost: " TESTHOST "\r\n\r\n";
 
-    if (!(SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 4))) {
+    if (!(SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 3))) {
         PutStr((STRPTR)"No network is running (bsdsocket.library did not open).\n");
         return RETURN_FAIL;
     }
@@ -1688,7 +1959,7 @@ static int net_speed(void)
         goto out;
     }
     TimerBase = tr->tr_node.io_Device;
-    if (!(SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 4))) {
+    if (!(SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 3))) {
         say("No network is running (bsdsocket.library did not open).\n");
         rc = RETURN_FAIL;
         goto out;
@@ -1818,6 +2089,10 @@ static void load_all(void)
 {
     int i, j;
     nifs = 0;
+    if (foreign()) {
+        read_foreign();
+        return;
+    }
     scan_dir(IFDIR, TRUE);
     scan_dir(OFFDIR, FALSE);
     read_live();
@@ -1830,6 +2105,23 @@ static void load_all(void)
     read_live();
     read_livegw();
     read_globals();
+    if (own_keys())
+        for (i = 0; i < nifs; i++)
+            if (ifs[i].atboot && (ifs[i].gw[0] || ifs[i].dns[0][0])) {
+                strcpy(gateway, ifs[i].gw);
+                strcpy(dns1, ifs[i].dns[0]);
+                strcpy(dns2, ifs[i].dns[1]);
+                break;
+            }
+    /* left in the interface's file by another stack: not lost */
+    for (i = 0; i < nifs; i++) {
+        if (ifs[i].atboot && !gateway[0])
+            strcpy(gateway, ifs[i].gw);
+        if (ifs[i].atboot && !dns1[0]) {
+            strcpy(dns1, ifs[i].dns[0]);
+            strcpy(dns2, ifs[i].dns[1]);
+        }
+    }
     read_wireless();
     read_devices();
 }
@@ -1877,6 +2169,12 @@ int main(int argc, char **argv)
         return RETURN_FAIL;
     }
     load_all();
+    snprintf(stacktext, sizeof(stacktext), "TCP/IP stack: %s", stack.name);
+    {
+        char *u = strchr(stacktext, '_');       /* a button would underline what follows */
+        if (u)
+            *u = ' ';
+    }
     NewList(&iflist);
     NewList(&netlist);
     make_choosers();
@@ -1895,6 +2193,16 @@ int main(int argc, char **argv)
         WINDOW_ParentGroup, VLayoutObject,
             LAYOUT_SpaceOuter, TRUE,
             LAYOUT_DeferLayout, TRUE,
+            LAYOUT_AddChild, HLayoutObject,
+                LAYOUT_AddChild, gad[G_STACK] = ButtonObject, GA_ID, G_STACK,
+                    GA_ReadOnly, TRUE, BUTTON_BevelStyle, BVS_NONE, BUTTON_Justification, BCJ_LEFT,
+                    BUTTON_Transparent, TRUE, GA_Text, (ULONG)stacktext,
+                End,
+                LAYOUT_AddChild, gad[G_OPTS] = ButtonObject, GA_ID, G_OPTS, GA_RelVerify, TRUE,
+                    GA_Text, (ULONG)"Stack _Options...", End,
+                CHILD_WeightedWidth, 0,
+            End,
+            CHILD_WeightedHeight, 0,
             LAYOUT_AddChild, HLayoutObject,
                 /* the interfaces */
                 LAYOUT_AddChild, VLayoutObject,
@@ -1997,8 +2305,8 @@ int main(int argc, char **argv)
         return RETURN_FAIL;
     }
     UnlockPubScreen(NULL, scr);
-    if (!roadshow())
-        status("Roadshow is not running: settings can be saved, not applied.");
+    if (stack.kind == TS_NONE)
+        status("No TCP/IP stack is running: settings can be saved, not applied.");
     else
         status(nifs ? "Pick an interface." : "No interface yet: New makes one.");
     {
@@ -2012,6 +2320,15 @@ int main(int argc, char **argv)
         cur = first;
         fill_ifaces();
         show(first);
+        if (stack.kind == TS_NONE)
+            status("No TCP/IP stack is running: settings can be saved, not applied.");
+        if (foreign()) {
+            char t[120];
+            snprintf(t, sizeof(t), stack.kind == TS_UAE ? "%s uses the settings of the PC." :
+                     nifs ? "%s has settings of its own: Stack Options opens them." :
+                     "%s is not connected. Stack Options opens its settings.", stack.name);
+            status(t);
+        }
     }
     GetAttr(WINDOW_SigMask, win, &sigmask);
 
@@ -2038,12 +2355,17 @@ int main(int argc, char **argv)
                 /* what the interfaces do, every 3 seconds */
                 if (++tick >= 30) {
                     char before[MAXIF][64];
-                    int i, changed = 0;
+                    int i, changed = 0, n = nifs;
                     tick = 0;
                     for (i = 0; i < nifs; i++)
                         strcpy(before[i], ifs[i].now);
                     read_live();
-                    for (i = 0; i < nifs; i++)
+                    if (n != nifs) {            /* (another stack's list) */
+                        changed = 1;
+                        if (cur >= nifs)
+                            cur = nifs - 1;
+                    }
+                    for (i = 0; i < nifs && i < n; i++)
                         if (strcmp(before[i], ifs[i].now))
                             changed = 1;
                     if (changed)
@@ -2107,6 +2429,7 @@ int main(int argc, char **argv)
                 case G_APPLY:  do_apply(); break;
                 case G_TEST:   do_test("TEST", "CON:40/60/560/180/ZorroNet - Test/AUTO/CLOSE/WAIT"); break;
                 case G_SPEED:  do_test("SPEED", "CON:60/80/560/180/ZorroNet - Speed Test/AUTO/CLOSE/WAIT"); break;
+                case G_OPTS:   do_options(); break;
                 case G_CLOSE:  done = TRUE; break;
                 }
                 break;

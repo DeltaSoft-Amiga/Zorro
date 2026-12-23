@@ -411,7 +411,7 @@ static BOOL bm_write(char **v, LONG n)
         return FALSE;
     for (i = 0; i < n; i++)
         if (v[i])
-            k += sprintf(b + k, "%s\n", v[i]);
+            k += snprintf(b + k, len + 1 - k, "%s\n", v[i]);    /* (amiga.lib's sprintf returns no length) */
     ok = safe_write(BM_FILE, b, len);
     FreeVec(b);
     places_refresh();

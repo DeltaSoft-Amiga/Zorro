@@ -445,7 +445,20 @@ Small commands for the Shell and for scripts. The installer puts them in C: if y
 @node ZorroNet "ZorroNet"
 @{b}ZorroNet: network settings@{ub}
 
-ZorroNet sets up the network of Roadshow, the TCP/IP stack of AmigaOS 3.2, in one window. Open it from the Zorro desktop (Desktop > Network..., or the right-click menu), with a double-click on the network in ZorroMeter, or with its own icon. It works without Zorro too.
+ZorroNet sets up the network in one window, for Roadshow, AmiTCP_NG and AmiNetXDuo, and shows and tests it with any other TCP/IP stack. Open it from the Zorro desktop (Desktop > Network..., or the right-click menu), with a double-click on the network in ZorroMeter, or with its own icon. It works without Zorro too.
+
+@{b}The TCP/IP stack@{ub}
+The first line names the stack that runs now.
+
+  Roadshow, AmiTCP_NG, AmiNetXDuo   everything in this window works
+  Miami, MiamiDx, Genesis, AmiTCP,  keep their settings in a form of
+  AmiBSDNet, TheWire, UAE's own     their own: ZorroNet shows the
+                                    addresses; Test and Speed Test work
+
+Stack Options... opens the stack's own settings program, and the program that changes to another stack (TCPStackSelector of CaffeineOS), when they are found. To name others, write a text file ENVARC:ZorroNet/Programs with one or both of these lines:
+
+  settings=SYS:Prefs/MyStackPrefs
+  selector=SYS:Tools/MySelector
 
 @{b}Interfaces@{ub}
 On the left are the network interfaces: the ones in DEVS:NetInterfaces, which start with the computer, and the ones in SYS:Storage/NetInterfaces you set up and keep off. "Now" says what each one does: not running, up with its address, or waiting for one. It is read again every three seconds.
@@ -486,7 +499,7 @@ The line above the buttons shows the interface's address and the speed of the ne
 A new device or unit for a running interface is used after a restart.
 
 @{b}Files@{ub}
-ZorroNet changes only the lines it sets (device, unit, address, netmask, configure in the interface; the default route in DEVS:Internet/routes; the nameservers in DEVS:Internet/name_resolution) and leaves the rest as it was. Each file as it was before ZorroNet first changed it is kept in ENVARC:ZorroNet, with the name and .old; a removed interface is kept there as .removed.
+ZorroNet changes only the lines it sets (device, unit, address, netmask, configure in the interface; the default route in DEVS:Internet/routes; the nameservers in DEVS:Internet/name_resolution; for AmiTCP_NG, which does not read those two, also gateway and nameserver in the interface) and leaves the rest as it was. Each file as it was before ZorroNet first changed it is kept in ENVARC:ZorroNet, with the name and .old; a removed interface is kept there as .removed.
 @endnode
 
 @node History "History"
@@ -506,6 +519,9 @@ next (not released yet)
   - fixed: the Amiga could freeze when a window with Places was made
     larger or moved up at the start (Zorro asked DOS for the drives while
     the system was drawing)
+  - ZorroNet 0.3: works with AmiTCP_NG and AmiNetXDuo as with Roadshow;
+    with Miami, Genesis, AmiTCP and others it shows the addresses, tests
+    the connection and opens the stack's own settings (Stack Options)
   - ZorroNet: Speed Test, and the speed of the network card in the line
     above the buttons
   - tooltips: rest the pointer on a button of the file window or on a
