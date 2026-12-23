@@ -106,6 +106,7 @@ static ULONG lsecs, lmics;
 static LONG lclick = -1;
 
 static LONG selected_paths(const char **v, LONG max, BOOL novol);
+static void draw_outlines(WORD dx, WORD dy);
 
 /* ------------------------------------------------------------------ */
 /* menus                                                               */
@@ -122,7 +123,7 @@ enum {
 
 #define MAX_TOOLS 48
 static ULONG toolserial[MAX_TOOLS];
-static struct NewMenu *dynmenu;
+static struct NewMenu *dynmenu;  /* and after its lines, their texts */
 
 static struct NewMenu dnewmenu[] = {
     { NM_TITLE, (STRPTR)"Desktop",              0, 0, 0, 0 },
@@ -159,9 +160,21 @@ static struct NewMenu dnewmenu[] = {
 #define N_DNEWMENU (sizeof(dnewmenu) / sizeof(dnewmenu[0]) - 1)
 
 /* the fixed menus plus a Tools menu with the programs' AppMenuItems */
+/* the menu keeps pointing at its texts, and the program that added a line
+ * may remove it while the menu is open: a copy */
+static STRPTR menu_text(char **at, const char *s, ULONG len)
+{
+    char *t = *at;
+    xstrlcpy(t, s, len);
+    *at += strlen(t) + 1;
+    return (STRPTR)t;
+}
+
 static void build_menus(void)
 {
     struct NewMenu *nm;
+    char *txt, *end;
+    LONG lines = N_DNEWMENU + 2, bytes = 0;
     LONG n = N_DNEWMENU, nt = 0;
     ZApp *a;
 
@@ -179,14 +192,23 @@ static void build_menus(void)
     dmenus = NULL;
     dmenus_gen++;
     if (dynmenu) FreeVec(dynmenu);
-    if (!(dynmenu = AllocVec(sizeof(struct NewMenu) * (N_DNEWMENU + MAX_TOOLS * 2 + 2), MEMF_CLEAR)))
-        return;
-    nm = dynmenu;
-    CopyMem(dnewmenu, nm, sizeof(struct NewMenu) * N_DNEWMENU);
     wbp_lock();
+    for (a = wbp_first(); a; a = wbp_next(a))
+        if (a->type == ZAPP_MENU) {
+            lines += 1;
+            bytes += strlen(a->text) + strlen(a->key) + 2;
+        }
+    if (!(dynmenu = AllocVec(sizeof(struct NewMenu) * lines + bytes + 80, MEMF_CLEAR))) {
+        wbp_unlock();
+        return;
+    }
+    nm = dynmenu;
+    txt = (char *)(nm + lines);
+    end = txt + bytes;
+    CopyMem(dnewmenu, nm, sizeof(struct NewMenu) * N_DNEWMENU);
     for (a = wbp_first(); a; a = wbp_next(a)) {
         ZApp *b;
-        if (a->type != ZAPP_MENU || a->usekey || nt >= MAX_TOOLS)
+        if (a->type != ZAPP_MENU || a->usekey || nt >= MAX_TOOLS || n >= lines - 1 || txt > end)
             continue;
         if (!nt) {
             nm[n].nm_Type = NM_TITLE;
@@ -197,15 +219,15 @@ static void build_menus(void)
             nm[n++].nm_Label = NM_BARLABEL;
             continue;
         }
-        nm[n].nm_Label = (STRPTR)a->text;
-        nm[n].nm_CommKey = a->key[0] ? (STRPTR)a->key : NULL;
+        nm[n].nm_Label = menu_text(&txt, a->text, sizeof(a->text));
+        nm[n].nm_CommKey = a->key[0] ? menu_text(&txt, a->key, sizeof(a->key)) : NULL;
         if (a->getkey) {
             nm[n++].nm_UserData = (APTR)DM_NONE;     /* a sub-menu title */
-            for (b = wbp_first(); b && nt < MAX_TOOLS; b = wbp_next(b))
+            for (b = wbp_first(); b && nt < MAX_TOOLS && n < lines - 1 && txt <= end; b = wbp_next(b))
                 if (b->type == ZAPP_MENU && b->usekey == a->getkey) {
                     nm[n].nm_Type = NM_SUB;
-                    nm[n].nm_Label = (STRPTR)b->text;
-                    nm[n].nm_CommKey = b->key[0] ? (STRPTR)b->key : NULL;
+                    nm[n].nm_Label = menu_text(&txt, b->text, sizeof(b->text));
+                    nm[n].nm_CommKey = b->key[0] ? menu_text(&txt, b->key, sizeof(b->key)) : NULL;
                     toolserial[nt] = b->serial;
                     nm[n++].nm_UserData = (APTR)(DM_APPBASE + nt++);
                 }
@@ -215,7 +237,6 @@ static void build_menus(void)
         nm[n++].nm_UserData = (APTR)(DM_APPBASE + nt++);
     }
     nm[n].nm_Type = NM_END;
-    /* labels point into the records: lay out while they are locked */
     if ((dmenus = CreateMenus(nm, GTMN_FrontPen, 0, TAG_DONE)) &&
         LayoutMenus(dmenus, dvi, GTMN_NewLookMenus, TRUE, TAG_DONE) && zdesk) {
         menus_init(dmenus);
@@ -254,12 +275,12 @@ static LONG read_file(const char *name, UBYTE **out)
 
 static UBYTE *next_chunk(UBYTE *buf, LONG len, LONG *pos, ULONG id, ULONG *clen)
 {
-    while (*pos + 8 <= len) {
+    while (*pos >= 0 && *pos + 8 <= len) {
         ULONG cid = *(ULONG *)(buf + *pos), l = *(ULONG *)(buf + *pos + 4);
         UBYTE *data = buf + *pos + 8;
+        if (l > (ULONG)(len - *pos - 8))
+            break;                      /* cut off, or damaged */
         *pos += 8 + ((l + 1) & ~1UL);
-        if (*pos > len + 1)
-            break;
         if (cid == id) {
             *clen = l;
             return data;
@@ -298,6 +319,8 @@ static void load_wallpaper(void)
         UBYTE *data = c + sizeof(*wp);
         if (cl < sizeof(*wp) || wp->wbp_Which != WBP_ROOT)
             continue;
+        if (wp->wbp_DataLength > cl - sizeof(*wp))
+            wp->wbp_DataLength = cl - sizeof(*wp);
         if (wp->wbp_Flags & WBPF_PATTERN) {
             LONG n = 32 * (wp->wbp_Depth > 0 ? wp->wbp_Depth : 1), i;
             BOOL any = FALSE;
@@ -664,20 +687,36 @@ static void reload(BOOL redraw)
     ULONG i;
     LONG j, k;
     DIcon *nw;
-    LONG nn = 0;
+    LONG nn = 0, max;
 
     listing_init(&l);
     if (virt_list(VIRT_DESKTOP, &l) != 0) {
         listing_free(&l);
         return;
     }
-    if (!(nw = AllocVec(sizeof(DIcon) * MAX_DICONS, MEMF_CLEAR))) {
+    /* room for what there is; programs can add AppIcons until the lock */
+    max = l.count + 8;
+    wbp_lock();
+    {
+        ZApp *a;
+        for (a = wbp_first(); a; a = wbp_next(a))
+            max += a->type == ZAPP_ICON;
+    }
+    wbp_unlock();
+    if (max > MAX_DICONS)
+        max = MAX_DICONS;
+    if (!(nw = AllocVec(sizeof(DIcon) * max, MEMF_CLEAR))) {
         listing_free(&l);
         return;
     }
+    /* the mouse may be dragging icons that move to other places now */
+    if (redraw && (lasso || dragging))
+        draw_outlines(mx1 - mx0, my1 - my0);
+    lmb = lasso = dragging = FALSE;
+    presshit = lclick = -1;
     for (j = 0; j < nic; j++)
         ic[j].seen = FALSE;
-    for (i = 0; i < l.count && nn < MAX_DICONS; i++) {
+    for (i = 0; i < l.count && nn < max; i++) {
         ZEntry *e = l.ent[i];
         DIcon *d = &nw[nn];
         if (!e->target)
@@ -709,7 +748,7 @@ static void reload(BOOL redraw)
     wbp_lock();
     {
         ZApp *a;
-        for (a = wbp_first(); a && nn < MAX_DICONS; a = wbp_next(a)) {
+        for (a = wbp_first(); a && nn < max; a = wbp_next(a)) {
             DIcon *d = &nw[nn];
             if (a->type != ZAPP_ICON)
                 continue;
@@ -963,7 +1002,16 @@ static void empty_trash(DIcon *d)
     if ((lk = Lock((STRPTR)d->path, SHARED_LOCK))) {
         if ((fib = AllocDosObject(DOS_FIB, NULL))) {
             if (Examine(lk, fib))
-                while (n < cap && ExNext(lk, fib)) {
+                while (ExNext(lk, fib)) {
+                    if (n == cap) {
+                        char **v2 = AllocVec(cap * 2 * sizeof(char *), MEMF_ANY);
+                        if (!v2)
+                            break;
+                        CopyMem(v, v2, n * sizeof(char *));
+                        FreeVec(v);
+                        v = v2;
+                        cap *= 2;
+                    }
                     LONG l = strlen(d->path) + strlen((char *)fib->fib_FileName) + 2;
                     if ((v[n] = AllocVec(l, MEMF_ANY))) {
                         path_join(v[n], l, d->path, (char *)fib->fib_FileName);
@@ -1149,6 +1197,10 @@ static void execute_command(void)
         return;
     {
         BPTR con = Open((STRPTR)"CON:0/40/640/200/Zorro Output/AUTO/CLOSE/WAIT", MODE_NEWFILE);
+        if (!con) {
+            gui_message("Zorro", "The command could not be started.");
+            return;
+        }
         if (SystemTags((STRPTR)cmd, SYS_Input, (ULONG)con, SYS_Output, 0,
                        SYS_Asynch, TRUE, NP_StackSize, 16384, TAG_DONE) != 0 && con)
             Close(con);

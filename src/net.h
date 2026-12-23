@@ -65,6 +65,8 @@ BOOL  rem_same(ZRemote *r, const ZUrl *u);
 const char *rem_proto_name(ZRemote *r);
 LONG  rem_list(ZRemote *r, const char *path, ZListing *l);
 BOOL  rem_isdir(ZRemote *r, const char *path);
+BOOL  rem_islink(ZRemote *r, const char *path);
+void  rem_mark_links(ZRemote *r, const char *path, ZListing *l);
 BOOL  rem_size(ZRemote *r, const char *path, ULONG *size);   /* TRUE if a file */
 /* date: the file's own, in seconds since 1978 local time, 0 = not known. get
  * fills it in (NULL: not wanted); put gives it to the new file. Not on FTP. */

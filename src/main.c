@@ -148,6 +148,8 @@ static void tick(void)
     zcur = cur;
     if ((zticks % 10) == 4)
         desktop_tick();
+    if ((zticks % 600) == 77)
+        temp_reap(FALSE);
     if ((zticks % 50) == 21)
         session_tick();
     if ((zticks % 15) == 7) {
@@ -437,6 +439,7 @@ out:
     zssl_cleanup();
     zsock_close();
     net_pass_clear();
+    temp_reap(TRUE);
     arc_cleanup();
     if (znotifyport) {
         struct Message *m;

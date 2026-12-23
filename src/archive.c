@@ -270,13 +270,10 @@ LONG arc_extract_entry(ZArc *a, struct xadFileInfo *fi, const char *out)
 BOOL arc_extract_temp(ZArc *a, const char *inner, char *out, ULONG len)
 {
     struct xadFileInfo *fi;
-    BPTR l;
-    if ((l = CreateDir((STRPTR)"T:Zorro")))
-        UnLock(l);
     for (fi = arc_files(a); fi; fi = fi->xfi_Next)
         if (fi->xfi_FileName && !Stricmp(fi->xfi_FileName, (STRPTR)inner) &&
             !(fi->xfi_Flags & XADFIF_DIRECTORY)) {
-            path_join(out, len, "T:Zorro", path_file(inner));
+            temp_path(inner, out, len);
             return arc_extract_entry(a, fi, out) == 0;
         }
     return FALSE;

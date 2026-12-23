@@ -40,6 +40,7 @@ void pane_init(Pane *p, int id)
 static void free_nodes(Pane *p)
 {
     struct Node *n;
+    grid_empty(p);
     while ((n = RemHead(&p->lbnodes)))
         FreeListBrowserNode(n);
 }
@@ -505,7 +506,7 @@ void pane_status(Pane *p, char *buf, ULONG len)
 
 void pane_notify_start(Pane *p)
 {
-    if (p->notifying || !p->path[0] || !znotifyport || p->rem)
+    if (p->notifying || !p->path[0] || !znotifyport || p->rem || url_is_remote(p->path))
         return;
     memset(&p->nr, 0, sizeof(p->nr));
     p->nr.nr_Name = (STRPTR)(p->arc ? p->arc->path : p->path);
@@ -519,8 +520,18 @@ void pane_notify_start(Pane *p)
 void pane_notify_stop(Pane *p)
 {
     if (p->notifying) {
+        struct Node *n, *next;
         EndNotify(&p->nr);
         p->notifying = FALSE;
+        /* what came before that and was not read yet points into this
+         * pane, which may be gone when it is */
+        Forbid();
+        for (n = znotifyport->mp_MsgList.lh_Head; (next = n->ln_Succ); n = next)
+            if (((struct NotifyMessage *)n)->nm_NReq == &p->nr) {
+                Remove(n);
+                ReplyMsg((struct Message *)n);
+            }
+        Permit();
     }
 }
 
@@ -580,6 +591,7 @@ static void apply_listing(Pane *p, ZListing *nl)
     build_nodes(p);
     p->sniffpos = 0;
     p->cursor = p->anchor = -1;
+    p->gen++;
 }
 
 static BOOL pane_go_local(Pane *p, const char *path, BOOL addhist);
@@ -925,6 +937,8 @@ static LONG reread(Pane *p, ZListing *nl)
         pane_remote_path(p, NULL, rp, sizeof(rp));
         return rem_list(p->rem, rp, nl);
     }
+    if (url_is_remote(p->path))
+        return ERROR_OBJECT_NOT_FOUND;  /* the connection was lost: not a drive called "ftp:" */
     if (p->arc) {
         LONG err;
         ZArc *na = arc_open(p->arc->path, &err);
@@ -970,8 +984,9 @@ void pane_refresh(Pane *p, BOOL keepsel)
         return;
     }
 
-    if (keepsel && p->lb) {
-        GetAttr(LISTBROWSER_Top, p->lb, &top);
+    if (keepsel) {
+        if (p->lb)
+            GetAttr(LISTBROWSER_Top, p->lb, &top);
         if ((cur = pane_cursor(p)))
             xstrlcpy(curname, cur->name, sizeof(curname));
         nsel = pane_selected_count(p);
@@ -993,14 +1008,22 @@ void pane_refresh(Pane *p, BOOL keepsel)
 
     /* restore selection */
     if (nsel) {
-        for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ) {
-            ZEntry *e = NULL;
-            GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
-            for (i = 0; e && i < nsel; i++)
-                if (sel[i] && !strcmp(sel[i], e->name)) {
-                    SetListBrowserNodeAttrs(n, LBNA_Selected, TRUE, TAG_DONE);
+        /* in the same order as before, most likely: the next one is
+         * looked for where the last one was found */
+        ULONG at = 0, k;
+        for (i = 0; i < p->lst.count; i++) {
+            ZEntry *e = p->lst.ent[i];
+            if (!e->lbnode)
+                continue;
+            for (k = 0; k < nsel; k++) {
+                char *s = sel[at];
+                if (s[0] == e->name[0] && !strcmp(s, e->name)) {
+                    SetListBrowserNodeAttrs(e->lbnode, LBNA_Selected, TRUE, TAG_DONE);
+                    at = (at + 1) % nsel;
                     break;
                 }
+                at = (at + 1) % nsel;
+            }
         }
         for (i = 0; i < nsel; i++)
             if (sel[i]) FreeVec(sel[i]);
@@ -1166,21 +1189,70 @@ void pane_set_sort(Pane *p, int by)
 /* ------------------------------------------------------------------ */
 /* opening                                                             */
 
+/* Files from servers and archives are opened from a copy in T:Zorro, that
+ * is in RAM most often. The program that shows one may start later and
+ * read it later, so a copy stays for ten minutes; one that is in use then
+ * cannot be deleted, and stays until the next time. */
+#define TEMPS     32
+#define TEMP_TIME 6000                  /* ticks of 100 ms */
+static struct { char *path; ULONG when; } temps[TEMPS];
+
+void temp_reap(BOOL all)
+{
+    int i;
+    for (i = 0; i < TEMPS; i++)
+        if (temps[i].path && (all || zticks - temps[i].when > TEMP_TIME)) {
+            if (!DeleteFile((STRPTR)temps[i].path) && IoErr() == ERROR_OBJECT_IN_USE && !all) {
+                temps[i].when = zticks;
+                continue;
+            }
+            FreeVec(temps[i].path);
+            temps[i].path = NULL;
+        }
+}
+
+/* the path for a copy of the file name (the last part of a path) */
+void temp_path(const char *name, char *out, ULONG len)
+{
+    char n[ZNAME_MAX], *s;
+    BPTR l;
+    int i;
+    if ((l = CreateDir((STRPTR)"T:Zorro")))
+        UnLock(l);
+    temp_reap(FALSE);
+    s = strrchr(name, '/');
+    xstrlcpy(n, s ? s + 1 : name, sizeof(n));
+    for (s = n; *s; s++)
+        if (*s == ':')
+            *s = '_';
+    path_join(out, len, "T:Zorro", n);
+    for (i = 0; i < TEMPS; i++)
+        if (temps[i].path && !Stricmp((STRPTR)temps[i].path, (STRPTR)out)) {
+            temps[i].when = zticks;
+            return;
+        }
+    for (i = 0; i < TEMPS && temps[i].path; i++)
+        ;
+    if (i < TEMPS && (temps[i].path = AllocVec(strlen(out) + 1, MEMF_ANY))) {
+        strcpy(temps[i].path, out);
+        temps[i].when = zticks;
+    }
+}
+
 /* a file found by a search on a server or in an archive, copied to
  * T:Zorro; out gets its path */
 static BOOL fetch_result(const char *full, char *out, ULONG len)
 {
-    BPTR l, fh;
+    BPTR fh;
     BOOL ok = FALSE, abort = FALSE;
     char err[160] = "The archive may be damaged.";
-    if ((l = CreateDir((STRPTR)"T:Zorro"))) UnLock(l);
     gui_busy(TRUE);
     if (url_is_remote(full)) {
         ZUrl u;
         ZRemote *r;
         ULONG bytes = 0;
         if (url_parse(full, &u) && (r = rem_open(&u, err, sizeof(err)))) {
-            path_join(out, len, "T:Zorro", path_file(u.path));
+            temp_path(u.path, out, len);
             if ((fh = Open((STRPTR)out, MODE_NEWFILE))) {
                 ok = rem_get(r, u.path, fh, NULL, &abort, &bytes) == 0;
                 Close(fh);
@@ -1225,9 +1297,8 @@ static void open_entry(Pane *p, ZEntry *e)
         char rp[ZPATH_MAX], tmp[ZPATH_MAX];
         BOOL abort = FALSE;
         ULONG bytes = 0;
-        BPTR fh, l;
-        if ((l = CreateDir((STRPTR)"T:Zorro"))) UnLock(l);
-        path_join(tmp, sizeof(tmp), "T:Zorro", e->name);
+        BPTR fh;
+        temp_path(e->name, tmp, sizeof(tmp));
         pane_remote_path(p, e->name, rp, sizeof(rp));
         gui_busy(TRUE);
         if ((fh = Open((STRPTR)tmp, MODE_NEWFILE))) {
@@ -1313,6 +1384,7 @@ void pane_open_selected(Pane *p)
     struct Node *n;
     ZEntry *files[16];
     int nf = 0, i;
+    ULONG gen;
     ZEntry *dir = NULL, *cur = pane_cursor(p);
 
     for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ) {
@@ -1327,7 +1399,10 @@ void pane_open_selected(Pane *p)
     if (!dir && !nf && cur) {
         if (cur->dtype > 0) dir = cur; else files[nf++] = cur;
     }
-    for (i = 0; i < nf; i++)
+    /* (one that is shown here, like an archive, replaces the listing the
+     * others are in) */
+    gen = p->gen;
+    for (i = 0; i < nf && p->gen == gen; i++)
         open_entry(p, files[i]);
     if (dir && !nf)
         open_entry(p, dir);           /* entering a folder replaces the listing */
@@ -1412,7 +1487,7 @@ static BOOL dir_date(const char *path, struct DateStamp *ds)
 void pane_poll(Pane *p)
 {
     struct DateStamp ds;
-    if (!p->path[0] || p->rem || p->virt)
+    if (!p->path[0] || p->rem || p->virt || url_is_remote(p->path))
         return;
     if (dir_date(p->arc ? p->arc->path : p->path, &ds) && CompareDates(&ds, &p->ddate) != 0) {
         if (p->ddate.ds_Days || p->ddate.ds_Minute || p->ddate.ds_Tick)

@@ -222,9 +222,9 @@ static BOOL do_one(Pane *p, const char *from, const char *to, char *err, ULONG e
         if (err) xstrlcpy(err, p->rem->error, elen);
         return FALSE;
     }
-    path_join(a, sizeof(a), p->path, from);
-    path_join(b, sizeof(b), p->path, to);
-    if (Rename((STRPTR)a, (STRPTR)b))
+    if (!path_join(a, sizeof(a), p->path, from) || !path_join(b, sizeof(b), p->path, to))
+        SetIoErr(ERROR_OBJECT_TOO_LARGE);
+    else if (Rename((STRPTR)a, (STRPTR)b))
         return TRUE;
     if (err) Fault(IoErr(), NULL, (STRPTR)err, elen);
     return FALSE;

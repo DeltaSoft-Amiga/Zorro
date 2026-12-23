@@ -138,14 +138,18 @@ STRPTR pool_strdup(APTR pool, const char *s)
 /* ------------------------------------------------------------------ */
 /* paths                                                               */
 
-void path_join(char *dst, ULONG len, const char *dir, const char *name)
+/* FALSE: it did not fit, and dst is not the path of name */
+BOOL path_join(char *dst, ULONG len, const char *dir, const char *name)
 {
-    LONG n = xstrlcpy(dst, dir, len);
-    if (n > 0 && dst[n - 1] != ':' && dst[n - 1] != '/' && n < (LONG)len - 1) {
+    ULONG n = xstrlcpy(dst, dir, len), k = strlen(name);
+    if (dir[n])
+        return FALSE;
+    if (n && dst[n - 1] != ':' && dst[n - 1] != '/' && n + 1 < len) {
         dst[n++] = '/';
         dst[n] = 0;
     }
     xstrlcpy(dst + n, name, len - n);
+    return n + k < len;
 }
 
 const char *path_file(const char *path)

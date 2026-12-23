@@ -288,6 +288,11 @@ void sftp_close(ZSftp *z)
 /* ------------------------------------------------------------------ */
 /* operations                                                          */
 
+static ULONG attr_size(const LIBSSH2_SFTP_ATTRIBUTES *a)
+{
+    return !(a->flags & LIBSSH2_SFTP_ATTR_SIZE) ? 0 : a->filesize > 0xFFFFFFFFULL ? 0xFFFFFFFF : (ULONG)a->filesize;
+}
+
 LONG sftp_stat(ZSftp *z, const char *path, BOOL *dir, ULONG *size)
 {
     LIBSSH2_SFTP_ATTRIBUTES a;
@@ -298,7 +303,7 @@ LONG sftp_stat(ZSftp *z, const char *path, BOOL *dir, ULONG *size)
         return ERROR_OBJECT_NOT_FOUND;
     }
     *dir = LIBSSH2_SFTP_S_ISDIR(a.permissions);
-    *size = (a.flags & LIBSSH2_SFTP_ATTR_SIZE) ? (a.filesize > 0xFFFFFFFFULL ? 0xFFFFFFFF : (ULONG)a.filesize) : 0;
+    *size = attr_size(&a);
     return 0;
 }
 
@@ -319,27 +324,33 @@ LONG sftp_list(ZSftp *z, const char *path, ZListing *l, char *err, ULONG errlen)
     }
     while ((n = libssh2_sftp_readdir(h, name8, sizeof(name8), &a)) > 0) {
         BOOL dir = LIBSSH2_SFTP_S_ISDIR(a.permissions);
-        ULONG size = (a.flags & LIBSSH2_SFTP_ATTR_SIZE) ? (ULONG)a.filesize : 0;
+        ULONG size = attr_size(&a);
+        BOOL link = LIBSSH2_SFTP_S_ISLNK(a.permissions);
         LONG t = (a.flags & LIBSSH2_SFTP_ATTR_ACMODTIME) && a.mtime > EPOCH_DIFF ? (LONG)(a.mtime - EPOCH_DIFF) : 0;
         if (!strcmp(name8, ".") || !strcmp(name8, ".."))
             continue;
-        if (LIBSSH2_SFTP_S_ISLNK(a.permissions)) {
+        if (link) {
             /* show a link as what it points to */
             LIBSSH2_SFTP_ATTRIBUTES ta;
             char full[ZPATH_MAX * 2];
             snprintf(full, sizeof(full), "%s/%s", strcmp(p8, "/") ? p8 : "", name8);
             if (!libssh2_sftp_stat(z->sftp, full, &ta)) {
                 dir = LIBSSH2_SFTP_S_ISDIR(ta.permissions);
-                size = (ULONG)ta.filesize;
+                size = attr_size(&ta);
             }
         }
         net_from_utf8(name8, name, sizeof(name));
-        rem_listing_add(l, name, dir, size, t);
+        if (rem_listing_add(l, name, dir, size, t) && link)
+            l->ent[l->count - 1]->flags |= ZEF_LINK;
     }
-    if (n < 0 && n != LIBSSH2_ERROR_EAGAIN)
+    if (n < 0) {
+        /* not a part of a folder as if it were all of it */
         set_sftp_err(z, "Cannot read folder");
+        xstrlcpy(err, z->err, errlen);
+        l->error = ERROR_OBJECT_NOT_FOUND;
+    }
     libssh2_sftp_closedir(h);
-    return l->error = 0;
+    return l->error;
 }
 
 /* utc: the file's date, seconds since 1978 (NULL: not wanted) */
@@ -400,7 +411,7 @@ LONG sftp_put(ZSftp *z, const char *path, BPTR in, LONG utc, volatile BOOL *abor
         char *p = buf;
         while (n > 0) {
             ssize_t w = libssh2_sftp_write(h, p, n);
-            if (w < 0) {
+            if (w <= 0) {
                 set_sftp_err(z, "Upload failed");
                 err = ERROR_WRITE_PROTECTED;
                 break;
@@ -414,7 +425,10 @@ LONG sftp_put(ZSftp *z, const char *path, BPTR in, LONG utc, volatile BOOL *abor
     }
     if (n < 0 && !err)
         err = IoErr();
-    libssh2_sftp_close(h);
+    if (libssh2_sftp_close(h) && !err && !*abort) {
+        set_sftp_err(z, "Upload failed");       /* a full disk can show here only */
+        err = ERROR_WRITE_PROTECTED;
+    }
     if (utc > 0 && !err && !*abort) {
         /* the date of the original; a server may refuse, that is no error */
         LIBSSH2_SFTP_ATTRIBUTES a;

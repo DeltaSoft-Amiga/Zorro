@@ -73,7 +73,11 @@ static void walk(BPTR l, int depth, Sum *s)
                 broken = TRUE;
                 break;
             }
-            if (fib->fib_DirEntryType > 0 && fib->fib_DirEntryType != ST_SOFTLINK) {
+            /* links to drawers are not followed: they can make loops */
+            if (fib->fib_DirEntryType == ST_LINKDIR || fib->fib_DirEntryType == ST_SOFTLINK) {
+                Sum f = { 0, 0, 1, 0 };
+                add(s, &f);
+            } else if (fib->fib_DirEntryType > 0) {
                 BPTR old = CurrentDir(l), sub = Lock(fib->fib_FileName, SHARED_LOCK);
                 Sum in = { 0, 0, 0, 1 };
                 int k = -1;

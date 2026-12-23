@@ -369,11 +369,25 @@ int openwith_items(Pane *p, BOOL here, const char **labels, int max)
 static BOOL put(char *out, ULONG *len, const char *s)
 {
     ULONG l = strlen(s);
-    if (*len + l + 1 > OW_CMDMAX)
+    if (*len + l + 1 > OW_CMDMAX) {
+        *len = OW_CMDMAX;               /* nor will anything after it */
         return FALSE;
+    }
     memcpy(out + *len, s, l + 1);
     *len += l;
     return TRUE;
+}
+
+/* in quotes, with the characters that mean something there marked */
+static void put_quoted(char *out, ULONG *len, const char *s)
+{
+    char c[3] = { '*', 0, 0 };
+    put(out, len, "\"");
+    for (; *s; s++) {
+        c[1] = *s;
+        put(out, len, *s == '"' || *s == '*' ? c : c + 1);
+    }
+    put(out, len, "\"");
 }
 
 static void put_files(Pane *p, char *out, ULONG *len, ZEntry **v, ULONG n)
@@ -383,9 +397,7 @@ static void put_files(Pane *p, char *out, ULONG *len, ZEntry **v, ULONG n)
     for (i = 0; i < n; i++) {
         pane_entry_path(p, v[i], full, sizeof(full));
         if (i) put(out, len, " ");
-        put(out, len, "\"");
-        put(out, len, full);
-        put(out, len, "\"");
+        put_quoted(out, len, full);
     }
 }
 
@@ -401,12 +413,12 @@ static BOOL expand(Pane *p, const char *cmd, ZEntry **v, ULONG n, char *out)
             cmd++;
             if (*cmd == 'f') { put_files(p, out, &len, v, n); used = TRUE; continue; }
             if (*cmd == 'n') {
-                if (n) { put(out, &len, "\""); put(out, &len, path_file(v[0]->name)); put(out, &len, "\""); }
+                if (n) put_quoted(out, &len, path_file(v[0]->name));
                 used = TRUE;
                 continue;
             }
             if (*cmd == 'p') {
-                put(out, &len, "\""); put(out, &len, p->path); put(out, &len, "\"");
+                put_quoted(out, &len, p->path);
                 used = TRUE;
                 continue;
             }
@@ -419,7 +431,7 @@ static BOOL expand(Pane *p, const char *cmd, ZEntry **v, ULONG n, char *out)
         put(out, &len, " ");
         put_files(p, out, &len, v, n);
     }
-    return TRUE;
+    return len < OW_CMDMAX;         /* never with some of the files only */
 }
 
 /* start a Workbench program with files as its arguments */

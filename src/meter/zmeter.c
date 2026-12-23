@@ -991,10 +991,12 @@ static void weather_fetch(void)
     wnew = wx;
     strcpy(wplace, cfg.place);
     wfahr = cfg.fahrenheit;
+    Forbid();           /* it clears wproc when it ends: not before it is set */
     wproc = CreateNewProcTags(NP_Entry, (ULONG)weather_entry,
                               NP_Name, (ULONG)"ZorroMeter weather",
                               NP_Priority, -1,
                               NP_StackSize, 16384, TAG_DONE);
+    Permit();
 }
 
 /* the fetch is done: show it */
@@ -3844,7 +3846,11 @@ int main(int argc, char **argv)
                 ULONG dt;
                 WaitIO((struct IORequest *)treq);
                 GetSysTime(&now);
-                acc += (now.tv_secs - last.tv_secs) * 1000000 + now.tv_micro - last.tv_micro;
+                /* the clock may have been set: then a tick is what it should be */
+                if (now.tv_secs < last.tv_secs || now.tv_secs - last.tv_secs > 60)
+                    acc += TICK_US;
+                else
+                    acc += (now.tv_secs - last.tv_secs) * 1000000 + now.tv_micro - last.tv_micro;
                 last = now;
                 if (acc >= 1000000 - TICK_US / 2) {
                     BOOL busy = FALSE;
@@ -3886,8 +3892,10 @@ int main(int argc, char **argv)
                     /* the Zorro desktop came or went: widgets or windows */
                     if (cfg.mode == 0 && !busy && (zorro_desktop() != NULL) != widget) {
                         close_all();
-                        if (!open_all())
+                        if (!open_all()) {
+                            run = FALSE;
                             break;
+                        }
                         for (i = 0; i < nwg; i++)
                             wgs[i].reshape = 5;     /* when the desktop has drawn itself */
                     }

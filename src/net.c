@@ -545,10 +545,16 @@ ZEntry *lst_new_entry(ZListing *l, const char *name, BOOL dir)
     ZEntry *e;
     if (!name[0] || !strcmp(name, ".") || !strcmp(name, ".."))
         return NULL;
-    if (!(e = AllocPooled(l->pool, sizeof(ZEntry))))
+    /* (l->error: a listing that is not complete must not pass for one) */
+    if (!l->pool || !(e = AllocPooled(l->pool, sizeof(ZEntry)))) {
+        l->error = ERROR_NO_FREE_STORE;
         return NULL;
+    }
     memset(e, 0, sizeof(*e));
-    e->name = pool_strdup(l->pool, name);
+    if (!(e->name = pool_strdup(l->pool, name))) {
+        l->error = ERROR_NO_FREE_STORE;
+        return NULL;
+    }
     e->dtype = dir ? ST_USERDIR : ST_FILE;
     return e;
 }
@@ -566,19 +572,25 @@ BOOL lst_finish_entry(ZListing *l, ZEntry *e)
         fmt_size(tmp, sizeof(tmp), e->size);
         e->sizetxt = pool_strdup(l->pool, tmp);
         l->nfiles++;
-        l->totalsize += e->size;
+        if (l->totalsize + e->size >= l->totalsize)
+            l->totalsize += e->size;
     }
     if (e->date.ds_Days) {
         fmt_date(tmp, sizeof(tmp), &e->date);
         e->datetxt = pool_strdup(l->pool, tmp);
     } else
         e->datetxt = (STRPTR)"";
-    if (!e->sizetxt || !e->datetxt)
+    if (!e->sizetxt || !e->datetxt) {
+        l->error = ERROR_NO_FREE_STORE;
         return FALSE;
+    }
     if (l->count == l->cap) {
         ULONG ncap = l->cap ? l->cap * 2 : 128;
         ZEntry **n = AllocPooled(l->pool, ncap * sizeof(ZEntry *));
-        if (!n) return FALSE;
+        if (!n) {
+            l->error = ERROR_NO_FREE_STORE;
+            return FALSE;
+        }
         if (l->ent) CopyMemQuick(l->ent, n, l->count * sizeof(ZEntry *));
         l->ent = n;
         l->cap = ncap;
@@ -593,7 +605,7 @@ static void parse_mlsd(ZListing *l, char *line)
     char *name = strstr(line, "; ");
     char *f;
     ZEntry *e;
-    BOOL dir = FALSE;
+    BOOL dir = FALSE, link = FALSE;
     ULONG size = 0;
     int y = 0, mo = 0, d = 0, h = 0, mi = 0;
     if (!name)
@@ -607,6 +619,7 @@ static void parse_mlsd(ZListing *l, char *line)
             if (!Stricmp((STRPTR)f + 5, (STRPTR)"cdir") || !Stricmp((STRPTR)f + 5, (STRPTR)"pdir"))
                 return;
             dir = !Stricmp((STRPTR)f + 5, (STRPTR)"dir");
+            link = !dir && Stricmp((STRPTR)f + 5, (STRPTR)"file");      /* OS.unix=slink:... */
         } else if (!Strnicmp((STRPTR)f, (STRPTR)"size=", 5))
             size = strtoul(f + 5, NULL, 10);
         else if (!Strnicmp((STRPTR)f, (STRPTR)"modify=", 7))
@@ -615,6 +628,8 @@ static void parse_mlsd(ZListing *l, char *line)
     }
     if ((e = lst_new_entry(l, name, dir))) {
         e->size = dir ? 0 : size;
+        if (link)
+            e->flags |= ZEF_LINK;
         set_date_utc(e, y, mo, d, h, mi);
         lst_finish_entry(l, e);
     }
@@ -662,6 +677,8 @@ static void parse_list(ZListing *l, char *line)
             y = atoi(tm);
         if ((e = lst_new_entry(l, name, dir))) {
             e->size = dir ? 0 : size;
+            if (link)
+                e->flags |= ZEF_LINK;
             set_date(e, y, mo, day, h, mi);
             lst_finish_entry(l, e);
         }
@@ -707,7 +724,7 @@ LONG ftp_list(ZFtp *f, const char *path, ZListing *l)
     LONG ds;
     char *buf, line[600];
     LONG blen = 0, bcap = 8192, n;
-    BOOL mlsd = f->mlsd;
+    BOOL mlsd = f->mlsd, cut = FALSE, plain = FALSE;
     int c;
 
     listing_free(l);
@@ -720,11 +737,15 @@ again:
         FreeVec(buf);
         return l->error = ERROR_OBJECT_NOT_FOUND;
     }
-    c = mlsd ? ftp_cmd(f, "MLSD %s", path) : ftp_cmd(f, "LIST -a %s", path);
+    c = ftp_cmd(f, mlsd ? "MLSD %s" : plain ? "LIST %s" : "LIST -a %s", path);
     if (c != 150 && c != 125) {
         CloseSocket(ds);
         if (mlsd && c >= 500 && c != 550) {
             mlsd = f->mlsd = FALSE;     /* no MLSD: plain LIST */
+            goto again;
+        }
+        if (!mlsd && !plain && c >= 500) {
+            plain = TRUE;               /* "-a" was taken for a name */
             goto again;
         }
         FreeVec(buf);
@@ -734,20 +755,30 @@ again:
     for (;;) {
         if (blen == bcap) {
             char *nb = AllocVec(bcap * 2, MEMF_ANY);
-            if (!nb) break;
+            if (!nb) { cut = TRUE; break; }
             CopyMem(buf, nb, blen);
             FreeVec(buf);
             buf = nb;
             bcap *= 2;
         }
-        if (!wait_sock(ds, FALSE, NET_TIMEOUT))
+        if (!wait_sock(ds, FALSE, NET_TIMEOUT)) { cut = TRUE; break; }
+        if ((n = recv(ds, buf + blen, bcap - blen, 0)) <= 0) {
+            cut = n < 0;
             break;
-        if ((n = recv(ds, buf + blen, bcap - blen, 0)) <= 0)
-            break;
+        }
         blen += n;
     }
     CloseSocket(ds);
-    get_reply(f);                       /* 226 */
+    if (get_reply(f) / 100 != 2 || cut) {
+        /* part of a folder is worse than none: a sync or a move would
+         * take what is missing for deleted */
+        FreeVec(buf);
+        return l->error = ERROR_OBJECT_NOT_FOUND;
+    }
+    if (!blen && !mlsd && !plain) {
+        plain = TRUE;                   /* the same, without an error */
+        goto again;
+    }
     {
         LONG i = 0;
         while (i < blen) {
@@ -767,7 +798,7 @@ again:
         }
     }
     FreeVec(buf);
-    return l->error = 0;
+    return l->error;
 }
 
 BOOL ftp_isdir(ZFtp *f, const char *rpath)
@@ -819,7 +850,10 @@ static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL 
         for (;;) {
             if (*abort) break;
             if (!wait_sock(ds, FALSE, NET_TIMEOUT)) { err = ERROR_NOT_A_DOS_DISK; break; }
-            if ((n = recv(ds, buf, 32768, 0)) <= 0) break;
+            if ((n = recv(ds, buf, 32768, 0)) <= 0) {
+                if (n < 0) err = ERROR_NOT_A_DOS_DISK;
+                break;
+            }
             if (Write(fh, buf, n) != n) { err = IoErr(); break; }
             *bytes += n;
         }
@@ -828,6 +862,7 @@ static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL 
     FreeVec(buf);
     if (*abort) {
         ftp_cmd(f, "ABOR");
+        f->code = 0;                    /* one or two replies more: not to be used again */
         return ERROR_BREAK;
     }
     if (get_reply(f) != 226 && f->code != 250 && !err)
@@ -999,13 +1034,62 @@ LONG rem_list(ZRemote *r, const char *path, ZListing *l)
     return done(r, sftp_list(r->sftp, path, l, r->error, sizeof(r->error)));
 }
 
+/* Many FTP servers say "folder" for a link to a folder where they give exact
+ * listings (MLSD); only the plain listing tells them apart. Marks the links
+ * in l, the listing of path. For who is going to delete what is in there */
+void rem_mark_links(ZRemote *r, const char *path, ZListing *l)
+{
+    ZListing t;
+    ULONG i, k;
+    if (!r->ftp || !r->ftp->mlsd)
+        return;
+    listing_init(&t);
+    r->ftp->mlsd = FALSE;
+    if (!ftp_list(r->ftp, path, &t))
+        for (i = 0; i < t.count; i++) {
+            if (!(t.ent[i]->flags & ZEF_LINK))
+                continue;
+            for (k = 0; k < l->count; k++)
+                if (!strcmp(l->ent[k]->name, t.ent[i]->name))
+                    l->ent[k]->flags |= ZEF_LINK;
+        }
+    r->ftp->mlsd = TRUE;
+    r->lost = r->ftp->code == 0;       /* the error text of before stays */
+    listing_free(&t);
+}
+
+/* is path a link? As above */
+BOOL rem_islink(ZRemote *r, const char *path)
+{
+    ZListing t;
+    ULONG i;
+    BOOL link = FALSE, was;
+    char up[ZPATH_MAX], *name;
+    if (!r->ftp)
+        return FALSE;
+    xstrlcpy(up, path, sizeof(up));
+    if (!(name = strrchr(up, '/')) || !name[1])
+        return FALSE;
+    *name++ = 0;
+    was = r->ftp->mlsd;
+    r->ftp->mlsd = FALSE;
+    listing_init(&t);
+    if (!ftp_list(r->ftp, up[0] ? up : "/", &t))
+        for (i = 0; i < t.count && !link; i++)
+            link = !strcmp(t.ent[i]->name, name) && (t.ent[i]->flags & ZEF_LINK);
+    r->ftp->mlsd = was;
+    r->lost = r->ftp->code == 0;       /* the error text of before stays */
+    listing_free(&t);
+    return link;
+}
+
 BOOL rem_isdir(ZRemote *r, const char *path)
 {
     BOOL d = FALSE;
     ULONG sz;
     if (r->ftp) {
         d = ftp_isdir(r->ftp, path);
-        done(r, 0);
+        r->lost = r->ftp->code == 0;       /* the error text of before stays */
         return d;
     }
     if (r->smb)

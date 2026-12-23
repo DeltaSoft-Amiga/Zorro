@@ -21,6 +21,9 @@ typedef struct ZJob {
     char    current[ZNAME_MAX];
     volatile BOOL  abort, finished;
     int     policy;
+    ULONG   left;                /* things skipped so far */
+    BOOL    kept;                /* OP_MOVE: some originals stay because of that */
+    char    sbuf[ZPATH_MAX], dbuf[ZPATH_MAX];   /* the paths being worked on */
     struct ZArc *arc;            /* archive being read (worker side) */
     struct ZRemote *rem;         /* server connection (worker side) */
     LONG    rc;                  /* OP_PACK: return code of the packer */

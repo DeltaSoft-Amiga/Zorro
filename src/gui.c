@@ -852,6 +852,8 @@ static void rebuild_panes(void)
 {
     Object *np;
     int i;
+    if (!zwinobj || !zwin)
+        return;
     for (i = 0; i < ZPANES; i++) {
         STRPTR t = NULL;
         pane_detach(&zpane[i]);
@@ -889,7 +891,7 @@ void gui_set_split(int mode)
 {
     int i;
 
-    if (mode == zsplit)
+    if (mode == zsplit || !zwin)
         return;
     for (i = 0; i < ZPANES; i++)
         pane_detach(&zpane[i]);
@@ -932,9 +934,12 @@ void gui_tabs_changed(Pane *p, BOOL relayout)
 
 /* ------------------------------------------------------------------ */
 
+static struct Task *guitask;
+
 /* the screen and what all windows share */
 BOOL gui_open(BOOL show)
 {
+    guitask = FindTask(NULL);
     if (!(zscr = LockPubScreen(NULL)))
         return FALSE;
     zdri = GetScreenDrawInfo(zscr);
@@ -1180,6 +1185,21 @@ BOOL gui_new_window(const char *path, BOOL split)
     return TRUE;
 }
 
+/* a window that is open, for commands from outside: the current one, or
+ * another; FALSE: all are iconified, or there is only the desktop */
+BOOL gui_have_window(void)
+{
+    ZWinCtx *c;
+    if (zwin)
+        return TRUE;
+    FOR_WINDOWS(c)
+        if (c->win && !c->closing) {
+            zcur = c;
+            return TRUE;
+        }
+    return FALSE;
+}
+
 /* close a window and free what it had; another one becomes current */
 void gui_close_window(ZWinCtx *c)
 {
@@ -1357,6 +1377,8 @@ static void activate_path(void)
 {
     STRPTR s = NULL;
     LONG len;
+    if (!zwin)
+        return;
     GetAttr(STRINGA_TextVal, G->pathstr, (ULONG *)&s);
     len = s ? strlen((char *)s) : 0;
     ActivateLayoutGadget((struct Gadget *)G->root, zwin, NULL, (ULONG)G->pathstr);
@@ -1380,6 +1402,8 @@ static void toggle_info(void)
 
 static void toggle_preview(void)
 {
+    if (!zwin)
+        return;
     if (!zpreview_on) {
         Object *o = preview_create();
         if (!o)
@@ -3100,7 +3124,7 @@ BOOL gui_handle(ULONG result, UWORD code)
     case WMHI_UNICONIFY:
         zwin = RA_OpenWindow(zwinobj);
         if (!zwin)
-            return FALSE;
+            zcur->closing = TRUE;       /* no memory for it: only this one goes */
         break;
     }
     return TRUE;
@@ -3227,6 +3251,8 @@ BOOL gui_ask_secret(const char *title, const char *prompt, char *buf, ULONG len)
 /* SSH host key prompt; called from any task */
 BOOL gui_confirm_hostkey(const char *host, const char *keytype, const char *fingerprint, BOOL changed)
 {
+    /* another task: the window could be closed under the question */
+    struct Window *ref = FindTask(NULL) == guitask ? zwin : NULL;
     struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)"Zorro - Server identity", NULL, NULL };
     if (changed) {
         es.es_TextFormat = (STRPTR)"WARNING: the identity of \"%s\" has CHANGED!\n\n"
@@ -3236,14 +3262,14 @@ BOOL gui_confirm_hostkey(const char *host, const char *keytype, const char *fing
                                    "Zorro will not connect. If the change is expected,\n"
                                    "remove the old key from ENVARC:Zorro/known_hosts.";
         es.es_GadgetFormat = (STRPTR)"OK";
-        EasyRequest(zwin, &es, NULL, (ULONG)host, (ULONG)keytype, (ULONG)fingerprint);
+        EasyRequest(ref, &es, NULL, (ULONG)host, (ULONG)keytype, (ULONG)fingerprint);
         return FALSE;
     }
     es.es_TextFormat = (STRPTR)"This is the first connection to \"%s\".\n\n"
                                "Its %s key fingerprint is:\n%s\n\n"
                                "Trust this server and remember it?";
     es.es_GadgetFormat = (STRPTR)"Trust|Cancel";
-    return EasyRequest(zwin, &es, NULL, (ULONG)host, (ULONG)keytype, (ULONG)fingerprint) == 1;
+    return EasyRequest(ref, &es, NULL, (ULONG)host, (ULONG)keytype, (ULONG)fingerprint) == 1;
 }
 
 /* ------------------------------------------------------------------ */

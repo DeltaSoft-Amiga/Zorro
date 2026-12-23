@@ -259,13 +259,13 @@ static LONG list_shares(ZSmb *z, ZListing *l)
         char name[128];
         /* folders only: no printers, no IPC$ or hidden admin shares */
         if ((s->type & 3) != SMB2_SHARE_TYPE_DISKTREE || (s->type & SMB2_SHARE_TYPE_HIDDEN) ||
-            !s->netname || s->netname[strlen(s->netname) - 1] == '$')
+            !s->netname || !s->netname[0] || s->netname[strlen(s->netname) - 1] == '$')
             continue;
         net_from_utf8(s->netname, name, sizeof(name));
         rem_listing_add(l, name, TRUE, 0, 0);
     }
     smb2_free_data(z->ctx, rep);
-    return l->error = 0;
+    return l->error;
 }
 
 LONG smb_list(ZSmb *z, const char *path, ZListing *l, char *err, ULONG errlen)
@@ -299,9 +299,11 @@ LONG smb_list(ZSmb *z, const char *path, ZListing *l, char *err, ULONG errlen)
         t = de->st.smb2_mtime > EPOCH_DIFF ? (LONG)(de->st.smb2_mtime - EPOCH_DIFF) : 0;
         net_from_utf8(de->name, name, sizeof(name));
         rem_listing_add(l, name, dir, de->st.smb2_size > 0xFFFFFFFFULL ? 0xFFFFFFFF : (ULONG)de->st.smb2_size, t);
+        if (de->st.smb2_type == SMB2_TYPE_LINK && l->count)
+            l->ent[l->count - 1]->flags |= ZEF_LINK;
     }
     smb2_closedir(z->ctx, d);
-    return l->error = 0;
+    return l->error;
 }
 
 LONG smb_stat(ZSmb *z, const char *path, BOOL *dir, ULONG *size)
@@ -354,8 +356,10 @@ LONG smb_get(ZSmb *z, const char *path, BPTR out, LONG *utc, volatile BOOL *abor
          * servers answer badly, and one round trip less */
         struct smb2_stat_64 st;
         uint64_t left = ~0ULL;
+        BOOL sized = FALSE;
         if (smb2_fstat(z->ctx, fh, &st) >= 0) {
             left = st.smb2_size;
+            sized = TRUE;
             if (utc && st.smb2_mtime > EPOCH_DIFF)
                 *utc = (LONG)(st.smb2_mtime - EPOCH_DIFF);
         }
@@ -367,6 +371,10 @@ LONG smb_get(ZSmb *z, const char *path, BPTR out, LONG *utc, volatile BOOL *abor
             }
             *bytes += n;
             left -= n;
+        }
+        if (sized && left > 0 && !n && !err && !*abort) {
+            snprintf(z->err, sizeof(z->err), "Download failed: the file ended early");
+            err = ERROR_READ_PROTECTED;
         }
     }
     if (!err && !*abort && n < 0) {
@@ -420,7 +428,10 @@ LONG smb_put(ZSmb *z, const char *path, BPTR in, LONG utc, volatile BOOL *abort,
         err = IoErr();
     if (utc > 0 && !err && !*abort)     /* a server may refuse: no error */
         smb2_set_write_time(z->ctx, fh, (time_t)((ULONG)utc + EPOCH_DIFF));
-    smb2_close(z->ctx, fh);
+    if (smb2_close(z->ctx, fh) < 0 && !err && !*abort) {
+        set_err(z, "Upload failed");
+        err = ERROR_WRITE_PROTECTED;
+    }
     FreeVec(buf);
     return *abort ? ERROR_BREAK : err;
 }

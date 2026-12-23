@@ -406,8 +406,8 @@ BOOL search_step(Pane *p, ULONG ms)
         /* into real folders only: links can make loops */
         if (fib->fib_DirEntryType == ST_USERDIR) {
             char sub[ZPATH_MAX];
-            path_join(sub, sizeof(sub), s->cur, fib->fib_FileName);
-            queue_dir(s, sub);
+            if (path_join(sub, sizeof(sub), s->cur, (char *)fib->fib_FileName))
+                queue_dir(s, sub);
         }
         if (match_name(&s->name, (char *)fib->fib_FileName)) {
             add_result(p, s, fib);
