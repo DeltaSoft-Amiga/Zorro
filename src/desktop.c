@@ -81,6 +81,8 @@ typedef struct DIcon {
 
 struct Window *zdesk;
 static struct Menu *dmenus;
+static BOOL dmenus_stale;       /* to be made again, see build_menus */
+static ULONG dmenus_gen;        /* counts the strips made */
 static APTR dvi;
 static DIcon *ic;
 static LONG nic;
@@ -163,10 +165,19 @@ static void build_menus(void)
     LONG n = N_DNEWMENU, nt = 0;
     ZApp *a;
 
-    if (zdesk && dmenus)
-        ClearMenuStrip(zdesk);
+    dmenus_stale = FALSE;
+    if (zdesk && dmenus) {
+        ClearMenuStrip(zdesk);          /* waits while the menu is open */
+        if (menus_picked(zdesk)) {
+            /* what was just picked is in this strip: later (desktop_tick) */
+            ResetMenuStrip(zdesk, dmenus);
+            dmenus_stale = TRUE;
+            return;
+        }
+    }
     if (dmenus) FreeMenus(dmenus);
     dmenus = NULL;
+    dmenus_gen++;
     if (dynmenu) FreeVec(dynmenu);
     if (!(dynmenu = AllocVec(sizeof(struct NewMenu) * (N_DNEWMENU + MAX_TOOLS * 2 + 2), MEMF_CLEAR)))
         return;
@@ -206,8 +217,10 @@ static void build_menus(void)
     nm[n].nm_Type = NM_END;
     /* labels point into the records: lay out while they are locked */
     if ((dmenus = CreateMenus(nm, GTMN_FrontPen, 0, TAG_DONE)) &&
-        LayoutMenus(dmenus, dvi, GTMN_NewLookMenus, TRUE, TAG_DONE) && zdesk)
+        LayoutMenus(dmenus, dvi, GTMN_NewLookMenus, TRUE, TAG_DONE) && zdesk) {
+        menus_init(dmenus);
         SetMenuStrip(zdesk, dmenus);
+    }
     wbp_unlock();
 }
 
@@ -1914,6 +1927,8 @@ void desktop_tick(void)
     BOOL behind = FALSE;
     if (!zdesk)
         return;
+    if (dmenus_stale)
+        build_menus();
     /* copies started from the desktop: progress in the screen title */
     if (zjob && fileops_progress(title, sizeof(title))) {
         SetWindowTitles(zdesk, (UBYTE *)~0, (UBYTE *)title);
@@ -2001,12 +2016,14 @@ BOOL desktop_handle(void)
             break;
         case IDCMP_MENUPICK: {
             UWORD num = code;
-            while (keep && num != MENUNULL && zdesk) {
+            ULONG gen = dmenus_gen;
+            /* the command may make the menus again: then the rest is gone */
+            while (keep && num != MENUNULL && zdesk && gen == dmenus_gen) {
                 struct MenuItem *it = ItemAddress(dmenus, num);
                 if (!it)
                     break;
-                keep = menu_pick((ULONG)GTMENUITEM_USERDATA(it));
                 num = it->NextSelect;
+                keep = menu_pick((ULONG)GTMENUITEM_USERDATA(it));
             }
             break;
         }

@@ -340,3 +340,11 @@
 - Βιβλιοθήκες στο `src/ztheme/ext` (zlib, xz-embedded, bzip2, nanosvg) με τις άδειές τους· στο nanosvg προστέθηκαν currentColor και clipPath (το Adwaita χωρίς clip έβγαινε λάθος), και αγνοούνται τα περιεχόμενα mask/filter. Δες `src/ztheme/ext/README.md`.
 - Zorro: View > Icon Theme > Install... δέχεται και .tar.gz/.tar.xz/.tar.bz2/.zip· ό,τι δεν αρχίζει με ZTP1 πάει στο `PROGDIR:ZorroTheme FROM=... INSTALL`, που το δίνει πίσω με ARexx INSTALLTHEME και USETHEME.
 - Δοκιμές στο Zorro-Test (68040 JIT): Tango .tar.gz ~1 λεπτό, Adwaita .tar.bz2 ~100 s, gnome .zip 20 s, elementary-xfce .tar.xz 3,5 λεπτά (6 MB xz, 22 MB μέσα· ήταν 12 λεπτά ώσπου το πρώτο πέρασμα να κρατά και τους στόχους των symlinks). Ίδια εικονίδια με το mkztheme.py. Stop, λίστα θεμάτων, εγκατάσταση από το Zorro, άδεια από γονικό φάκελο: εντάξει.
+
+
+## Διόρθωση: κόλλημα με 100% CPU μετά από επιλογή μενού (23.12.2026)
+
+- Ο χρήστης (AmigaLaptop): Desktop > Network... λίγο μετά την εκκίνηση, το Zorro κόλλησε και μετά πάγωσε όλο το σύστημα. Βρέθηκε από αντίγραφο μνήμης του FS-UAE (gcore): 247.063 ACTIVEWINDOW στην ουρά του παραθύρου, το Zorro μέσα στο `gui_show` (ActivateWindow), όλα τα `NextSelect` του μενού 0.
+- Αιτία: το `desktop_apps_changed` ξανάφτιαχνε το μενού ενώ περίμενε MENUPICK. Το CreateMenus αφήνει `NextSelect` = 0, που είναι το πρώτο στοιχείο (File Manager) και όχι MENUNULL: ατέρμονος βρόχος.
+- Τώρα (`util.c`): `menus_init` βάζει MENUNULL σε κάθε νέο μενού· `menus_picked` κοιτά αν περιμένει επιλογή, και τότε το ξαναφτιάξιμο γίνεται στο επόμενο tick. Το NextSelect διαβάζεται πριν από την εντολή. Το ίδιο και στο παράθυρο αρχείων (`gui_menus_tick`).
+- Δοκιμή: AppIcon και Tools item που μπαινοβγαίνουν κάθε 0,1 s ενώ επιλέγεται το Network...: πριν κολλούσε μέσα σε 4 επιλογές, τώρα 8 στις 8 σωστές.

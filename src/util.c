@@ -1,6 +1,7 @@
 /*
  * Zorro - small helpers: formatting, strings, paths.
  */
+#include <intuition/intuition.h>
 #include <exec/memory.h>
 #include <utility/date.h>
 #include <proto/exec.h>
@@ -201,3 +202,38 @@ void zdbg(const char *fmt, ...)
     }
 }
 #endif
+
+/* ------------------------------------------------------------------ */
+/* menus that are made again while the program runs                     */
+
+/* CreateMenus leaves NextSelect 0, which is not "no more" (MENUNULL) but
+ * the first item of the first menu; Intuition only sets it when an item
+ * is picked. A pick made in the old strip and looked up in a new one
+ * would then go on to that first item, for ever. */
+void menus_init(struct Menu *m)
+{
+    struct MenuItem *it, *sub;
+    for (; m; m = m->NextMenu)
+        for (it = m->FirstItem; it; it = it->NextItem) {
+            it->NextSelect = MENUNULL;
+            for (sub = it->SubItem; sub; sub = sub->NextItem)
+                sub->NextSelect = MENUNULL;
+        }
+}
+
+/* a pick waits in the window's port: it belongs to the strip it has now,
+ * which must stay until the pick is handled (call after ClearMenuStrip) */
+BOOL menus_picked(struct Window *w)
+{
+    struct Node *n;
+    BOOL found = FALSE;
+    Forbid();
+    if (w->UserPort)
+        for (n = w->UserPort->mp_MsgList.lh_Head; n->ln_Succ; n = n->ln_Succ) {
+            struct IntuiMessage *im = (struct IntuiMessage *)n;
+            if (im->IDCMPWindow == w && im->Class == IDCMP_MENUPICK && im->Code != MENUNULL)
+                found = TRUE;
+        }
+    Permit();
+    return found;
+}

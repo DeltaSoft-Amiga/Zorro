@@ -482,4 +482,9 @@ ULONG  arexx_sigmask(void);
 void   arexx_handle(void);
 extern BOOL zquit_request;
 
+struct Menu;
+struct Window;
+void menus_init(struct Menu *m);
+BOOL menus_picked(struct Window *w);
+
 #endif
