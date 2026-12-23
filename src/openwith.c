@@ -37,6 +37,8 @@
 #include <proto/utility.h>
 #include <proto/asl.h>
 #include <proto/wb.h>
+#include <datatypes/datatypes.h>
+#include <proto/datatypes.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -47,7 +49,7 @@
 #define OW_ARGS   16            /* files given to a program */
 #define OW_CMDMAX 2048
 
-enum { OS_ALL, OS_FILES, OS_FOLDERS, OS_HERE, OS_TYPE, OS_PATTERN, OS_MENU };
+enum { OS_ALL, OS_FILES, OS_FOLDERS, OS_HERE, OS_TYPE, OS_PATTERN, OS_MENU, OS_DATATYPE };
 
 typedef struct {
     UBYTE sect;
@@ -74,6 +76,9 @@ static const char default_rules[] =
 ";   [menu]                    the Commands menu at the top of the screen\n"
 ";   [type:Image]              a type as in the Type column (Text, Image,\n"
 ";                             Audio, Video, Archive, Program, Script ...)\n"
+";   [datatype:JPEG]           what the system's DataTypes say the file is:\n"
+";                             a format (JPEG, ILBM, GIF ...) or a group\n"
+";                             (Picture, Sound, Text, Document, Animation ...)\n"
 ";   [#?.(lha|lzx)]            an AmigaDOS pattern for the name\n"
 "; then lines   Menu text = command   (Sub-menu/Text = command for a sub-menu)\n"
 ";   %f  the selected files (full paths, quoted)   %n  the first name\n"
@@ -144,6 +149,11 @@ static BOOL parse_section(const char *s, UBYTE *sect, char *match, ULONG mlen)
     if (!Strnicmp((STRPTR)s, (STRPTR)"type:", 5)) {
         *sect = OS_TYPE;
         xstrlcpy(match, trim((char *)s + 5), mlen);
+        return match[0] != 0;
+    }
+    if (!Strnicmp((STRPTR)s, (STRPTR)"datatype:", 9)) {
+        *sect = OS_DATATYPE;
+        xstrlcpy(match, trim((char *)s + 9), mlen);
         return match[0] != 0;
     }
     {
@@ -252,13 +262,63 @@ static BOOL is_dir(ZEntry *e)
     return e->dtype > 0 || e->kind == KIND_DIR || e->kind == KIND_LINKDIR || e->kind == KIND_VOLUME;
 }
 
-static BOOL rule_matches(Rule *r, ZEntry *e)
+/* what DataTypes say about a file: asked once per menu, and only when a
+ * rule needs it, for the system reads the file for this */
+typedef struct {
+    BOOL  asked;
+    ULONG group;
+    char  name[32], base[32];   /* "JPEG", "jpeg" */
+} DtInfo;
+
+static void dt_ask(Pane *p, ZEntry *e, DtInfo *d)
+{
+    char full[ZPATH_MAX];
+    struct DataType *dt;
+    BPTR lock;
+    d->asked = TRUE;
+    if (is_dir(e))
+        return;
+    pane_entry_path(p, e, full, sizeof(full));
+    if (!(lock = Lock((STRPTR)full, SHARED_LOCK)))
+        return;
+    if ((dt = ObtainDataType(DTST_FILE, (APTR)lock, TAG_DONE))) {
+        d->group = dt->dtn_Header->dth_GroupID;
+        xstrlcpy(d->name, (char *)dt->dtn_Header->dth_Name, sizeof(d->name));
+        xstrlcpy(d->base, (char *)dt->dtn_Header->dth_BaseName, sizeof(d->base));
+        ReleaseDataType(dt);
+    }
+    UnLock(lock);
+}
+
+static BOOL dt_matches(const char *m, const DtInfo *d)
+{
+    static const struct { ULONG id; const char *name; } groups[] = {
+        { GID_SYSTEM, "System" }, { GID_TEXT, "Text" }, { GID_DOCUMENT, "Document" },
+        { GID_SOUND, "Sound" }, { GID_INSTRUMENT, "Instrument" }, { GID_MUSIC, "Music" },
+        { GID_PICTURE, "Picture" }, { GID_ANIMATION, "Animation" }, { GID_MOVIE, "Movie" },
+    };
+    ULONG i;
+    if (!d->group)
+        return FALSE;
+    if (!Stricmp((STRPTR)m, (STRPTR)d->name) || !Stricmp((STRPTR)m, (STRPTR)d->base))
+        return TRUE;
+    for (i = 0; i < sizeof(groups) / sizeof(groups[0]); i++)
+        if (groups[i].id == d->group)
+            return !Stricmp((STRPTR)m, (STRPTR)groups[i].name);
+    return FALSE;
+}
+
+static BOOL rule_matches(Pane *p, Rule *r, ZEntry *e, DtInfo *d)
 {
     switch (r->sect) {
     case OS_ALL:     return TRUE;
     case OS_FILES:   return !is_dir(e);
     case OS_FOLDERS: return is_dir(e);
     case OS_TYPE:    return !Stricmp((STRPTR)kind_name(e->kind), (STRPTR)r->match);
+    case OS_DATATYPE:
+        if (!d->asked)
+            dt_ask(p, e, d);
+        return dt_matches(r->match, d);
     case OS_PATTERN: return MatchPatternNoCase((STRPTR)r->match, (STRPTR)path_file(e->name)) != 0;
     }
     return FALSE;
@@ -273,9 +333,11 @@ static BOOL usable(Pane *p)
 int openwith_items(Pane *p, BOOL here, const char **labels, int max)
 {
     ZEntry *v[OW_ARGS];
+    DtInfo dt[OW_ARGS];
     ULONG n = 0, i;
     int k;
 
+    memset(dt, 0, sizeof(dt));
     nshown = 0;
     if (!usable(p) || (here && p->virt))
         return 0;
@@ -290,7 +352,7 @@ int openwith_items(Pane *p, BOOL here, const char **labels, int max)
         else {
             ok = r->sect != OS_HERE && r->sect != OS_MENU;
             for (i = 0; ok && i < n; i++)
-                ok = rule_matches(r, v[i]);
+                ok = rule_matches(p, r, v[i], &dt[i]);
         }
         if (ok) {
             labels[nshown] = r->label;
