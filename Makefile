@@ -28,7 +28,7 @@ TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
 
 ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu)
 
-all: Zorro ZorroMeter ZorroNet $(ZCMDS)
+all: Zorro ZorroMeter ZorroNet ZorroTheme $(ZCMDS)
 
 # the z-commands: small Shell commands that work with Zorro
 C/%: src/zcmd/%.c src/zcmd/zcmd.h
@@ -60,6 +60,28 @@ ZorroNet: src/net/zorronet.c | build
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
 	@ls -l $@ | awk '{print "ZorroNet:", $$5, "bytes"}'
 
+# ZorroTheme: Linux icon themes converted on the Amiga (zlib, xz-embedded,
+# bzip2 and nanosvg in src/ztheme/ext, each with its licence)
+ZT_EXT := src/ztheme/ext
+ZT_SRC := src/ztheme/ztheme.c src/ztheme/stream.c src/ztheme/image.c \
+          $(addprefix $(ZT_EXT)/zlib/,adler32.c crc32.c inffast.c inflate.c inftrees.c zutil.c) \
+          $(addprefix $(ZT_EXT)/xz/,xz_crc32.c xz_crc64.c xz_dec_lzma2.c xz_dec_stream.c) \
+          $(addprefix $(ZT_EXT)/bzip2/,bzlib.c decompress.c huffman.c randtable.c crctable.c)
+ZT_OBJ := $(patsubst src/ztheme/%.c,build/zt/%.o,$(ZT_SRC))
+ZT_FLAGS := -DBZ_NO_STDIO -DXZ_USE_CRC64 -DXZ_DEC_ANY_CHECK -DNO_GZCOMPRESS -I$(ZT_EXT)/zlib -I$(ZT_EXT)/xz
+
+build/zt/ext/%.o: src/ztheme/ext/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(ZT_FLAGS) -w -c -o $@ $<
+
+build/zt/%.o: src/ztheme/%.c src/ztheme/zt.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(ZT_FLAGS) -c -o $@ $<
+
+ZorroTheme: $(ZT_OBJ)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LIBS)
+	@ls -l $@ | awk '{print "ZorroTheme:", $$5, "bytes"}'
+
 build/%.o: src/asm/%.s | build
 	$(VASM) $(ASFLAGS) -o $@ $<
 
@@ -73,6 +95,6 @@ test: Zorro
 	cp Zorro $(TESTDIR)/Zorro
 
 clean:
-	rm -rf build Zorro ZorroMeter ZorroNet C
+	rm -rf build Zorro ZorroMeter ZorroNet ZorroTheme C
 
 .PHONY: all test clean

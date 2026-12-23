@@ -23,7 +23,8 @@ P=$W/pkg/Zorro-$V
 rm -rf $W/pkg && mkdir -p $P/Themes
 cp dist/Zorro.info $P/ZorroMeter.info
 cp dist/Zorro.info $P/ZorroNet.info
-cp Zorro ZorroMeter ZorroNet dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zorro \
+cp dist/Zorro.info $P/ZorroTheme.info
+cp Zorro ZorroMeter ZorroNet ZorroTheme dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zorro \
    dist/Install-Zorro.info dist/Zorro-Startup.info $P/
 mkdir -p $P/C && cp C/* $P/C/          # the z-commands
 # the libraries built into Zorro, and their licences
@@ -36,6 +37,12 @@ mkdir -p $P/Licences
   echo "third_party/libsmb2/guest-nosign.patch in Zorro's source:"; echo
   cat third_party/libsmb2/guest-nosign.patch; echo
   cat ${LIBSMB2_SRC:-$HOME/Amiga/third_party/libsmb2-7.0.0}/LICENCE-LGPL-2.1.txt; } > $P/Licences/libsmb2.txt
+# the libraries in ZorroTheme
+for l in zlib:LICENSE xz:COPYING bzip2:LICENSE nanosvg:LICENSE.txt; do
+    { echo "ZorroTheme contains ${l%%:*} (see src/ztheme/ext/README.md in Zorro's source"
+      echo "for what Zorro changed in it). Its licence:"; echo
+      cat src/ztheme/ext/${l%%:*}/${l#*:}; } > $P/Licences/ZorroTheme-${l%%:*}.txt
+done
 cp tools/amiga/zmktheme $W/zmktheme
 cmds=""
 for t in $THEMES; do
