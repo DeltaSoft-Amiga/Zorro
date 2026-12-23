@@ -296,8 +296,74 @@ static UBYTE *next_chunk(UBYTE *buf, LONG len, LONG *pos, ULONG id, ULONG *clen)
 #define ID_FONT MAKE_ID('F', 'O', 'N', 'T')
 #endif
 
+/* A picture takes seconds to load on a slow Amiga: a process of its own does
+ * it, and the desktop can be used meanwhile (desktop_tick shows it) */
+static struct {
+    char  name[256];
+    UWORD place, sw, sh, w, h;
+    BOOL  remap;
+    Object *obj;
+    struct BitMap *bm;
+} wpj;
+static struct Process *volatile wpproc;
+static volatile BOOL wpdone;
+
+static void wp_read(void)
+{
+    struct BitMapHeader *bmh = NULL;
+    Object *o = NewDTObject((APTR)wpj.name,
+                            DTA_GroupID, GID_PICTURE,
+                            PDTA_Screen, (ULONG)zscr,
+                            PDTA_Remap, wpj.remap,
+                            PDTA_DestMode, PMODE_V43,
+                            PDTA_UseFriendBitMap, TRUE,
+                            PDTA_FreeSourceBitMap, TRUE,
+                            TAG_DONE);
+    wpj.obj = NULL;
+    wpj.bm = NULL;
+    if (!o)
+        return;
+    if (wpj.place == WBPF_PLACEMENT_SCALE || wpj.place == WBPF_PLACEMENT_SCALEGOOD)
+        DoMethod(o, PDTM_SCALE, (ULONG)wpj.sw, (ULONG)wpj.sh, 0UL);
+    if (DoDTMethod(o, NULL, NULL, DTM_PROCLAYOUT, NULL, TRUE) &&
+        GetDTAttrs(o, PDTA_DestBitMap, (ULONG)&wpj.bm, PDTA_BitMapHeader, (ULONG)&bmh,
+                   TAG_DONE) == 2 && wpj.bm && bmh) {
+        wpj.w = GetBitMapAttr(wpj.bm, BMA_WIDTH);
+        wpj.h = GetBitMapAttr(wpj.bm, BMA_HEIGHT);
+        if (bmh->bmh_Width && bmh->bmh_Width < wpj.w) wpj.w = bmh->bmh_Width;
+        if (bmh->bmh_Height && bmh->bmh_Height < wpj.h) wpj.h = bmh->bmh_Height;
+        wpj.obj = o;
+    } else
+        DisposeDTObject(o);
+}
+
+static void wp_entry(void)
+{
+    ((struct Process *)FindTask(NULL))->pr_WindowPtr = (APTR)-1;
+    wp_read();
+    Forbid();                           /* until this code is left */
+    wpdone = TRUE;
+    wpproc = NULL;
+}
+
+/* take over the picture that was read; TRUE if there is one */
+static BOOL wp_take(void)
+{
+    wpdone = FALSE;
+    wpobj = wpj.obj;
+    wpbm = wpj.obj ? wpj.bm : NULL;
+    wpw = wpj.w;
+    wph = wpj.h;
+    wpj.obj = NULL;
+    return wpbm != NULL;
+}
+
 static void free_wallpaper(void)
 {
+    while (wpproc)
+        Delay(2);
+    if (wpdone)
+        wp_take();
     WaitBlit();
     if (wpobj) DisposeDTObject(wpobj);
     wpobj = NULL;
@@ -332,34 +398,22 @@ static void load_wallpaper(void)
                 wpdepth = wp->wbp_Depth;
             }
         } else if (wp->wbp_DataLength > 1) {
-            char name[256];
-            struct BitMapHeader *bmh = NULL;
-            xstrlcpy(name, (char *)data, wp->wbp_DataLength + 1 < (LONG)sizeof(name) ?
-                     wp->wbp_DataLength + 1 : sizeof(name));
-            wpplace = wp->wbp_Flags & WBPF_PLACEMENT_MASK;
-            wpobj = NewDTObject((APTR)name,
-                                DTA_GroupID, GID_PICTURE,
-                                PDTA_Screen, (ULONG)zscr,
-                                PDTA_Remap, !(wp->wbp_Flags & WBPF_NOREMAP),
-                                PDTA_DestMode, PMODE_V43,
-                                PDTA_UseFriendBitMap, TRUE,
-                                PDTA_FreeSourceBitMap, TRUE,
-                                TAG_DONE);
-            if (!wpobj)
-                continue;
-            if ((wpplace == WBPF_PLACEMENT_SCALE || wpplace == WBPF_PLACEMENT_SCALEGOOD) && zdesk)
-                DoMethod(wpobj, PDTM_SCALE, (ULONG)zdesk->Width, (ULONG)zdesk->Height, 0UL);
-            if (DoDTMethod(wpobj, NULL, NULL, DTM_PROCLAYOUT, NULL, TRUE) &&
-                GetDTAttrs(wpobj, PDTA_DestBitMap, (ULONG)&wpbm, PDTA_BitMapHeader, (ULONG)&bmh,
-                           TAG_DONE) == 2 && wpbm && bmh) {
-                wpw = GetBitMapAttr(wpbm, BMA_WIDTH);
-                wph = GetBitMapAttr(wpbm, BMA_HEIGHT);
-                if (bmh->bmh_Width && bmh->bmh_Width < wpw) wpw = bmh->bmh_Width;
-                if (bmh->bmh_Height && bmh->bmh_Height < wph) wph = bmh->bmh_Height;
-            } else {
-                DisposeDTObject(wpobj);
-                wpobj = NULL;
-                wpbm = NULL;
+            xstrlcpy(wpj.name, (char *)data, wp->wbp_DataLength + 1 < (LONG)sizeof(wpj.name) ?
+                     wp->wbp_DataLength + 1 : sizeof(wpj.name));
+            wpplace = wpj.place = wp->wbp_Flags & WBPF_PLACEMENT_MASK;
+            wpj.remap = !(wp->wbp_Flags & WBPF_NOREMAP);
+            wpj.sw = zdesk->Width;
+            wpj.sh = zdesk->Height;
+            wpdone = FALSE;
+            Forbid();                   /* it clears wpproc: not before this sets it */
+            wpproc = CreateNewProcTags(NP_Entry, (ULONG)wp_entry,
+                                       NP_Name, (ULONG)"Zorro Wallpaper",
+                                       NP_StackSize, 16384,
+                                       NP_Priority, -1, TAG_DONE);
+            Permit();
+            if (!wpproc && !wpdone) {
+                wp_read();
+                wp_take();
             }
         }
         break;
@@ -1976,6 +2030,8 @@ void desktop_tick(void)
     BOOL behind = FALSE;
     if (!zdesk)
         return;
+    if (wpdone && !lmb && wp_take())
+        repaint_all();
     if (dmenus_stale)
         build_menus();
     /* copies started from the desktop: progress in the screen title */

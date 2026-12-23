@@ -460,14 +460,15 @@ void pane_status(Pane *p, char *buf, ULONG len)
 
     for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ) {
         ZEntry *e = NULL;
-        GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
+        ULONG sel = 0;
+        GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, LBNA_Selected, (ULONG)&sel, TAG_DONE);
         nshown++;
         if (e) {
-            if (e->dtype > 0) ndirs++; else { nfiles++; total += e->size; }
+            if (e->dtype > 0) ndirs++; else { nfiles++; total = total + e->size < total ? ~0UL : total + e->size; }
         }
-        if (node_selected(n)) {
+        if (sel) {
             nsel++;
-            if (e) selsize += e->size;
+            if (e) selsize = selsize + e->size < selsize ? ~0UL : selsize + e->size;
         }
     }
     if (p->lst.error) {
@@ -589,7 +590,8 @@ static void apply_listing(Pane *p, ZListing *nl)
     p->lst = *nl;
     listing_sort(&p->lst, p->sortby, p->sortrev);
     build_nodes(p);
-    p->sniffpos = 0;
+    p->sniffpos = p->typepos = 0;
+    p->typetime = zmillis();
     p->cursor = p->anchor = -1;
     p->gen++;
 }
@@ -1163,6 +1165,7 @@ void pane_set_sort(Pane *p, int by)
     }
     pane_detach(p);
     listing_sort(&p->lst, p->sortby, p->sortrev);
+    p->sniffpos = p->typepos = 0;       /* another order: look for unknown ones from the top */
     {
         /* reorder the existing nodes to match, keeping their selection */
         ULONG i;
@@ -1440,29 +1443,44 @@ void pane_idle(Pane *p)
         } else if (sniff_kind(e, p->path) && e->kind != KIND_FILE && e->lbnode)
             changed[nchanged++] = e;
     }
-    if (!nchanged)
-        return;
+    {
+        ULONG i;
+        for (i = 0; i < nchanged; i++)
+            changed[i]->retyped = TRUE;
+    }
     if (p->grid) {
         ULONG i;
         for (i = 0; i < nchanged; i++)
             grid_redraw_entry(p, changed[i]);
     }
-    {
-        /* the Type column, also while the icon view shows: a switch to
-         * the list view uses these nodes */
-        ULONG top = 0;
-        ULONG i;
-        if (p->lb) {
-            GetAttr(LISTBROWSER_Top, p->lb, &top);
-            pane_detach(p);
+    /* the Type column, also while the icon view shows: a switch to the
+     * list view uses these nodes. The list is drawn whole, so not at
+     * every tick: when all are known, or each second */
+    if (p->typepos < p->sniffpos &&
+        (p->sniffpos >= p->lst.count || zmillis() - p->typetime > 1000)) {
+        ULONG top = 0, i = p->typepos;
+        BOOL off = FALSE;
+        for (; i < p->sniffpos && i < p->lst.count; i++) {
+            ZEntry *e = p->lst.ent[i];
+            if (!e->retyped)
+                continue;
+            e->retyped = FALSE;
+            if (!e->lbnode)
+                continue;
+            if (p->lb && !off) {
+                GetAttr(LISTBROWSER_Top, p->lb, &top);
+                pane_detach(p);
+                off = TRUE;
+            }
+            SetListBrowserNodeAttrs(e->lbnode, LBNA_Column, 3,
+                                    LBNCA_Text, (ULONG)kind_name(e->kind), TAG_DONE);
         }
-        for (i = 0; i < nchanged; i++)
-            SetListBrowserNodeAttrs(changed[i]->lbnode, LBNA_Column, 3,
-                                    LBNCA_Text, (ULONG)kind_name(changed[i]->kind), TAG_DONE);
-        if (p->lb)
+        p->typepos = p->sniffpos;
+        if (off)
             SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
                            LISTBROWSER_Labels, (ULONG)&p->lbnodes,
                            LISTBROWSER_Top, top, TAG_DONE);
+        p->typetime = zmillis();
     }
 }
 
