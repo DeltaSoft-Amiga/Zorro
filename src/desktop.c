@@ -113,6 +113,7 @@ enum {
     DM_PUTAWAY, DM_SELALL, DM_BROWSER, DM_EXECUTE, DM_REDRAW, DM_UPDATE,
     DM_ABOUT, DM_QUIT, DM_FORMAT, DM_EMPTYTRASH, DM_SHELL,
     DM_WALLPAPER, DM_SETWALL,
+    DM_BYNAME, DM_BYTYPE, DM_BYDATE, DM_BYSIZE,     /* Clean Up By */
     DM_APPBASE = 1000           /* + index in toolserial[]: a Tools menu item */
 };
 
@@ -135,6 +136,11 @@ static struct NewMenu dnewmenu[] = {
     { NM_TITLE, (STRPTR)"Window",               0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Select Contents",      (STRPTR)"A", 0, 0, (APTR)DM_SELALL },
     {  NM_ITEM, (STRPTR)"Clean Up",             (STRPTR)".", 0, 0, (APTR)DM_CLEANUP },
+    {  NM_ITEM, (STRPTR)"Clean Up By",          0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"Name",                 0, 0, 0, (APTR)DM_BYNAME },
+    {   NM_SUB, (STRPTR)"Type",                 0, 0, 0, (APTR)DM_BYTYPE },
+    {   NM_SUB, (STRPTR)"Date",                 0, 0, 0, (APTR)DM_BYDATE },
+    {   NM_SUB, (STRPTR)"Size",                 0, 0, 0, (APTR)DM_BYSIZE },
     {  NM_ITEM, (STRPTR)"Snapshot All",         0, 0, 0, (APTR)DM_SNAPALL },
     { NM_TITLE, (STRPTR)"Icons",                0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Open",                 (STRPTR)"O", 0, 0, (APTR)DM_OPEN },
@@ -968,13 +974,160 @@ static void empty_trash(DIcon *d)
     FreeVec(v);
 }
 
-static void clean_up(void)
+/* the grid auto_place uses: cell col,row -> the place of an icon in it */
+static WORD row_h(void)
 {
+    WORD maxh = 0;
     LONG i;
     for (i = 0; i < nic; i++)
-        ic[i].hasxy = FALSE;
-    place_all(FALSE);
+        if (ic[i].ih > maxh)
+            maxh = ic[i].ih;
+    return (maxh + 12 > GRID_H ? maxh + 12 : GRID_H) + fonth;
+}
+
+static WORD cell_x(DIcon *d, WORD col)
+{
+    WORD x = 4 + col * GRID_W + (GRID_W - d->iw) / 2;
+    return x < 0 ? 0 : x;
+}
+
+/* Clean Up: every icon to the free cell nearest to where it is, so that
+ * the order and groups the user made stay; only the lines get straight.
+ * Icons are taken column by column, top to bottom, as they stand. */
+static void clean_up(void)
+{
+    WORD gh = row_h(), cols = zdesk->Width / GRID_W, rows = (zdesk->Height - 4) / gh;
+    UBYTE *used;
+    LONG *order, i, j, n = 0;
+
+    if (cols < 1) cols = 1;
+    if (rows < 1) rows = 1;
+    used = AllocVec(cols * rows, MEMF_CLEAR);
+    order = AllocVec((nic + 1) * sizeof(LONG), MEMF_ANY);
+    if (!used || !order) {
+        if (used) FreeVec(used);
+        if (order) FreeVec(order);
+        return;
+    }
+    for (i = 0; i < nic; i++) {
+        /* the cell an icon's middle is in, as a sort key */
+        WORD ci = (ic[i].x + ic[i].iw / 2 - 4) / GRID_W, ri = (ic[i].y + ic[i].ih / 2 - 8 + gh / 2) / gh;
+        LONG k = (LONG)ci * 4096 + ri * 8 + 0;
+        for (j = n; j > 0; j--) {
+            DIcon *o = &ic[order[j - 1]];
+            WORD co = (o->x + o->iw / 2 - 4) / GRID_W, ro = (o->y + o->ih / 2 - 8 + gh / 2) / gh;
+            LONG ko = (LONG)co * 4096 + ro * 8;
+            if (ko < k || (ko == k && o->y <= ic[i].y))
+                break;
+            order[j] = order[j - 1];
+        }
+        order[j] = i;
+        n++;
+        ic[i].placed = FALSE;
+    }
+    for (j = 0; j < n; j++) {
+        DIcon *d = &ic[order[j]];
+        LONG mx = d->x + d->iw / 2, my = d->y + d->ih / 2;
+        LONG best = -1, bestd = 0x7fffffff, bestfree = -1, bestfd = 0x7fffffff, c;
+        for (c = 0; c < cols * rows; c++) {
+            WORD col = c / rows, row = c % rows;
+            LONG dx, dy, dist;
+            if (used[c])
+                continue;
+            dx = cell_x(d, col) + d->iw / 2 - mx;
+            dy = 8 + row * gh + d->ih / 2 - my;
+            dist = dx * dx + dy * dy;
+            if (dist < bestd) {
+                bestd = dist;
+                best = c;
+            }
+            /* a cell where a long name would cover nobody is better */
+            if (dist < bestfd && spot_free(d, cell_x(d, col), 8 + row * gh)) {
+                bestfd = dist;
+                bestfree = c;
+            }
+        }
+        if (bestfree >= 0)
+            best = bestfree;
+        if (best >= 0) {
+            used[best] = 1;
+            d->x = cell_x(d, best / rows);
+            d->y = 8 + (best % rows) * gh;
+            d->placed = TRUE;
+        } else
+            auto_place(d);              /* more icons than cells */
+        d->hasxy = TRUE;                /* until a reload: Snapshot All keeps it */
+    }
+    FreeVec(used);
+    FreeVec(order);
     repaint_all();
+}
+
+/* Clean Up By: all in a new order, the disks first, down the columns */
+static int bykey;
+
+static void stamp(DIcon *d, struct DateStamp *ds, ULONG *size)
+{
+    struct FileInfoBlock *fib;
+    BPTR l;
+    memset(ds, 0, sizeof(*ds));
+    *size = 0;
+    if (d->app || !(l = Lock((STRPTR)d->path, SHARED_LOCK)))
+        return;
+    if ((fib = AllocDosObject(DOS_FIB, NULL))) {
+        if (Examine(l, fib)) {
+            *ds = fib->fib_Date;
+            *size = fib->fib_DirEntryType > 0 ? 0 : fib->fib_Size;
+        }
+        FreeDosObject(DOS_FIB, fib);
+    }
+    UnLock(l);
+}
+
+static BOOL comes_first(DIcon *a, DIcon *b, struct DateStamp *da, struct DateStamp *db, ULONG sa, ULONG sb)
+{
+    LONG c = 0;
+    if (a->vol != b->vol)
+        return a->vol;
+    switch (bykey) {
+    case DM_BYTYPE: c = (LONG)a->kind - (LONG)b->kind; break;
+    case DM_BYDATE: c = -CompareDates(da, db); break;          /* the newest first */
+    case DM_BYSIZE: c = sa > sb ? -1 : sa < sb ? 1 : 0; break; /* the biggest first */
+    }
+    if (!c)
+        c = Stricmp((STRPTR)a->label, (STRPTR)b->label);
+    return c < 0;
+}
+
+static void clean_up_by(int key)
+{
+    LONG *order, i, j;
+    struct DateStamp *ds;
+    ULONG *sz;
+    bykey = key;
+    order = AllocVec((nic + 1) * sizeof(LONG), MEMF_ANY);
+    ds = AllocVec((nic + 1) * sizeof(struct DateStamp), MEMF_CLEAR);
+    sz = AllocVec((nic + 1) * sizeof(ULONG), MEMF_CLEAR);
+    if (order && ds && sz) {
+        for (i = 0; i < nic; i++) {
+            if (key == DM_BYDATE || key == DM_BYSIZE)
+                stamp(&ic[i], &ds[i], &sz[i]);
+            for (j = i; j > 0 && comes_first(&ic[i], &ic[order[j - 1]], &ds[i], &ds[order[j - 1]],
+                                             sz[i], sz[order[j - 1]]); j--)
+                order[j] = order[j - 1];
+            order[j] = i;
+        }
+        for (i = 0; i < nic; i++)
+            ic[i].placed = FALSE;
+        for (i = 0; i < nic; i++) {
+            auto_place(&ic[order[i]]);
+            ic[order[i]].hasxy = TRUE;
+        }
+        repaint_all();
+    }
+    if (order) FreeVec(order);
+    if (ds) FreeVec(ds);
+    if (sz) FreeVec(sz);
 }
 
 static void execute_command(void)
@@ -1017,6 +1170,9 @@ static BOOL menu_pick(ULONG id)
             snapshot(&ic[i]);
         break;
     case DM_CLEANUP:  clean_up(); break;
+    case DM_BYNAME: case DM_BYTYPE: case DM_BYDATE: case DM_BYSIZE:
+        clean_up_by(id);
+        break;
     case DM_FORMAT: {
         LONG k = -1;
         for (i = 0; i < nic; i++)
@@ -1113,6 +1269,7 @@ static BOOL desk_menu(void)
     ADD("", 0, CTX_SEP);
     ADD("Select All Icons", DM_SELALL, 0);
     ADD("Clean Up", DM_CLEANUP, 0);
+    ADD("Clean Up by Name", DM_BYNAME, 0);
     ADD("Snapshot All", DM_SNAPALL, 0);
     ADD("Update", DM_UPDATE, 0);
     ADD("", 0, CTX_SEP);
