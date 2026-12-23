@@ -20,6 +20,7 @@
 #include "zorro.h"
 #include "cmd.h"
 #include "fileops.h"
+#include "find.h"
 #include "archive.h"
 #include "net.h"
 #include "desktop.h"
@@ -105,7 +106,7 @@ static BOOL idle_all(void)
                 continue;
             pane_idle(p);
             grid_idle(p);
-            if ((!p->arc && !p->rem && p->sniffpos < p->lst.count) || grid_pending(p) || search_running(p))
+            if ((!p->arc && !p->rem && p->sniffpos < p->lst.count) || grid_pending(p) || search_hungry(p))
                 more = TRUE;
         }
     }
@@ -121,6 +122,7 @@ static void tick(void)
     ZWinCtx *cur = zcur, *c;
 
     zticks++;
+    find_reap(FALSE);
     FOR_WINDOWS(c) {
     zcur = c;
     if (zjob)
@@ -414,6 +416,7 @@ out:
         fwdport = NULL;
     }
     fileops_cleanup();
+    find_reap(TRUE);
     if (!zwins)
         gui_save_state();       /* the windows saved theirs when closing */
     arexx_free();

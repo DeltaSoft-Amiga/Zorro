@@ -22,6 +22,7 @@
 #include <intuition/cghooks.h>
 #include <intuition/imageclass.h>
 #include <graphics/gfxmacros.h>
+#include <graphics/scale.h>
 #include <workbench/workbench.h>
 #include <workbench/icon.h>
 #include <devices/inputevent.h>
@@ -41,8 +42,11 @@
 #include "icons16.h"
 
 #define GRIDA_Pane   (TAG_USER + 0x5A0001)
-#define CELL_W       92
-#define ICON_H       52
+/* the cells grow and shrink with the icons (Ctrl+wheel): at 100 % they are
+ * 92 wide with 52 lines for the icon */
+#define ZOOM         (zprefs.iconsize ? zprefs.iconsize : 100)
+#define CELL_W       (ZOOM <= 50 ? 72 : 44 + 48 * ZOOM / 100)
+#define ICON_H       (4 + 48 * ZOOM / 100)
 #define DRAG_START   5           /* pixels before a press becomes a drag */
 
 typedef ZGridState GridState;
@@ -69,6 +73,8 @@ static struct DiskObject *default_icon(int kind)
     struct Screen *scr = zscr;
     if (kind < 0 || kind >= KIND_COUNT)
         kind = KIND_FILE;
+    if (!deftried[kind] && FindTask(NULL)->tc_Node.ln_Type != NT_PROCESS)
+        return NULL;                    /* drawing in input.device: no disk access */
     if (!deftried[kind]) {
         deftried[kind] = TRUE;
         defobj[kind] = GetIconTags(NULL,
@@ -115,6 +121,58 @@ static struct TextFont *gfont(void)
 /* ------------------------------------------------------------------ */
 /* drawing                                                             */
 
+/* the icon at another size: drawn at its own into a small bitmap, then
+ * scaled from there. FALSE: no memory */
+static BOOL draw_scaled(struct RastPort *rp, struct DrawInfo *dri, struct DiskObject *dob, BOOL sel,
+                        WORD iw, WORD ih, WORD cx, WORD bottom)
+{
+    LONG w = iw * ZOOM / 100, h = ih * ZOOM / 100;
+    ULONG depth = GetBitMapAttr(rp->BitMap, BMA_DEPTH);
+    struct BitMap *a, *b;
+    struct RastPort t;
+    struct Rectangle r;
+    BOOL ok = FALSE;
+    if (h > ICON_H) {                   /* an icon taller than the usual 48 */
+        w = w * ICON_H / h;
+        h = ICON_H;
+    }
+    if (w > CELL_W - 4) {
+        h = h * (CELL_W - 4) / w;
+        w = CELL_W - 4;
+    }
+    if (w < 1 || h < 1)
+        return FALSE;
+    a = AllocBitMap(iw, ih, depth, BMF_MINPLANES, rp->BitMap);
+    b = AllocBitMap(w + 16, h, depth, BMF_MINPLANES, rp->BitMap);
+    if (a && b) {
+        struct BitScaleArgs sc;
+        InitRastPort(&t);
+        t.BitMap = a;
+        SetAPen(&t, dri->dri_Pens[BACKGROUNDPEN]);
+        RectFill(&t, 0, 0, iw - 1, ih - 1);
+        if (GetIconRectangle(&t, dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
+            DrawIconState(&t, dob, NULL, -r.MinX, -r.MinY, sel ? IDS_SELECTED : IDS_NORMAL,
+                          ICONDRAWA_Frameless, TRUE, ICONDRAWA_Borderless, TRUE,
+                          ICONDRAWA_EraseBackground, FALSE, ICONDRAWA_DrawInfo, (ULONG)dri, TAG_DONE);
+            WaitBlit();
+            memset(&sc, 0, sizeof(sc));
+            sc.bsa_SrcWidth = sc.bsa_XSrcFactor = iw;
+            sc.bsa_SrcHeight = sc.bsa_YSrcFactor = ih;
+            sc.bsa_XDestFactor = w;
+            sc.bsa_YDestFactor = h;
+            sc.bsa_SrcBitMap = a;
+            sc.bsa_DestBitMap = b;
+            BitMapScale(&sc);
+            BltBitMapRastPort(b, 0, 0, rp, cx - w / 2, bottom - h, w, h, 0xC0);
+            WaitBlit();
+            ok = TRUE;
+        }
+    }
+    if (a) FreeBitMap(a);
+    if (b) FreeBitMap(b);
+    return ok;
+}
+
 static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
                       LONG idx, WORD x, WORD y, WORD ch, BOOL cursor)
 {
@@ -152,7 +210,8 @@ static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
     if (dob && GetIconRectangle(rp, dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
         WORD iw = r.MaxX - r.MinX + 1, ih = r.MaxY - r.MinY + 1;
         WORD ix = x + (CELL_W - iw) / 2, iy = y + 2 + (ih < ICON_H ? ICON_H - ih : 0);
-        DrawIconState(rp, dob, NULL, ix - r.MinX, iy - r.MinY,
+        if (ZOOM == 100 || !draw_scaled(rp, dri, dob, sel != 0, iw, ih, x + CELL_W / 2, y + 2 + ICON_H))
+          DrawIconState(rp, dob, NULL, ix - r.MinX, iy - r.MinY,
                       sel ? IDS_SELECTED : IDS_NORMAL,
                       ICONDRAWA_Frameless, TRUE,
                       ICONDRAWA_Borderless, TRUE,
@@ -161,7 +220,8 @@ static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
                       TAG_DONE);
     } else {
         /* our own 16px icons, doubled */
-        icon_draw_scaled(rp, kind_icon(e->kind), x + (CELL_W - 32) / 2, y + 2 + ICON_H - 34, 2);
+        int k = ZOOM < 75 ? 1 : ZOOM / 50;
+        icon_draw_scaled(rp, kind_icon(e->kind), x + (CELL_W - 16 * k) / 2, y + ICON_H - 16 * k, k);
     }
 
     /* the label, shortened to the cell */
@@ -218,6 +278,8 @@ static void render(struct Gadget *g, struct RastPort *rp, struct DrawInfo *dri, 
 
 /* ------------------------------------------------------------------ */
 /* the class                                                           */
+
+static volatile LONG zoomreq;           /* Ctrl+wheel steps not done yet */
 
 static ULONG grid_dispatch(register Class *cl __asm("a0"), register Object *o __asm("a2"),
                            register Msg msg __asm("a1"))
@@ -342,6 +404,10 @@ static ULONG grid_dispatch(register Class *cl __asm("a0"), register Object *o __
         }
         if (!d)
             return GMR_REUSE;
+        if (ie->ie_Qualifier & IEQUALIFIER_CONTROL) {
+            zoomreq -= d;               /* the main task does it */
+            return GMR_NOREUSE;
+        }
         tf = in->gpi_GInfo && in->gpi_GInfo->gi_Window ? in->gpi_GInfo->gi_Window->RPort->Font : gfont();
         cols = cols_of(g);
         rows = rows_of(g, tf);
@@ -510,6 +576,30 @@ void grid_scroll_to(Pane *p, LONG top)
 void grid_scroll(Pane *p, LONG rows)
 {
     grid_scroll_to(p, p->gst.top + rows);
+}
+
+int grid_zoom_wanted(void)
+{
+    LONG z = zoomreq;
+    zoomreq = 0;
+    return z > 0 ? 1 : z < 0 ? -1 : 0;
+}
+
+/* the size of the icons, for all windows. The caller draws them again */
+BOOL grid_zoom(int dir)
+{
+    static const int sizes[] = { 50, 75, 100, 150, 200 };
+    int i, now = ZOOM, to = 100;
+    if (dir) {
+        for (i = 0; i < 4 && sizes[i] < now; i++)
+            ;
+        i += dir > 0 ? 1 : -1;
+        to = sizes[i < 0 ? 0 : i > 4 ? 4 : i];
+    }
+    if (to == now)
+        return FALSE;
+    zprefs.iconsize = to;
+    return TRUE;
 }
 
 LONG grid_cols(Pane *p)

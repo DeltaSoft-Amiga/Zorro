@@ -89,7 +89,7 @@ static struct Node *make_node(ZEntry *e)
             LBNA_UserData, (ULONG)e,
             LBNA_Column, 0,
                 LBNCA_RenderHook, (ULONG)icon_hook(),
-                LBNCA_HookHeight, 16,
+                LBNCA_HookHeight, ZICONH,
             LBNA_Column, 1,
                 LBNCA_Text, (ULONG)e->name,
             LBNA_Column, 2,
@@ -726,23 +726,30 @@ void pane_remote_path(Pane *p, const char *name, char *out, ULONG len)
 static BOOL go_virtual(Pane *p, int kind, BOOL addhist, const char *path)
 {
     ZListing nl;
-    char root[ZPATH_MAX], pat[64], url[ZPATH_MAX];
+    char root[ZPATH_MAX], pat[64], text[64], url[ZPATH_MAX];
     if (kind == VIRT_SEARCH) {
         BPTR l;
         if (!search_parse(path, root, sizeof(root), pat, sizeof(pat))) {
             fail("Cannot search", path, "Give a folder and a name: search://Work:?name");
             return FALSE;
         }
-        if (!(l = Lock((STRPTR)root, SHARED_LOCK))) {
-            fail_dos("Cannot search", root, IoErr());
-            return FALSE;
+        search_text(path, text, sizeof(text));
+        if (!url_is_remote(root)) {
+            char ap[ZPATH_MAX], inner[ZPATH_MAX];
+            if ((l = Lock((STRPTR)root, SHARED_LOCK))) {
+                BOOL ok = NameFromLock(l, root, sizeof(root));
+                UnLock(l);
+                if (!ok)
+                    return FALSE;
+            } else {
+                LONG err = IoErr();
+                if (!arc_split(root, ap, sizeof(ap), inner, sizeof(inner))) {
+                    fail_dos("Cannot search", root, err);
+                    return FALSE;
+                }
+            }
         }
-        if (!NameFromLock(l, root, sizeof(root))) {
-            UnLock(l);
-            return FALSE;
-        }
-        UnLock(l);
-        search_url(url, sizeof(url), root, pat);
+        search_url(url, sizeof(url), root, pat, text);
     }
     gui_busy(TRUE);
     listing_init(&nl);
@@ -764,7 +771,7 @@ static BOOL go_virtual(Pane *p, int kind, BOOL addhist, const char *path)
     p->inner[0] = 0;
     xstrlcpy(p->path, kind == VIRT_SEARCH ? url : kind == VIRT_DEVICES ? VIRT_DEVICES_PATH : VIRT_DESKTOP_PATH,
              sizeof(p->path));
-    if (kind == VIRT_SEARCH && !search_start(p, root, pat)) {
+    if (kind == VIRT_SEARCH && !search_start(p, root, pat, text)) {
         gui_busy(FALSE);
         fail("Cannot search", root, "Not enough memory.");
         return FALSE;
@@ -1159,6 +1166,46 @@ void pane_set_sort(Pane *p, int by)
 /* ------------------------------------------------------------------ */
 /* opening                                                             */
 
+/* a file found by a search on a server or in an archive, copied to
+ * T:Zorro; out gets its path */
+static BOOL fetch_result(const char *full, char *out, ULONG len)
+{
+    BPTR l, fh;
+    BOOL ok = FALSE, abort = FALSE;
+    char err[160] = "The archive may be damaged.";
+    if ((l = CreateDir((STRPTR)"T:Zorro"))) UnLock(l);
+    gui_busy(TRUE);
+    if (url_is_remote(full)) {
+        ZUrl u;
+        ZRemote *r;
+        ULONG bytes = 0;
+        if (url_parse(full, &u) && (r = rem_open(&u, err, sizeof(err)))) {
+            path_join(out, len, "T:Zorro", path_file(u.path));
+            if ((fh = Open((STRPTR)out, MODE_NEWFILE))) {
+                ok = rem_get(r, u.path, fh, &abort, &bytes) == 0;
+                Close(fh);
+                if (!ok) {
+                    DeleteFile((STRPTR)out);
+                    xstrlcpy(err, r->error, sizeof(err));
+                }
+            }
+            rem_close(r);
+        }
+    } else {
+        char ap[ZPATH_MAX], inner[ZPATH_MAX];
+        LONG e;
+        ZArc *a;
+        if (arc_split(full, ap, sizeof(ap), inner, sizeof(inner)) && (a = arc_open(ap, &e))) {
+            ok = arc_extract_temp(a, inner, out, len);
+            arc_close(a);
+        }
+    }
+    gui_busy(FALSE);
+    if (!ok)
+        fail("Cannot open", full, err);
+    return ok;
+}
+
 static void open_entry(Pane *p, ZEntry *e)
 {
     char full[ZPATH_MAX];
@@ -1167,7 +1214,13 @@ static void open_entry(Pane *p, ZEntry *e)
         pane_go(p, full, TRUE);
         return;
     }
-    if (p->rem) {
+    if (search_foreign(p)) {
+        /* found on a server or in an archive: a copy in T: */
+        char tmp[ZPATH_MAX];
+        if (!fetch_result(full, tmp, sizeof(tmp)))
+            return;
+        xstrlcpy(full, tmp, sizeof(full));
+    } else if (p->rem) {
         /* download to T: and open that */
         char rp[ZPATH_MAX], tmp[ZPATH_MAX];
         BOOL abort = FALSE;
@@ -1249,7 +1302,7 @@ void pane_open_wb(Pane *p)
 {
     ZEntry *e = pane_cursor(p);
     char full[ZPATH_MAX];
-    if (!e || p->arc)
+    if (!e || p->arc || search_foreign(p))
         return;
     pane_entry_path(p, e, full, sizeof(full));
     OpenWorkbenchObjectA(full, NULL);
@@ -1300,6 +1353,8 @@ void pane_idle(Pane *p)
         ZEntry *e = p->lst.ent[p->sniffpos++];
         if (e->kind != KIND_FILE || (e->flags & ZEF_SNIFFED))
             continue;
+        if (search_foreign(p))
+            continue;                   /* not files that can be opened */
         if (e->target) {
             /* virtual view: sniff in the entry's own folder */
             char d[ZPATH_MAX];

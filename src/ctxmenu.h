@@ -13,11 +13,13 @@ enum {
     CTX_CHECKABLE = 8           /* may have one (leaves room for it) */
 };
 
-typedef struct {
+typedef struct CtxItem {
     const char *label;
     const char *key;            /* shortcut shown on the right, or NULL */
     ULONG cmd;                  /* returned when picked (not 0) */
     UBYTE flags;
+    const struct CtxItem *sub;  /* a sub-menu, or NULL (cmd is not used) */
+    int   nsub;
 } CtxItem;
 
 /* show a menu at screen position sx,sy; the right button may still be

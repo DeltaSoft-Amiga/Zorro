@@ -153,9 +153,7 @@ typedef struct Pane {
     /* tabs (tabs.c): tab[curtab] is the one shown */
     ZTab     tab[ZTABS_MAX];
     int      ntabs, curtab;
-    struct List tablist[2];     /* clicktab nodes: the shown gadget's and the next */
-    int      tlcur;
-    Object  *tabbar;            /* clicktab gadget, only with 2+ tabs */
+    Object  *tabbar;            /* tabbar.c, only with 2+ tabs */
     Object  *tabgrp;            /* the layout it is in */
     /* filter (search.c): only names that match are shown */
     char     filter[64];
@@ -164,6 +162,8 @@ typedef struct Pane {
     BOOL     fshow;             /* the filter bar is shown */
     BOOL     fclose;            /* left the folder: close the bar */
     Object  *fstr;              /* its string gadget */
+    Object  *ftext;             /* and the words to find inside files */
+    char     inside[64];        /* (kept while the gadgets are made again) */
     struct ZSearch *srch;       /* search:// view: the search running */
 } Pane;
 
@@ -187,6 +187,12 @@ enum { SPLIT_NONE, SPLIT_VERT, SPLIT_HORIZ };
 
 extern struct Screen *zscr;
 extern struct DrawInfo *zdri;
+
+/* screens with few, tall lines (640x256, 640x200): the small icons are
+ * drawn 8 lines high, which there is as tall as they are wide */
+#define ZCOMPACT_H  350
+#define zcompact    (zscr && zscr->Height < ZCOMPACT_H)
+#define ZICONH      (zcompact ? 8 : 16)
 
 /* one file manager window. The functions work on the current one, zcur:
  * zwin, zpane and the rest below are its fields. */
@@ -228,6 +234,7 @@ typedef struct ZPrefs {
     char path[ZPANES][ZPATH_MAX];
     BOOL session;               /* reopen the windows at start (session.c) */
     char theme[32];             /* icon theme, "" = Amiga icons */
+    int  iconsize;              /* icon view: percent, 0 = 100 */
 } ZPrefs;
 extern ZPrefs zprefs;
 /* session.c: the windows open again at the next start */
@@ -264,6 +271,9 @@ BOOL   path_parent(char *path);                    /* FALSE at root */
 const char *path_file(const char *path);
 BOOL   str_endsi(const char *s, const char *suffix);
 LONG   xstrlcpy(char *d, const char *s, LONG n);
+BOOL   safe_write(const char *file, const char *data, LONG len);   /* never leaves half a file */
+BOOL   plain_write(const char *file, const char *data, LONG len);   
+BPTR   safe_read(const char *file);
 
 /* dir.c */
 void   listing_init(ZListing *l);
@@ -291,6 +301,7 @@ BOOL   theme_draw16(struct RastPort *rp, const char *key, WORD x, WORD y);
 const char *zi_theme_key(int zi);
 struct DiskObject *theme_for(int kind, struct DiskObject *own, const char *vol);
 const char *theme_volume_key(const char *vol);
+const char *theme_volume_known(const char *vol);  /* the same, for render hooks */
 void   theme_set(const char *name);
 void   theme_free(void);
 int    theme_list(char names[][32], int max);
@@ -323,6 +334,8 @@ LONG   grid_page(Pane *p);
 LONG   grid_last_click(Pane *p, UWORD *qual, BOOL *dbl);
 LONG   grid_hit(Pane *p, WORD x, WORD y);   /* window coords -> index or -1 */
 BOOL   grid_dragging(Pane *p);
+BOOL   grid_zoom(int dir);      /* 1 larger, -1 smaller, 0 normal; TRUE if it changed */
+int    grid_zoom_wanted(void);  /* Ctrl+wheel turned over the icons: steps, once */
 BOOL   grid_idle(Pane *p);
 BOOL   grid_pending(Pane *p);
 void   grid_redraw_entry(Pane *p, ZEntry *e);
@@ -342,6 +355,7 @@ Object *dnd_listbrowser(Pane *p, ULONG tag1, ...);
 Object *dnd_pointer(void);
 void   dnd_list_restore(Pane *p);
 LONG   dnd_list_hit(Pane *p, WORD x, WORD y);
+LONG   dnd_list_left(Object *o, LONG d);
 struct Hook *icon_hook(void);
 Object *icon_image(int icon);   /* BOOPSI image for buttons */
 
@@ -378,12 +392,15 @@ void   pane_poll(Pane *p);
 BOOL   filter_match(Pane *p, const char *name);
 void   filter_compile(Pane *p);
 BOOL   search_parse(const char *path, char *root, ULONG rlen, char *pat, ULONG plen);
-void   search_url(char *out, ULONG len, const char *root, const char *pat);
-BOOL   search_start(Pane *p, const char *root, const char *pat);
+void   search_text(const char *path, char *text, ULONG len);   /* to find inside files */
+void   search_url(char *out, ULONG len, const char *root, const char *pat, const char *text);
+BOOL   search_start(Pane *p, const char *root, const char *pat, const char *text);
+BOOL   search_foreign(Pane *p);             /* results on a server or in an archive */
 BOOL   search_step(Pane *p, ULONG ms);      /* TRUE while it goes on */
 void   search_stop(Pane *p);                /* stop scanning, keep results */
 void   search_free(Pane *p);
 BOOL   search_running(Pane *p);
+BOOL   search_hungry(Pane *p);
 void   search_status(Pane *p, ULONG shown, char *buf, ULONG len);
 void   pane_set_filter(Pane *p, const char *f);
 void   pane_add_nodes(Pane *p, ULONG from);  /* entries from..count got added */
@@ -391,11 +408,14 @@ BOOL   pane_reveal(Pane *p, const char *full);  /* its folder, with it selected 
 void   gui_filter_tick(void);
 
 /* openwith.c: Open With, and your own menu items (ENVARC:Zorro/OpenWith) */
-#define OPENWITH_MAX 12
+#define OPENWITH_MAX 32
 int    openwith_items(Pane *p, BOOL here, const char **labels, int max);
 BOOL   openwith_run(Pane *p, int i, BOOL here);   /* i: as openwith_items listed */
 BOOL   openwith_pick(Pane *p);                    /* Open With...: a program */
 void   openwith_edit(void);
+const char *openwith_menu(int i, int *rule);      /* the Commands menu's items */
+BOOL   openwith_changed(void);
+BOOL   openwith_menu_run(Pane *p, int rule);
 void   openwith_free(void);
 ULONG  pane_selected_entries(Pane *p, ZEntry **v, ULONG max);
 
@@ -408,24 +428,18 @@ void   tab_close(Pane *p, int k);
 void   tab_cycle(Pane *p, int d);
 void   tab_label(const char *path, char *out, ULONG len);
 BOOL   tabs_labels(Pane *p);    /* TRUE if a label changed */
-struct List *tabs_build_list(Pane *p);
-void   tabs_commit(Pane *p);
-void   tabs_free_list(Pane *p);
+void   tab_move(Pane *p, int k, int to);
+void   tab_path(Pane *p, int k, char *out, ULONG len);   /* "": no place for files */
 void   gui_tabs_changed(Pane *p, BOOL relayout);
 
-/* tabs.c */
-void   tabs_init(Pane *p);
-void   tabs_free(Pane *p);
-BOOL   tab_new(Pane *p, const char *path, BOOL show);   /* after the current one */
-BOOL   tab_select(Pane *p, int k);
-void   tab_close(Pane *p, int k);
-void   tab_cycle(Pane *p, int d);
-void   tab_label(const char *path, char *out, ULONG len);
-BOOL   tabs_labels(Pane *p);    /* TRUE if a label changed */
-struct List *tabs_build_list(Pane *p);
-void   tabs_commit(Pane *p);
-void   tabs_free_list(Pane *p);
-void   gui_tabs_changed(Pane *p, BOOL relayout);
+/* tabbar.c: the gadget */
+enum { TBE_NONE, TBE_SELECT, TBE_CLOSE, TBE_MOVE };
+Object *tabbar_create(Pane *p, ULONG id);
+void   tabbar_cleanup(void);
+void   tabbar_redraw(Pane *p);
+int    tabbar_event(Pane *p, int *a, int *b);
+int    tabbar_hit(Pane *p, WORD x, WORD y);
+void   tabbar_target(Pane *p, int k);
 
 /* places.c */
 Object *places_create(void);

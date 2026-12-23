@@ -351,7 +351,7 @@ static void load(void)
     xstrlcpy(PV->icomment, e->comment ? (char *)e->comment : "", sizeof(PV->icomment));
     xstrlcpy(PV->isize, e->sizetxt, sizeof(PV->isize));
     xstrlcpy(PV->idate, e->datetxt, sizeof(PV->idate));
-    if (p->arc || p->rem)
+    if (p->arc || p->rem || search_foreign(p))
         goto show;                      /* details only: no local file */
     if (!(e->flags & ZEF_SNIFFED) && e->kind == KIND_FILE) {
         char d[ZPATH_MAX];

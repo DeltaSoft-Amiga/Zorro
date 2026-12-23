@@ -843,7 +843,7 @@ static void put_away(DIcon *d)
 {
     char vol[40], bd[48], rel[ZPATH_MAX], line[ZPATH_MAX];
     const char *colon = strchr(d->path, ':');
-    BPTR in, out;
+    BPTR in;
     UBYTE *keep;
     LONG kl = 0, cap = 8192;
 
@@ -869,10 +869,7 @@ static void put_away(DIcon *d)
             }
         }
         Close(in);
-        if ((out = Open((STRPTR)bd, MODE_NEWFILE))) {
-            Write(out, keep, kl);
-            Close(out);
-        }
+        safe_write(bd, keep, kl);
     }
     FreeVec(keep);
 }
@@ -1302,7 +1299,7 @@ static BOOL desk_menu(void)
     int n = 0;
     ULONG cmd;
     select_none(-1);
-#define ADD(l, c, f) do { it[n].label = (l); it[n].key = NULL; it[n].cmd = (c); it[n].flags = (f); n++; } while (0)
+#define ADD(l, c, f) do { it[n].label = (l); it[n].key = NULL; it[n].cmd = (c); it[n].flags = (f); it[n].sub = NULL; n++; } while (0)
     ADD("File Manager", DM_BROWSER, 0);
     ADD("Open Shell", DM_SHELL, 0);
     ADD("Execute Command...", DM_EXECUTE, 0);
@@ -1347,7 +1344,7 @@ static BOOL icon_menu(WORD x, WORD y)
         repaint_icon(d);
     }
     file = !d->vol && !d->app;
-#define ADD(l, c, f) do { it[n].label = (l); it[n].key = NULL; it[n].cmd = (c); it[n].flags = (f); n++; } while (0)
+#define ADD(l, c, f) do { it[n].label = (l); it[n].key = NULL; it[n].cmd = (c); it[n].flags = (f); it[n].sub = NULL; n++; } while (0)
     ADD("Open", DM_OPEN, 0);
     if (file && d->kind == KIND_IMAGE)
         ADD("Set as Wallpaper", DM_SETWALL, 0);

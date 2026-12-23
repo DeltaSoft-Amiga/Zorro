@@ -9,11 +9,9 @@
  * reads the folder again (so it is never stale).
  */
 #include <exec/memory.h>
-#include <gadgets/clicktab.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
-#include <proto/clicktab.h>
 #include <clib/alib_protos.h>
 #include <string.h>
 #include <stdio.h>
@@ -51,26 +49,8 @@ void tabs_init(Pane *p)
     memset(p->tab, 0, sizeof(p->tab));
     p->ntabs = 1;
     p->curtab = 0;
-    NewList(&p->tablist[0]);
-    NewList(&p->tablist[1]);
-    p->tlcur = 0;
     p->tabbar = NULL;
     p->tabgrp = NULL;
-}
-
-static void free_nodes(struct List *l)
-{
-    struct Node *n;
-    if (!l->lh_Head)
-        return;
-    while ((n = RemHead(l)))
-        FreeClickTabNode(n);
-}
-
-void tabs_free_list(Pane *p)
-{
-    free_nodes(&p->tablist[0]);
-    free_nodes(&p->tablist[1]);
 }
 
 void tabs_free(Pane *p)
@@ -79,7 +59,6 @@ void tabs_free(Pane *p)
     for (i = 0; i < p->ntabs; i++)
         if (i != p->curtab)
             tab_clear(&p->tab[i]);
-    tabs_free_list(p);
     p->ntabs = 1;
     p->curtab = 0;
     memset(p->tab, 0, sizeof(p->tab));
@@ -93,9 +72,11 @@ void tab_label(const char *path, char *out, ULONG len)
     int vk = virt_kind(path);
     if (vk == VIRT_SEARCH) {
         char root[ZPATH_MAX], pat[64];
-        if (search_parse(path, root, sizeof(root), pat, sizeof(pat)))
+        if (search_parse(path, root, sizeof(root), pat, sizeof(pat))) {
+            if (!pat[0])
+                search_text(path, pat, sizeof(pat));
             snprintf(out, len, "Search: %.12s", pat);
-        else
+        } else
             xstrlcpy(out, "Search", len);
         return;
     }
@@ -156,32 +137,37 @@ BOOL tabs_labels(Pane *p)
     return changed;
 }
 
-/* clicktab.gadget (3.2) copies the labels and loses memory each time it is
- * given its list again, so a change makes a new gadget with a new list:
- * built here into the spare list, made current by tabs_commit() once the
- * old gadget is gone */
-struct List *tabs_build_list(Pane *p)
+/* put tab k at place to */
+void tab_move(Pane *p, int k, int to)
 {
-    struct List *l = &p->tablist[p->tlcur ^ 1];
+    ZTab t;
     int i;
-    free_nodes(l);
-    tabs_labels(p);
-    for (i = 0; i < p->ntabs; i++) {
-        struct Node *n = AllocClickTabNode(
-            TNA_Text, (ULONG)p->tab[i].label,
-            TNA_Number, i,
-            TNA_CloseGadget, TRUE,
-            TAG_DONE);
-        if (n)
-            AddTail(l, n);
-    }
-    return l;
+    if (k < 0 || to < 0 || k >= p->ntabs || to >= p->ntabs || k == to)
+        return;
+    t = p->tab[k];
+    if (k < to)
+        for (i = k; i < to; i++)
+            p->tab[i] = p->tab[i + 1];
+    else
+        for (i = k; i > to; i--)
+            p->tab[i] = p->tab[i - 1];
+    p->tab[to] = t;
+    if (p->curtab == k)
+        p->curtab = to;
+    else if (k < p->curtab && to >= p->curtab)
+        p->curtab--;
+    else if (k > p->curtab && to <= p->curtab)
+        p->curtab++;
+    gui_tabs_changed(p, FALSE);
 }
 
-void tabs_commit(Pane *p)
+/* where tab k is ("" if it is no place for files) */
+void tab_path(Pane *p, int k, char *out, ULONG len)
 {
-    free_nodes(&p->tablist[p->tlcur]);
-    p->tlcur ^= 1;
+    const char *s = k == p->curtab ? p->path : k >= 0 && k < p->ntabs ? p->tab[k].path : NULL;
+    out[0] = 0;
+    if (s && !virt_kind(s) && !(k == p->curtab ? p->arc : p->tab[k].arc))
+        xstrlcpy(out, s, len);
 }
 
 /* move the pane's own state into hidden tab t */

@@ -112,7 +112,7 @@ struct xadFileInfo *arc_files(ZArc *a)
     return a && a->ai ? a->ai->xai_FileInfo : NULL;
 }
 
-static void to_datestamp(struct xadFileInfo *fi, struct DateStamp *ds)
+void arc_date(struct xadFileInfo *fi, struct DateStamp *ds)
 {
     memset(ds, 0, sizeof(*ds));
     if (!(fi->xfi_Flags & XADFIF_NODATE))
@@ -135,7 +135,7 @@ static ZEntry *add(ZListing *l, const char *name, LONG nlen, BOOL dir, struct xa
     e->dtype = dir ? ST_USERDIR : ST_FILE;
     if (fi) {
         e->prot = fi->xfi_Protection;
-        to_datestamp(fi, &e->date);
+        arc_date(fi, &e->date);
         if (fi->xfi_Comment && fi->xfi_Comment[0])
             e->comment = pool_strdup(l->pool, (char *)fi->xfi_Comment);
         if (!dir)
@@ -221,7 +221,7 @@ LONG arc_list(ZArc *a, const char *inner, ZListing *l)
             if (isdir && (d = find_dir(l, rest, n))) {
                 /* a synthesized folder: take the real attributes */
                 d->prot = fi->xfi_Protection;
-                to_datestamp(fi, &d->date);
+                arc_date(fi, &d->date);
                 continue;
             }
             if (!add(l, rest, n, isdir || slash, fi))
@@ -256,7 +256,7 @@ LONG arc_extract_entry(ZArc *a, struct xadFileInfo *fi, const char *out)
                                           TAG_DONE));
     if (!e) {
         struct DateStamp ds;
-        to_datestamp(fi, &ds);
+        arc_date(fi, &ds);
         if (ds.ds_Days || ds.ds_Minute)
             SetFileDate((STRPTR)out, &ds);
         SetProtection((STRPTR)out, fi->xfi_Protection & ~FIBF_ARCHIVE);

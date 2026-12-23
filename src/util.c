@@ -237,3 +237,72 @@ BOOL menus_picked(struct Window *w)
     Permit();
     return found;
 }
+
+/* ------------------------------------------------------------------ */
+/* settings files                                                      */
+
+static void new_name(const char *file, char *out, ULONG len)
+{
+    snprintf(out, len, "%s.new", file);
+}
+
+/* write a small file so that a crash, a full disk or a reset never leaves
+ * half of it: into "<file>.new" first, which then takes the old one's
+ * place. FALSE: the old file is as it was */
+BOOL safe_write(const char *file, const char *data, LONG len)
+{
+    char tmp[ZPATH_MAX];
+    BPTR fh;
+    BOOL ok;
+    int i;
+    new_name(file, tmp, sizeof(tmp));
+    if (!(fh = Open((STRPTR)tmp, MODE_NEWFILE)))
+        return FALSE;
+    ok = Write(fh, (APTR)data, len) == len;
+    ok = Close(fh) && ok;
+    if (!ok) {
+        DeleteFile((STRPTR)tmp);
+        return FALSE;
+    }
+    /* (somebody may just be reading it: a few tries) */
+    for (i = 0; i < 10; i++) {
+        if (!DeleteFile((STRPTR)file) && IoErr() != ERROR_OBJECT_NOT_FOUND) {
+            Delay(5);
+            continue;
+        }
+        if (Rename((STRPTR)tmp, (STRPTR)file))
+            return TRUE;
+    }
+    if ((fh = Open((STRPTR)file, MODE_OLDFILE))) {
+        Close(fh);                      /* the old one is still there */
+        DeleteFile((STRPTR)tmp);
+    }
+    return FALSE;
+}
+
+/* the copy in ENV: is written in place. It is in memory, where nothing is
+ * left after a reset anyway, and AmigaOS 3.2 brings a file that is missing
+ * there back from ENVARC: at once, so it cannot be replaced by renaming */
+BOOL plain_write(const char *file, const char *data, LONG len)
+{
+    BPTR fh = Open((STRPTR)file, MODE_NEWFILE);
+    BOOL ok;
+    if (!fh)
+        return FALSE;
+    ok = Write(fh, (APTR)data, len) == len;
+    return Close(fh) && ok;
+}
+
+/* open such a file for reading; if the machine stopped between the two
+ * steps above, the new one is complete and still has its other name */
+BPTR safe_read(const char *file)
+{
+    char tmp[ZPATH_MAX];
+    BPTR fh = Open((STRPTR)file, MODE_OLDFILE);
+    if (!fh) {
+        new_name(file, tmp, sizeof(tmp));
+        if (Rename((STRPTR)tmp, (STRPTR)file))
+            fh = Open((STRPTR)file, MODE_OLDFILE);
+    }
+    return fh;
+}

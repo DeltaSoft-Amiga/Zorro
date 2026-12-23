@@ -214,7 +214,7 @@ int session_restore(void)
 
     if (!zprefs.session || !(s = AllocVec(sizeof(SWin), MEMF_ANY | MEMF_CLEAR)))
         return 0;
-    if (!(fh = Open((STRPTR)S_FILE, MODE_OLDFILE))) {
+    if (!(fh = safe_read(S_FILE))) {
         FreeVec(s);
         return 0;
     }

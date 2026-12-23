@@ -98,9 +98,12 @@ static UBYTE *build(const char *path, LONG *outlen)
 
 static BOOL write_file(const char *name, const UBYTE *b, LONG len)
 {
-    BPTR fh = Open((STRPTR)name, MODE_NEWFILE);
+    BPTR fh;
     BOOL ok;
-    if (!fh)
+    if (!strncmp(name, "ENVARC:", 7))
+        return safe_write(name, (const char *)b, len);
+    /* IPrefs watches this one: written in place, as Prefs programs do */
+    if (!(fh = Open((STRPTR)name, MODE_NEWFILE)))
         return FALSE;
     ok = Write(fh, (APTR)b, len) == len;
     return Close(fh) && ok;

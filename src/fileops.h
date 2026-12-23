@@ -2,7 +2,7 @@
 #ifndef ZORRO_FILEOPS_H
 #define ZORRO_FILEOPS_H
 
-enum { OP_COPY, OP_MOVE, OP_DELETE, OP_EXTRACT, OP_PACK };
+enum { OP_COPY, OP_MOVE, OP_DELETE, OP_EXTRACT, OP_PACK, OP_SYNC };
 enum { POL_ASK, POL_REPLACE_ALL, POL_SKIP_ALL };
 enum { PHASE_SCAN, PHASE_WORK };
 
@@ -11,6 +11,7 @@ typedef struct ZJob {
     char  **src;                 /* full paths */
     ULONG   nsrc;
     char    dest[ZPATH_MAX];     /* destination folder */
+    char  **dsts;                /* OP_SYNC: each one's folder; NULL: delete it */
     BOOL    fromclip;
     struct Window *win;          /* for requesters */
     /* worker state, read by the main task */
@@ -54,6 +55,11 @@ void  fileops_extract(Pane *p);
 void  fileops_compress(Pane *p);
 void  fileops_leave_out(Pane *p);
 void  fileops_delete_paths(const char **paths, ULONG n);
+/* sync.c: copy src[i] into the folder dst[i], replacing what is there;
+ * dst[i] NULL: delete src[i]. Takes the arrays (AllocVec) */
+BOOL  fileops_sync(char **src, char **dst, ULONG n);
+void  compare_window(void);
+BOOL  compare_batch(int mode, BOOL sub, BOOL contents, BOOL run, char *result, ULONG len);
 void  fileops_transfer(const char **paths, ULONG n, const char *dest, BOOL move);
 
 #endif
