@@ -30,6 +30,7 @@
 #include <gadgets/listbrowser.h>
 #include <images/label.h>
 #include <devices/newstyle.h>
+#include <devices/timer.h>
 #include <libraries/bsdsocket.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -45,6 +46,7 @@
 #include <proto/listbrowser.h>
 #include <proto/label.h>
 #include <proto/bsdsocket.h>
+#include <proto/timer.h>
 #include <sys/types.h>
 #include <sys/time.h>
 #include <sys/socket.h>
@@ -67,6 +69,7 @@ void *__stkinit_ref = __stkinit;
 unsigned long __stack = 32768;
 
 struct Library *SocketBase;
+struct Device *TimerBase;       /* only while the speed test runs */
 
 /* ------------------------------------------------------------------ */
 /* SANA-II wireless (devices/sana2wireless.h, Neil Cafferkey)          */
@@ -124,6 +127,7 @@ typedef struct {
     LONG liveunit;
     char liveaddr[16], livemask[16];
     BOOL dynamic;
+    ULONG bps;                  /* the speed of the card, bits a second; 0 = not known */
     char now[64];
 } Iface;
 
@@ -713,6 +717,29 @@ static void ip_text(ULONG ip, char *out, ULONG len)
              (unsigned long)((ip >> 8) & 255), (unsigned long)(ip & 255));
 }
 
+/* 10000000 -> "10 Mbit/s" */
+static void fmt_bits(char *b, ULONG len, ULONG bps)
+{
+    if (bps >= 10000000)
+        snprintf(b, len, "%lu Mbit/s", (unsigned long)((bps + 500000) / 1000000));
+    else if (bps >= 1000000)
+        snprintf(b, len, "%lu.%lu Mbit/s", (unsigned long)(bps / 1000000), (unsigned long)(bps / 100000 % 10));
+    else
+        snprintf(b, len, "%lu kbit/s", (unsigned long)(bps / 1000));
+}
+
+/* ", 10 Mbit/s" for the line at the bottom, or nothing */
+static const char *link_speed(Iface *f)
+{
+    static char b[32];
+    b[0] = 0;
+    if (f->live && f->state == SM_Up && f->bps) {
+        strcpy(b, ", ");
+        fmt_bits(b + 2, sizeof(b) - 2, f->bps);
+    }
+    return b;
+}
+
 static void read_live(void)
 {
     struct List *l;
@@ -726,7 +753,7 @@ static void read_live(void)
         return;
     for (n = l->lh_Head; n->ln_Succ; n = n->ln_Succ) {
         struct sockaddr_in a, m;
-        LONG state = SM_Down, bind = IFABT_Unknown, unit = 0;
+        LONG state = SM_Down, bind = IFABT_Unknown, unit = 0, bps = 0;
         STRPTR dev = NULL;
         char as[16], ms[16];
         if (!n->ln_Name)
@@ -739,13 +766,14 @@ static void read_live(void)
         memset(&m, 0, sizeof(m));
         if (QueryInterfaceTags((STRPTR)n->ln_Name, IFQ_State, (ULONG)&state, IFQ_Address, (ULONG)&a,
                                IFQ_NetMask, (ULONG)&m, IFQ_AddressBindType, (ULONG)&bind,
-                               IFQ_DeviceName, (ULONG)&dev, IFQ_DeviceUnit, (ULONG)&unit, TAG_DONE) != 0)
+                               IFQ_DeviceName, (ULONG)&dev, IFQ_DeviceUnit, (ULONG)&unit, IFQ_BPS, (ULONG)&bps, TAG_DONE) != 0)
             continue;
         ifs[i].live = TRUE;
         ifs[i].livedev[0] = 0;
         if (dev)
             strncpy(ifs[i].livedev, (char *)dev, sizeof(ifs[i].livedev) - 1);
         ifs[i].liveunit = unit;
+        ifs[i].bps = bps;
         ifs[i].liveaddr[0] = 0;
         if (a.sin_addr.s_addr)
             ip_text(a.sin_addr.s_addr, ifs[i].liveaddr, sizeof(ifs[i].liveaddr));
@@ -1004,7 +1032,34 @@ static BOOL startup_add_wm(Iface *f, char *err, ULONG elen)
 
 enum {
     G_LIST = 1, G_NEW, G_REMOVE, G_NAME, G_DEVICE, G_UNIT, G_BOOT, G_MODE, G_ADDR, G_MASK, G_GW,
-    G_DNS1, G_DNS2, G_NETS, G_SCAN, G_SSID, G_PSK, G_SAVE, G_APPLY, G_TEST, G_CLOSE, G_STATUS
+    G_DNS1, G_DNS2, G_NETS, G_SCAN, G_SSID, G_PSK, G_SAVE, G_APPLY, G_TEST, G_SPEED, G_CLOSE, G_STATUS
+};
+
+/* shown by window.class when the pointer rests on a gadget */
+static struct HintInfo hints[] = {
+    { G_LIST, -1, (STRPTR)"The network interfaces and what each does now", 0 },
+    { G_NEW, -1, (STRPTR)"Make a new interface", 0 },
+    { G_REMOVE, -1, (STRPTR)"Take this interface out (a copy is kept)", 0 },
+    { G_NAME, -1, (STRPTR)"The name of the interface, as Roadshow shows it", 0 },
+    { G_DEVICE, -1, (STRPTR)"The driver of the network card", 0 },
+    { G_UNIT, -1, (STRPTR)"Which card, if there are more: 0 is the first", 0 },
+    { G_BOOT, -1, (STRPTR)"Start this interface together with the Amiga", 0 },
+    { G_MODE, -1, (STRPTR)"Where the address comes from: DHCP asks the router", 0 },
+    { G_ADDR, -1, (STRPTR)"This Amiga's address, such as 192.168.1.20", 0 },
+    { G_MASK, -1, (STRPTR)"Usually 255.255.255.0", 0 },
+    { G_GW, -1, (STRPTR)"The router's address, the way to the Internet", 0 },
+    { G_DNS1, -1, (STRPTR)"Finds names such as aminet.net; often the router", 0 },
+    { G_DNS2, -1, (STRPTR)"A second one, if the first does not answer", 0 },
+    { G_NETS, -1, (STRPTR)"The Wi-Fi networks found by Scan", 0 },
+    { G_SCAN, -1, (STRPTR)"Look for Wi-Fi networks", 0 },
+    { G_SSID, -1, (STRPTR)"The name of the Wi-Fi network", 0 },
+    { G_PSK, -1, (STRPTR)"The password of the Wi-Fi network", 0 },
+    { G_SAVE, -1, (STRPTR)"Keep the settings, for the next start", 0 },
+    { G_APPLY, -1, (STRPTR)"Keep the settings and use them now", 0 },
+    { G_TEST, -1, (STRPTR)"Try a real connection to the Internet", 0 },
+    { G_SPEED, -1, (STRPTR)"Measure how fast the Internet is (uses some MB)", 0 },
+    { G_CLOSE, -1, (STRPTR)"Close, without saving", 0 },
+    { -1, -1, NULL, 0 }
 };
 
 static Object *win, *gad[G_STATUS + 1];
@@ -1166,7 +1221,7 @@ static void show(int i)
         if (f->device[0] && dev_index(f->device) < 0)
             snprintf(s, sizeof(s), "%s: %s - its device is not in DEVS:Networks", f->name, f->now);
         else
-            snprintf(s, sizeof(s), "%s: %s%s%s", f->name, f->now,
+            snprintf(s, sizeof(s), "%s: %s%s%s%s", f->name, f->now, link_speed(f),
                      f->live && f->state == SM_Up && livegw[0] ? ", gateway " : "",
                      f->live && f->state == SM_Up ? livegw : "");
         status(s);
@@ -1363,7 +1418,7 @@ static void do_apply(void)
     fill_ifaces();
     SetWindowPointer(w, WA_BusyPointer, FALSE, TAG_DONE);
     if (rc == 0) {
-        snprintf(s, sizeof(s), "%s: %s%s%s", f->name, f->now, livegw[0] ? ", gateway " : "", livegw);
+        snprintf(s, sizeof(s), "%s: %s%s%s%s", f->name, f->now, link_speed(f), livegw[0] ? ", gateway " : "", livegw);
         status(s);
     } else
         request(f->mode == MODE_DHCP ? (f->live ? "No address came, so the old one is back.\nIs the cable in, and is there a DHCP server\n(a router) on the network?"
@@ -1371,9 +1426,9 @@ static void do_apply(void)
                                      : "The interface did not start. Are the device\nand the unit right?");
 }
 
-/* Test: the same program, started as "ZorroNet TEST" in a window of its
+/* Test, Speed Test: the same program, started as "ZorroNet TEST" in a window of its
  * own, so that a slow answer does not hold this one */
-static void do_test(void)
+static void do_test(const char *what, const char *window)
 {
     char cmd[300];
     BPTR con, l = Lock((STRPTR)"PROGDIR:ZorroNet", SHARED_LOCK);
@@ -1386,8 +1441,9 @@ static void do_test(void)
         status("The test could not be started.");
         return;
     }
-    strcat(cmd, "\" TEST");
-    if (!(con = Open((STRPTR)"CON:40/60/560/180/ZorroNet - Test/AUTO/CLOSE/WAIT", MODE_NEWFILE)))
+    strcat(cmd, "\" ");
+    strcat(cmd, what);
+    if (!(con = Open((STRPTR)window, MODE_NEWFILE)))
         return;
     if (SystemTags((STRPTR)cmd, SYS_Input, con, SYS_Output, 0, SYS_Asynch, TRUE, NP_StackSize, 16384, TAG_DONE) == -1)
         Close(con);
@@ -1494,6 +1550,211 @@ static int net_test(void)
     return RETURN_OK;
 }
 
+/* ---- the speed test ---- */
+
+#define SPEEDHOST "speed.cloudflare.com"    /* made for this, and takes plain HTTP */
+#define SPEEDMS   8000                      /* a download is stopped after this */
+#define DOWNMAX   "50000000"
+#define UPMAX     8000000
+
+static char sbuf[16384];
+
+/* milliseconds, from any point */
+static ULONG now_ms(void)
+{
+    struct EClockVal e;
+    ULONG f = ReadEClock(&e);
+    return (ULONG)(((double)e.ev_hi * 4294967296.0 + e.ev_lo) * 1000.0 / f);
+}
+
+static ULONG bits_ps(ULONG bytes, ULONG ms)
+{
+    return (ULONG)(bytes * 8000.0 / (ms ? ms : 1));
+}
+
+static void say(const char *t)
+{
+    PutStr((STRPTR)t);
+    Flush(Output());
+}
+
+static void say_speed(ULONG bps)
+{
+    char b[64], m[32];
+    fmt_bits(m, sizeof(m), bps);
+    snprintf(b, sizeof(b), "%s  (%lu KB a second)\n", m, (unsigned long)(bps / 8000));
+    say(b);
+}
+
+/* the shortest of a few small questions over one open connection, in ms
+ * (opening a connection takes FS-UAE's network half a second, whatever
+ * the line); ~0 = no answer, ~0 - 1 = Ctrl+C */
+static ULONG speed_answer(ULONG ip)
+{
+    static const char ask[] = "GET /__down?bytes=0 HTTP/1.1\r\nHost: " SPEEDHOST
+                              "\r\nUser-Agent: ZorroNet\r\n\r\n";
+    BOOL refused;
+    LONG s = test_connect(ip, 80, &refused);
+    ULONG t, best = ~0UL;
+    int i, r = 0;
+    if (s < 0)
+        return ~0UL;
+    for (i = 0; i < 6; i++) {
+        t = now_ms();
+        if (send(s, (APTR)ask, sizeof(ask) - 1, 0) <= 0 || (r = sock_wait(s, FALSE)) <= 0 ||
+            recv(s, sbuf, sizeof(sbuf), 0) <= 0)
+            break;
+        t = now_ms() - t;
+        if (t < best)
+            best = t;
+    }
+    CloseSocket(s);
+    return r < 0 ? ~0UL - 1 : best;
+}
+
+/* 0 = it failed, -1UL = Ctrl+C */
+static ULONG speed_down(ULONG ip)
+{
+    static const char ask[] = "GET /__down?bytes=" DOWNMAX " HTTP/1.0\r\nHost: " SPEEDHOST
+                              "\r\nUser-Agent: ZorroNet\r\n\r\n";
+    BOOL refused;
+    LONG s = test_connect(ip, 80, &refused), n;
+    ULONG t0 = 0, t = 0, got = 0;
+    int r = 0;
+    if (s < 0)
+        return 0;
+    if (send(s, (APTR)ask, sizeof(ask) - 1, 0) > 0) {
+        while ((r = sock_wait(s, FALSE)) > 0 && (n = recv(s, sbuf, sizeof(sbuf) - 1, 0)) > 0) {
+            t = now_ms();
+            if (!t0) {          /* the header; the clock starts here */
+                sbuf[n] = 0;
+                if (strncmp(sbuf, "HTTP/", 5) || strncmp(sbuf + 8, " 200", 4))
+                    break;
+                t0 = t;
+                continue;
+            }
+            got += n;
+            if (t - t0 >= SPEEDMS)
+                break;
+        }
+    }
+    CloseSocket(s);
+    return r < 0 ? ~0UL : got ? bits_ps(got, t - t0) : 0;
+}
+
+/* sends size bytes; the clock stops when the server says it has them all:
+ * what send() took may still wait in a buffer on the way */
+static ULONG speed_up(ULONG ip, ULONG size)
+{
+    BOOL refused;
+    LONG s = test_connect(ip, 80, &refused), n;
+    ULONG t0, left = size, t = 0;
+    int r = 1;
+    if (s < 0)
+        return 0;
+    snprintf(sbuf, sizeof(sbuf), "POST /__up HTTP/1.0\r\nHost: " SPEEDHOST "\r\nUser-Agent: ZorroNet\r\n"
+             "Content-Type: application/octet-stream\r\nContent-Length: %lu\r\n\r\n", (unsigned long)size);
+    t0 = now_ms();
+    if (send(s, sbuf, strlen(sbuf), 0) > 0) {
+        memset(sbuf, 'Z', sizeof(sbuf));
+        while (left && (r = sock_wait(s, TRUE)) > 0) {
+            n = send(s, sbuf, left < 8192 ? left : 8192, 0);
+            if (n < 0 && Errno() == 35 /* EWOULDBLOCK */)
+                continue;
+            if (n <= 0)
+                break;
+            left -= n;
+        }
+        if (!left && (r = sock_wait(s, FALSE)) > 0 && (n = recv(s, sbuf, sizeof(sbuf) - 1, 0)) > 12 &&
+            !strncmp(sbuf + 8, " 200", 4))
+            t = now_ms();
+    }
+    CloseSocket(s);
+    return r < 0 ? ~0UL : t ? bits_ps(size, t - t0) : 0;
+}
+
+static int net_speed(void)
+{
+    struct MsgPort *port = CreateMsgPort();
+    struct timerequest *tr = port ? (struct timerequest *)CreateIORequest(port, sizeof(*tr)) : NULL;
+    struct hostent *h;
+    ULONG ip, v = 0, best = ~0UL;
+    int rc = RETURN_WARN;
+    char b[80];
+
+    if (!tr || OpenDevice((STRPTR)TIMERNAME, UNIT_MICROHZ, (struct IORequest *)tr, 0)) {
+        say("No timer.\n");
+        rc = RETURN_FAIL;
+        goto out;
+    }
+    TimerBase = tr->tr_node.io_Device;
+    if (!(SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 4))) {
+        say("No network is running (bsdsocket.library did not open).\n");
+        rc = RETURN_FAIL;
+        goto out;
+    }
+    say("Speed test with " SPEEDHOST " (Ctrl+C stops it)\n\n");
+    h = gethostbyname((STRPTR)SPEEDHOST);
+    if (!h || !h->h_addr_list[0]) {
+        say("Its address was not found. Test tells what is wrong.\n");
+        goto out;
+    }
+    memcpy(&ip, h->h_addr_list[0], 4);
+    say("Answer time  ");
+    best = speed_answer(ip);
+    if (best == ~0UL - 1) {
+        v = ~0UL;
+        goto out;
+    }
+    if (best == ~0UL) {
+        say("no answer. Test tells what is wrong.\n");
+        goto out;
+    }
+    snprintf(b, sizeof(b), "%lu ms\nDownload     ", (unsigned long)best);
+    say(b);
+    v = speed_down(ip);
+    if (v == ~0UL)
+        goto out;
+    if (v)
+        say_speed(v);
+    else
+        say("failed\n");
+    rc = v ? RETURN_OK : RETURN_WARN;
+    say("Upload       ");
+    /* a small one tells how much fits in about 5 seconds */
+    v = speed_up(ip, 65536);
+    if (v && v != ~0UL) {
+        ULONG size = v / 8 * 5;
+        if (size > UPMAX)
+            size = UPMAX;
+        if (size > 65536)
+            v = speed_up(ip, size);
+    }
+    if (v == ~0UL)
+        goto out;
+    if (v)
+        say_speed(v);
+    else {
+        say("failed\n");
+        rc = RETURN_WARN;
+    }
+    say("\nThe slowest part sets the speed: the line, the network\ncard or the processor of the Amiga.\n");
+out:
+    if (v == ~0UL) {
+        say("stopped\n");
+        rc = RETURN_WARN;
+    }
+    if (SocketBase)
+        CloseLibrary(SocketBase);
+    if (TimerBase)
+        CloseDevice((struct IORequest *)tr);
+    if (tr)
+        DeleteIORequest((struct IORequest *)tr);
+    if (port)
+        DeleteMsgPort(port);
+    return rc;
+}
+
 static void do_new(void)
 {
     Iface *f;
@@ -1593,6 +1854,8 @@ int main(int argc, char **argv)
 
     if (argc == 2 && !Stricmp((STRPTR)argv[1], (STRPTR)"TEST"))
         return net_test();
+    if (argc == 2 && !Stricmp((STRPTR)argv[1], (STRPTR)"SPEED"))
+        return net_speed();
 
     /* one ZorroNet: a second start brings the first to the front */
     {
@@ -1628,6 +1891,7 @@ int main(int argc, char **argv)
         WA_Width, scr->Width < 700 ? scr->Width : 640,
         WA_IDCMP, IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_RAWKEY | IDCMP_INTUITICKS,
         WINDOW_Position, WPOS_CENTERSCREEN,
+        WINDOW_GadgetHelp, TRUE, WINDOW_HintInfo, (ULONG)hints,
         WINDOW_ParentGroup, VLayoutObject,
             LAYOUT_SpaceOuter, TRUE,
             LAYOUT_DeferLayout, TRUE,
@@ -1718,6 +1982,7 @@ int main(int argc, char **argv)
                 LAYOUT_AddChild, gad[G_SAVE] = ButtonObject, GA_ID, G_SAVE, GA_RelVerify, TRUE, GA_Text, (ULONG)"Sa_ve", End,
                 LAYOUT_AddChild, gad[G_APPLY] = ButtonObject, GA_ID, G_APPLY, GA_RelVerify, TRUE, GA_Text, (ULONG)"_Apply", End,
                 LAYOUT_AddChild, gad[G_TEST] = ButtonObject, GA_ID, G_TEST, GA_RelVerify, TRUE, GA_Text, (ULONG)"_Test", End,
+                LAYOUT_AddChild, gad[G_SPEED] = ButtonObject, GA_ID, G_SPEED, GA_RelVerify, TRUE, GA_Text, (ULONG)"S_peed Test", End,
                 LAYOUT_AddChild, gad[G_CLOSE] = ButtonObject, GA_ID, G_CLOSE, GA_RelVerify, TRUE, GA_Text, (ULONG)"_Close", End,
             End,
             CHILD_WeightedHeight, 0,
@@ -1840,7 +2105,8 @@ int main(int argc, char **argv)
                 case G_REMOVE: do_remove(); break;
                 case G_SAVE:   do_save(); fill_ifaces(); break;
                 case G_APPLY:  do_apply(); break;
-                case G_TEST:   do_test(); break;
+                case G_TEST:   do_test("TEST", "CON:40/60/560/180/ZorroNet - Test/AUTO/CLOSE/WAIT"); break;
+                case G_SPEED:  do_test("SPEED", "CON:60/80/560/180/ZorroNet - Speed Test/AUTO/CLOSE/WAIT"); break;
                 case G_CLOSE:  done = TRUE; break;
                 }
                 break;

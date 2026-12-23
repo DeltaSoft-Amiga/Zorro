@@ -317,7 +317,28 @@ static void menu_check(ULONG cmd, BOOL on)
 /* ------------------------------------------------------------------ */
 /* building blocks                                                     */
 
-static Object *tool(int idx, ULONG id, int icon, const char *hint)
+/* shown by window.class when the pointer rests on a gadget */
+static struct HintInfo hints[] = {
+    { GID_BACK, -1, (STRPTR)"Back (Alt+Left)", 0 },
+    { GID_FWD, -1, (STRPTR)"Forward (Alt+Right)", 0 },
+    { GID_UP, -1, (STRPTR)"Parent folder (Alt+Up)", 0 },
+    { GID_HOME, -1, (STRPTR)"System (Alt+Home)", 0 },
+    { GID_REFRESH, -1, (STRPTR)"Reload (F5)", 0 },
+    { GID_SPLIT, -1, (STRPTR)"Split view (F3)", 0 },
+    { GID_VLIST, -1, (STRPTR)"List view (Ctrl+1)", 0 },
+    { GID_VGRID, -1, (STRPTR)"Icon view (Ctrl+2)", 0 },
+    { GID_HIDDEN, -1, (STRPTR)"Show icon files (Ctrl+H)", 0 },
+    { GID_PATH, -1, (STRPTR)"The folder shown; type another and press Return (Ctrl+L)", 0 },
+    { GID_FSTR0, -1, (STRPTR)"Show only names with this text", 0 },
+    { GID_FSTR1, -1, (STRPTR)"Show only names with this text", 0 },
+    { GID_FSRCH0, -1, (STRPTR)"Look in the subfolders too", 0 },
+    { GID_FSRCH1, -1, (STRPTR)"Look in the subfolders too", 0 },
+    { GID_FCLOSE0, -1, (STRPTR)"Close the filter (Esc)", 0 },
+    { GID_FCLOSE1, -1, (STRPTR)"Close the filter (Esc)", 0 },
+    { -1, -1, NULL, 0 }
+};
+
+static Object *tool(int idx, ULONG id, int icon)
 {
     G->tbimg[idx] = icon_image(icon);
     return G->tbbtn[idx] = ButtonObject,
@@ -1001,6 +1022,7 @@ BOOL gui_new_window(const char *path, BOOL split)
         WINDOW_IconNoDispose, TRUE,
         WINDOW_MenuStrip, (ULONG)G->menus,
         WINDOW_GadgetHelp, TRUE,
+        WINDOW_HintInfo, (ULONG)hints,
         WINDOW_ParentGroup, G->root = VLayoutObject,
             GA_ID, GID_ROOT,
             LAYOUT_SpaceOuter, TRUE,
@@ -1009,11 +1031,11 @@ BOOL gui_new_window(const char *path, BOOL split)
             /* toolbar */
             LAYOUT_AddChild, HLayoutObject,
                 LAYOUT_SpaceInner, FALSE,
-                LAYOUT_AddChild, tool(0, GID_BACK, ZI_TB_BACK, "Back (Alt+Left)"), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(1, GID_FWD, ZI_TB_FORWARD, "Forward (Alt+Right)"), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(2, GID_UP, ZI_TB_UP, "Parent folder (Alt+Up)"), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(3, GID_HOME, ZI_TB_HOME, "System (Alt+Home)"), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(4, GID_REFRESH, ZI_TB_REFRESH, "Reload (F5)"), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(0, GID_BACK, ZI_TB_BACK), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(1, GID_FWD, ZI_TB_FORWARD), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(2, GID_UP, ZI_TB_UP), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(3, GID_HOME, ZI_TB_HOME), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(4, GID_REFRESH, ZI_TB_REFRESH), CHILD_WeightedWidth, 0,
                 LAYOUT_AddChild, G->pathstr = StringObject,
                     GA_ID, GID_PATH,
                     GA_RelVerify, TRUE,
@@ -1022,10 +1044,10 @@ BOOL gui_new_window(const char *path, BOOL split)
                 End,
                 CHILD_WeightedWidth, 100,
                 CHILD_MinWidth, 120,
-                LAYOUT_AddChild, tool(5, GID_SPLIT, ZI_TB_SPLIT, "Split view (F3)"), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(6, GID_VLIST, ZI_TB_LIST, "List view (Ctrl+1)"), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(7, GID_VGRID, ZI_TB_GRID, "Icon view (Ctrl+2)"), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(8, GID_HIDDEN, ZI_TB_HIDDEN, "Show icon files (Ctrl+H)"), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(5, GID_SPLIT, ZI_TB_SPLIT), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(6, GID_VLIST, ZI_TB_LIST), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(7, GID_VGRID, ZI_TB_GRID), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, tool(8, GID_HIDDEN, ZI_TB_HIDDEN), CHILD_WeightedWidth, 0,
             End,
             CHILD_WeightedHeight, 0,
 
