@@ -392,7 +392,7 @@
 - Αιτία, στο FS-UAE 3.2.35 για Linux (`slirp_uae.cpp`, `slirp_receive_func`): όσο ο buffer αποστολής είναι πάνω από μισογεμάτος, το νήμα δεν περιμένει το socket του PC και κοιμάται ως 500 ms. Τίποτα δεν το ξυπνά όταν η Amiga έχει πάρει τα δεδομένα. Το ίδιο καθυστερεί και το άνοιγμα συνδέσεων (~425 ms).
 - `tools/fsuae-netfix`: μικρή βιβλιοθήκη LD_PRELOAD που κρατά τον ύπνο μόνο αυτού του νήματος στα 2 ms. Το FS-UAE δεν αλλάζει. `install.sh` / `install.sh remove`, μόνο για τον χρήστη (εγγραφές μενού).
 - Τοπικός διακομιστής: 212 -> 5382 KB/s, σύνδεση 425 -> 8 ms. Internet (Speed Test του ZorroNet): ~230 -> 1820 KB/s. Κόστος: 0,8% ενός πυρήνα.
-- Αναφορά για το FS-UAE: έτοιμη στο `tools/fsuae-netfix/REPORT.md`, δεν έχει σταλεί. Το κενό `uae_slirp_notify` είναι η ρίζα του προβλήματος, και υπάρχει και στο main (5812fc1f).
+- Αναφορά για το FS-UAE: στάλθηκε στις 23.12.2026, https://github.com/FrodeSolheim/fs-uae/issues/405 (κείμενο: `tools/fsuae-netfix/REPORT.md`). Το κενό `uae_slirp_notify` είναι η ρίζα του προβλήματος, και υπάρχει και στο main (5812fc1f).
 
 
 ## ZorroNet 0.3: όλα τα TCP/IP stacks (23.12.2026)

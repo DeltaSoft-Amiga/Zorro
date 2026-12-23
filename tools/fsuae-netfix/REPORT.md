@@ -1,4 +1,4 @@
-<!-- Draft of an issue for github.com/FrodeSolheim/fs-uae. NOT SENT. The first line is the title. -->
+<!-- Sent on 23.12.2026: https://github.com/FrodeSolheim/fs-uae/issues/405 -->
 # A2065 + slirp: downloads limited to ~200 KB/s because the notify callback does nothing
 
 **Version:** FS-UAE 3.2.35 (3.2.35-0 .deb), Linux x86-64, kernel 7.0
