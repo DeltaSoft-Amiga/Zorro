@@ -4,3 +4,4 @@ ZorroMeter
 *.uaem
 release/
 __pycache__/
+C/
