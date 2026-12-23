@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.1 (23.12.2026)
+@$VER: Zorro.guide 1.2 (23.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.1@{ub}
+                    @{b}Zorro 1.2@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -505,7 +505,7 @@ ZorroNet changes only the lines it sets (device, unit, address, netmask, configu
 @node History "History"
 @{b}History@{ub}
 
-next (not released yet)
+1.2 (23.12.2026)
   - Compare and Sync Folders for the two panes of a split window
   - search inside files ("Text in files"), and both searches also on
     servers and in archives
@@ -519,6 +519,10 @@ next (not released yet)
   - fixed: the Amiga could freeze when a window with Places was made
     larger or moved up at the start (Zorro asked DOS for the drives while
     the system was drawing)
+  - fixed: the Icon view button in the bar was always off (Ctrl+2 and the
+    View menu worked)
+  - fixed: on a slow Amiga Workbench could ask at the start whether to
+    wait for Zorro
   - ZorroNet 0.3: works with AmiTCP_NG and AmiNetXDuo as with Roadshow;
     with Miami, Genesis, AmiTCP and others it shows the addresses, tests
     the connection and opens the stack's own settings (Stack Options)

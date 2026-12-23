@@ -1127,7 +1127,6 @@ BOOL gui_new_window(const char *path, BOOL split)
             extra += d;
         ChangeWindowBox(zwin, x, y, zprefs.w, zprefs.h);
     }
-    SetAttrs(G->tbbtn[7], GA_Disabled, TRUE, TAG_DONE);
     fit_columns();
 
     if (path && path[0]) {
