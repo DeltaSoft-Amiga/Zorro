@@ -20,6 +20,7 @@
    @{" ARexx              " link ARexx}
    @{" Settings           " link Settings}
    @{" ZorroMeter         " link ZorroMeter}
+   @{" ZorroNet           " link ZorroNet}
    @{" History            " link History}
 @endnode
 
@@ -417,10 +418,53 @@ Small commands for the Shell and for scripts. The installer puts them in C: if y
     zdu Work: DEPTH 2 TREE
 @endnode
 
+@node ZorroNet "ZorroNet"
+@{b}ZorroNet: network settings@{ub}
+
+ZorroNet sets up the network of Roadshow, the TCP/IP stack of AmigaOS 3.2, in one window. Open it from the Zorro desktop (Desktop > Network..., or the right-click menu), with a double-click on the network in ZorroMeter, or with its own icon. It works without Zorro too.
+
+@{b}Interfaces@{ub}
+On the left are the network interfaces: the ones in DEVS:NetInterfaces, which start with the computer, and the ones in SYS:Storage/NetInterfaces you set up and keep off. "Now" says what each one does: not running, up with its address, or waiting for one. It is read again every three seconds.
+
+  New        a new interface: give it a name, pick the device of your
+             card (the SANA-II drivers in DEVS:Networks) and its unit
+  Remove...  switches it off and deletes its settings
+
+@{b}Address@{ub}
+  Automatic (DHCP)          the router gives the address, gateway and
+                            DNS servers; what it gave shows greyed
+  Manual                    you type the IP address, netmask and gateway
+  Link-local (no server)    an address of its own (169.254.x.x), for two
+                            computers on a cable without a router
+  From the connection (PPP) PPP and PPPoE get theirs when they connect
+
+DNS servers are the computers that turn names like aminet.net into addresses. With DHCP you can leave them empty; ones you type are used as well.
+
+@{b}Wi-Fi@{ub}
+With a wireless card (wifipi.device on a PiStorm, prism2.device and others) Scan lists the networks in reach with their signal and security. Pick one, type its password and Apply. ZorroNet writes the network to ENVARC:Sys/Wireless.prefs for WirelessManager, which joins the network and must start before the interface: ZorroNet offers to add it to S:Network-Startup. WPA2 and open networks are set up; WEP is old and not safe.
+
+@{b}The buttons@{ub}
+  Save   writes the settings; they are used at the next start
+  Apply  saves and sets the interface up now: a running one gets its
+         new address at once; DHCP asks the router, and if no answer
+         comes the old address is put back
+  Test   reaches aminet.net, which needs the name lookup (DNS) and the
+         way out (gateway) to work
+
+A new device or unit for a running interface is used after a restart.
+
+@{b}Files@{ub}
+ZorroNet changes only the lines it sets (device, unit, address, netmask, configure in the interface; the default route in DEVS:Internet/routes; the nameservers in DEVS:Internet/name_resolution) and leaves the rest as it was. Each file as it was before ZorroNet first changed it is kept in ENVARC:ZorroNet, with the name and .old; a removed interface is kept there as .removed.
+@endnode
+
 @node History "History"
 @{b}History@{ub}
 
 next (not released yet)
+  - ZorroNet: network settings for Roadshow in one window: interfaces,
+    DHCP or a fixed address, gateway, DNS, Wi-Fi networks, Apply at once
+    and a Test (see ZorroNet); Desktop > Network... and a double-click
+    on the network in ZorroMeter open it
   - Shell commands zopen, zsel, zdel, zps and zdu (see Shell commands);
     the installer puts them in C: if you like
   - desktop Clean Up keeps the order you made: each icon goes to the

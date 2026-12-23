@@ -28,7 +28,7 @@ TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
 
 ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu)
 
-all: Zorro ZorroMeter $(ZCMDS)
+all: Zorro ZorroMeter ZorroNet $(ZCMDS)
 
 # the z-commands: small Shell commands that work with Zorro
 C/%: src/zcmd/%.c src/zcmd/zcmd.h
@@ -56,6 +56,10 @@ ZorroMeter: src/meter/zmeter.c | build
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
 	@ls -l $@ | awk '{print "ZorroMeter:", $$5, "bytes"}'
 
+ZorroNet: src/net/zorronet.c | build
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
+	@ls -l $@ | awk '{print "ZorroNet:", $$5, "bytes"}'
+
 build/%.o: src/asm/%.s | build
 	$(VASM) $(ASFLAGS) -o $@ $<
 
@@ -69,6 +73,6 @@ test: Zorro
 	cp Zorro $(TESTDIR)/Zorro
 
 clean:
-	rm -rf build Zorro ZorroMeter C
+	rm -rf build Zorro ZorroMeter ZorroNet C
 
 .PHONY: all test clean

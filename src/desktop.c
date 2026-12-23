@@ -114,6 +114,7 @@ enum {
     DM_ABOUT, DM_QUIT, DM_FORMAT, DM_EMPTYTRASH, DM_SHELL,
     DM_WALLPAPER, DM_SETWALL,
     DM_BYNAME, DM_BYTYPE, DM_BYDATE, DM_BYSIZE,     /* Clean Up By */
+    DM_NETWORK,
     DM_APPBASE = 1000           /* + index in toolserial[]: a Tools menu item */
 };
 
@@ -130,6 +131,7 @@ static struct NewMenu dnewmenu[] = {
     {  NM_ITEM, (STRPTR)"Update All",           0, 0, 0, (APTR)DM_UPDATE },
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Change Wallpaper...",  0, 0, 0, (APTR)DM_WALLPAPER },
+    {  NM_ITEM, (STRPTR)"Network...",           0, 0, 0, (APTR)DM_NETWORK },
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"About Zorro...",       0, 0, 0, (APTR)DM_ABOUT },
     {  NM_ITEM, (STRPTR)"Quit Desktop...",      (STRPTR)"Q", 0, 0, (APTR)DM_QUIT },
@@ -1143,6 +1145,30 @@ static void execute_command(void)
     }
 }
 
+/* ZorroNet, the network settings: installed next to Zorro */
+static void run_zorronet(void)
+{
+    char cmd[300];
+    BPTR nil, l = Lock((STRPTR)"PROGDIR:ZorroNet", SHARED_LOCK);
+    if (!l) {
+        struct EasyStruct es = { sizeof(es), 0, (STRPTR)"Zorro", (STRPTR)"ZorroNet was not found next to Zorro.\nInstall-Zorro puts it there.", (STRPTR)"OK" };
+        EasyRequest(zdesk, &es, NULL, TAG_DONE);
+        return;
+    }
+    /* the full path: PROGDIR: is ours, not the new process's */
+    cmd[0] = '"';
+    if (!NameFromLock(l, (STRPTR)cmd + 1, sizeof(cmd) - 3)) {
+        UnLock(l);
+        return;
+    }
+    UnLock(l);
+    strcat(cmd, "\"");
+    nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+    if (SystemTags((STRPTR)cmd, SYS_Input, (ULONG)nil, SYS_Output, 0, SYS_Asynch, TRUE,
+                   NP_StackSize, 16384, TAG_DONE) == -1 && nil)
+        Close(nil);
+}
+
 static BOOL menu_pick(ULONG id)
 {
     LONG i;
@@ -1211,6 +1237,7 @@ static BOOL menu_pick(ULONG id)
     case DM_BROWSER:  gui_show(NULL); break;
     case DM_EXECUTE:  execute_command(); break;
     case DM_WALLPAPER: wallpaper_pick(zdesk); break;
+    case DM_NETWORK:  run_zorronet(); break;
     case DM_SETWALL:
         for (i = 0; i < nic; i++)
             if (ic[i].sel) {
@@ -1274,6 +1301,7 @@ static BOOL desk_menu(void)
     ADD("Update", DM_UPDATE, 0);
     ADD("", 0, CTX_SEP);
     ADD("Change Wallpaper...", DM_WALLPAPER, 0);
+    ADD("Network...", DM_NETWORK, 0);
     ADD("About Zorro...", DM_ABOUT, 0);
 #undef ADD
     cmd = ctxmenu_run(zdesk, zscr->MouseX, zscr->MouseY, it, n);
