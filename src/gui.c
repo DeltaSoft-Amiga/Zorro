@@ -222,6 +222,7 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME16 },
     {   NM_SUB, NM_BARLABEL,                 0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"Install...",        0, 0, 0, (APTR)CMD_INSTALLTHEME },
+    {   NM_SUB, (STRPTR)"Manage...",         0, 0, 0, (APTR)CMD_THEMES },
     { NM_TITLE, (STRPTR)"Go",                0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Back",              0, 0, 0, (APTR)CMD_BACK },
     {  NM_ITEM, (STRPTR)"Forward",           0, 0, 0, (APTR)CMD_FWD },
@@ -1421,13 +1422,14 @@ static BOOL writable(Pane *p)
     return TRUE;
 }
 
-/* another icon theme (0 = Amiga icons), everywhere */
-static void use_theme(int k)
+/* another icon theme ("" = Amiga icons), everywhere */
+void gui_use_theme(const char *name)
 {
-    int i;
-    if (k > nthemes)
-        return;
-    theme_set(k ? themenames[k - 1] : "");
+    int i, k = name && name[0] ? -1 : 0;
+    for (i = 0; k < 0 && i < nthemes; i++)
+        if (!Stricmp((STRPTR)themenames[i], (STRPTR)name))
+            k = i + 1;
+    theme_set(name);
     {
         ZWinCtx *cur = zcur, *c;
         FOR_WINDOWS(c) {
@@ -1494,7 +1496,7 @@ BOOL gui_install_theme(const char *file)
 {
     char name[32];
     static char err[160];
-    int i, n = theme_peek(file, name, err, sizeof(err));
+    int n = theme_peek(file, name, err, sizeof(err));
     if (n > 0 && !zrexx_quiet) {
         struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)"Zorro - Install Icon Theme",
                                  n == 2 ? (STRPTR)"The icon theme \"%s\" is installed already.\nReplace it?"
@@ -1516,17 +1518,42 @@ BOOL gui_install_theme(const char *file)
     }
     fix_themes();
     menus_stale = TRUE;
-    for (i = 0; i < nthemes; i++)
-        if (!Stricmp((STRPTR)themenames[i], (STRPTR)name)) {
-            use_theme(i + 1);
-            return TRUE;
-        }
-    gui_message("Zorro - Install Icon Theme", "The theme is installed, but the menu shows 16 themes only.\n"
-                "Take one you do not need out of the Themes drawer.");
+    gui_use_theme(name);              /* past the 16 in the menu: Manage... has it */
     return TRUE;
 }
 
-static void pick_theme(void)
+void gui_themes_changed(void)
+{
+    fix_themes();
+    menus_stale = TRUE;
+}
+
+/* take an installed theme out; the one in use gives way to the Amiga icons */
+BOOL gui_remove_theme(const char *name, BOOL ask)
+{
+    BOOL ok;
+    if (!theme_exists(name))
+        return FALSE;
+    if (ask) {
+        struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)"Zorro - Icon Themes",
+                                 (STRPTR)"Remove the icon theme \"%s\"?\nIts drawer in Zorro's Themes drawer is deleted.",
+                                 (STRPTR)"Remove|Cancel" };
+        if (EasyRequest(zwin, &es, NULL, (ULONG)name) != 1)
+            return FALSE;
+    }
+    if (!Stricmp((STRPTR)ztheme, (STRPTR)name))
+        gui_use_theme("");
+    gui_busy(TRUE);
+    ok = theme_remove(name);
+    gui_busy(FALSE);
+    gui_themes_changed();
+    if (!ok && ask)
+        gui_message("Zorro - Icon Themes", "The theme could not be removed completely.\n"
+                    "Is the disk write protected, or a file in use?");
+    return ok;
+}
+
+void gui_pick_theme(void)
 {
     struct Library *AslBase;
     struct FileRequester *fr;
@@ -1575,6 +1602,12 @@ BOOL gui_command(ULONG cmd)
     }
     if ((cmd == CMD_COPY_OTHER || cmd == CMD_MOVE_OTHER) && zsplit != SPLIT_NONE && !writable(o))
         return TRUE;
+    if (cmd >= CMD_THEME0 && cmd <= CMD_THEME0 + ZTHEMES) {
+        int k = cmd - CMD_THEME0;
+        if (k <= nthemes)
+            gui_use_theme(k ? themenames[k - 1] : "");
+        return TRUE;
+    }
 
     switch (cmd) {
     case CMD_OPEN:       pane_open_selected(p); break;
@@ -1639,7 +1672,8 @@ BOOL gui_command(ULONG cmd)
     case CMD_UNSPLIT:    gui_set_split(SPLIT_NONE); break;
     case CMD_SPLITV:     gui_set_split(SPLIT_VERT); break;
     case CMD_SPLITH:     gui_set_split(SPLIT_HORIZ); break;
-    case CMD_INSTALLTHEME: pick_theme(); break;
+    case CMD_INSTALLTHEME: gui_pick_theme(); break;
+    case CMD_THEMES:       themes_window(); break;
     case CMD_VIEW_LIST:
     case CMD_VIEW_ICONS: {
         int v = cmd == CMD_VIEW_ICONS ? VIEW_ICONS : VIEW_LIST;

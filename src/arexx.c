@@ -52,7 +52,7 @@ static const char *cmd_names[CMD_COUNT] = {
     "BOOKMARK",
     "NEWTAB", "CLOSETAB", "NEXTTAB", "PREVTAB",
     "FIND", "OPENWITH", "EDITOPENWITH",
-    "REOPENWINDOWS", "WALLPAPER"
+    "REOPENWINDOWS", "WALLPAPER", "THEMES"
 };
 
 ULONG cmd_from_name(const char *name)
@@ -245,6 +245,37 @@ RXF(rx_rename)
     zrexx_quiet = FALSE;
 }
 
+RXF(rx_usetheme)
+{
+    char *name = (char *)ac->ac_ArgList[0];
+    ac->ac_RC = 10;
+    if (!Stricmp((STRPTR)name, (STRPTR)"Amiga Icons") || !Stricmp((STRPTR)name, (STRPTR)"Amiga") || !name[0])
+        name = "";
+    else if (!theme_exists(name))
+        return;
+    gui_use_theme(name);
+    ac->ac_RC = 0;
+}
+
+RXF(rx_removetheme)
+{
+    ac->ac_RC = gui_remove_theme((char *)ac->ac_ArgList[0], FALSE) ? 0 : 10;
+}
+
+RXF(rx_themes)
+{
+    static char names[ZTHEMES_ALL][32];
+    int i, n = theme_list(names, ZTHEMES_ALL);
+    rxresult[0] = 0;
+    for (i = 0; i < n; i++) {
+        if (i)
+            strncat(rxresult, "\n", sizeof(rxresult) - strlen(rxresult) - 1);
+        strncat(rxresult, names[i], sizeof(rxresult) - strlen(rxresult) - 1);
+    }
+    ac->ac_Result = (STRPTR)rxresult;
+    ac->ac_RC = 0;
+}
+
 static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"GO",     1, (APTR)rx_go,     (STRPTR)"PATH/A,PANE/N", 0, NULL, 0, 0, NULL },
     { (STRPTR)"CMD",    2, (APTR)rx_cmd,    (STRPTR)"NAME/A",        0, NULL, 0, 0, NULL },
@@ -263,6 +294,9 @@ static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"RENAMEALL", 16, (APTR)rx_rename, (STRPTR)"NAME/A,FIND,REPLACE,START/N", 0, NULL, 0, 0, NULL },
     { (STRPTR)"WALLPAPER", 15, (APTR)rx_wallpaper, (STRPTR)"FILE/A", 0, NULL, 0, 0, NULL },
     { (STRPTR)"INSTALLTHEME", 17, (APTR)rx_installtheme, (STRPTR)"FILE/A", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"USETHEME", 18, (APTR)rx_usetheme, (STRPTR)"NAME/A/F", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"REMOVETHEME", 19, (APTR)rx_removetheme, (STRPTR)"NAME/A/F", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"THEMES", 20, (APTR)rx_themes, NULL, 0, NULL, 0, 0, NULL },
     { NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL }
 };
 
