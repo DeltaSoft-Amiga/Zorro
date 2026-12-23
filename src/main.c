@@ -312,8 +312,17 @@ int main(void)
     znotifyport = CreateMsgPort();
 
     /* first of all, so no AppIcon made from now on is missed */
-    if (desk)
+    if (desk) {
         wbp_install();
+        /* SYS:WBStartup/Zorro waits for this port, and Workbench for the
+         * script: after 5 s it asks "has not yet returned". So here, not
+         * when the desktop is open; what comes waits for the main loop */
+        if ((fwdport = CreateMsgPort())) {
+            fwdport->mp_Node.ln_Name = (char *)FWD_PORT;
+            fwdport->mp_Node.ln_Pri = 0;
+            AddPort(fwdport);
+        }
+    }
     if (!timer_open() || !gui_open(FALSE)) {
         rc = 20;
         goto out;
@@ -322,11 +331,6 @@ int main(void)
         if (!desktop_open()) {
             rc = 20;
             goto out;
-        }
-        if ((fwdport = CreateMsgPort())) {
-            fwdport->mp_Node.ln_Name = (char *)FWD_PORT;
-            fwdport->mp_Node.ln_Pri = 0;
-            AddPort(fwdport);
         }
     }
     DBG("gui open");
