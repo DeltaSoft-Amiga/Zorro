@@ -79,7 +79,7 @@ static void tr(const char *m)
 #else
 #define TR(x) ((void)0)
 #endif
-const char zm_version[] = "$VER: ZorroMeter " VERSION " (22.12.2026)";
+const char zm_version[] = "$VER: ZorroMeter " VERSION " (23.12.2026)";
 
 /* __stack alone does nothing with libnix: its swapstack module must be
  * linked too, or we run on the 4 KB of a plain "Run" and overflow it
@@ -306,7 +306,9 @@ struct NetIf {
 };
 static struct NetIf ifs[MAXIF];
 static int nifs;
-static BOOL roadshow;
+#include "../net/stack.h"
+static TcpStack stack;
+static BOOL roadshow;           /* Roadshow or one with the same calls */
 static char netmsg[48];
 
 /* ------------------------------------------------------------------ */
@@ -568,14 +570,6 @@ static BOOL wireless_query(struct NetIf *f)
     return ok;
 }
 
-static BOOL is_roadshow(struct Library *b)
-{
-    /* Roadshow's interface calls are LVO -456 .. -468 */
-    if (b->lib_Version < 4 || b->lib_NegSize < 468)
-        return FALSE;
-    return b->lib_IdString && strstr((char *)b->lib_IdString, "Roadshow") != NULL;
-}
-
 /* the machine's address with any stack: a UDP socket "connected"
  * outwards (nothing is sent) knows which local address it would use */
 static BOOL local_address(char *out, ULONG len)
@@ -592,7 +586,8 @@ static BOOL local_address(char *out, ULONG len)
     a.sin_port = 53;
     a.sin_addr.s_addr = 0x01010101;     /* 1.1.1.1 */
     if (connect(s, (struct sockaddr *)&a, sizeof(a)) == 0 &&
-        getsockname(s, (struct sockaddr *)&a, &al) == 0 && a.sin_addr.s_addr) {
+        getsockname(s, (struct sockaddr *)&a, &al) == 0 && a.sin_addr.s_addr &&
+        (a.sin_addr.s_addr >> 24) != 127) {
         ULONG ip = a.sin_addr.s_addr;
         snprintf(out, len, "%ld.%ld.%ld.%ld", (long)(ip >> 24), (long)((ip >> 16) & 255),
                  (long)((ip >> 8) & 255), (long)(ip & 255));
@@ -610,7 +605,9 @@ static void read_net(ULONG dt, BOOL slow)
         strcpy(netmsg, "No TCP/IP stack");
         return;
     }
-    roadshow = is_roadshow(SocketBase);
+    if (stack.kind == TS_NONE)
+        stack_ident(SocketBase, &stack);
+    roadshow = stack.api;
     if (!roadshow) {
         nifs = 0;
         if (!local_address(netmsg, sizeof(netmsg)))
@@ -2682,7 +2679,7 @@ static void about(void)
     char c[40];
     snprintf(c, sizeof(c), "%s", shown[IT_CPU] ? "measured (CPU=NO turns it off)" : "off");
     EasyRequest(win, &es, NULL, (ULONG)c,
-                (ULONG)(!SocketBase ? "no TCP/IP stack" : roadshow ? "Roadshow" : "bsdsocket.library"));
+                (ULONG)(!SocketBase ? "no TCP/IP stack" : stack.name));
 }
 
 /* ------------------------------------------------------------------ */

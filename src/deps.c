@@ -23,8 +23,8 @@ static const struct {
     { "A TCP/IP stack (bsdsocket.library)",
       "FTP, SFTP and SMB (network folders)",
       "AmigaOS 3.2 has none of its own. Install and start one:\n"
-      "Roadshow (recommended, www.roadshow-amiga.com), AmiTCP or\n"
-      "Miami. It must be running (online) when you connect.",
+      "Roadshow (recommended, www.roadshow-amiga.com), AmiTCP_NG,\n"
+      "AmiNetXDuo, Miami or another. It must be running (online) when you connect.",
       "TCP/IP stack: FTP, SFTP, SMB (Roadshow, AmiTCP...)" },
     { "AmiSSL 5 (amisslmaster.library)",
       "SFTP (its encryption)",

@@ -393,3 +393,14 @@
 - `tools/fsuae-netfix`: μικρή βιβλιοθήκη LD_PRELOAD που κρατά τον ύπνο μόνο αυτού του νήματος στα 2 ms. Το FS-UAE δεν αλλάζει. `install.sh` / `install.sh remove`, μόνο για τον χρήστη (εγγραφές μενού).
 - Τοπικός διακομιστής: 212 -> 5382 KB/s, σύνδεση 425 -> 8 ms. Internet (Speed Test του ZorroNet): ~230 -> 1820 KB/s. Κόστος: 0,8% ενός πυρήνα.
 - Δεν έχει σταλεί αναφορά στο FS-UAE.
+
+
+## ZorroNet 0.3: όλα τα TCP/IP stacks (23.12.2026)
+
+- `src/net/stack.h`, κοινό για ZorroNet και ZorroMeter: βρίσκει ποιο stack τρέχει και αν έχει τις κλήσεις interfaces του Roadshow (`SBTC_HAVE_INTERFACE_API`).
+- Πλήρης ρύθμιση: Roadshow 1.15, AmiTCP_NG 4.1.8, AmiNetXDuo 1.0.0. Δοκιμάστηκαν στο FS-UAE με A2065: DHCP -> χειροκίνητα -> DHCP με Apply, gateway, DNS, Test. Επανεκκίνηση με τη χειροκίνητη ρύθμιση: AmiTCP_NG και AmiNetXDuo.
+  - Το AmiTCP_NG δεν διαβάζει DEVS:Internet/routes και name_resolution: εκεί γράφονται `gateway=`/`nameserver=` και στο αρχείο του interface. Το Roadshow δεν ενοχλείται αν μείνουν.
+  - Το AmiNetXDuo δεν ξαναβάζει το gateway του DHCP αν έχει σβηστεί το default route: το βάζει το ZorroNet από το "offered router". Επίσης λέει "dynamic" και μετά από χειροκίνητη διεύθυνση, οπότε το (DHCP) βγαίνει από το αρχείο.
+- Μόνο προβολή, Test, Speed Test και Stack Options: Miami/MiamiDx, Genesis, AmiTCP, AmiBSDNet, TheWire, UAE. Δοκιμάστηκαν: UAE (με Internet), AmiTCP 3.0b2 και MiamiDx 1.0c μόνο ως αναγνώριση, χωρίς σύνδεση (το MiamiDx θέλει MUI). Τα Genesis, AmiBSDNet, TheWire και το TCPStackSelector του CaffeineOS δεν δοκιμάστηκαν.
+- Η αποθήκευση φτιάχνει πρώτα όλο το αρχείο στη μνήμη, και αν η εγγραφή αποτύχει ξαναγράφει το παλιό. Αρχείο που υπάρχει αλλά δεν διαβάζεται δεν το πειράζει.
+- **Λάθος που βρέθηκε**: με `-lamiga` στο link, το `sprintf` είναι της amiga.lib και δεν επιστρέφει μήκος. Στο `places.c` (από το bd982d8, ποτέ σε έκδοση) η αποθήκευση δύο ή περισσότερων σελιδοδεικτών έγραφε σε λάθος μνήμη. Κανόνας: μήκος μόνο από `snprintf`, ποτέ από `sprintf`.
