@@ -257,6 +257,28 @@ static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
     }
 }
 
+/* the wheel draws from input.device: not while the nodes are replaced.
+ * Whoever draws has the layer first and this second, and who replaces has
+ * only this, so they cannot wait for each other */
+static struct SignalSemaphore nodesem;
+
+static void nodes_lock(void)
+{
+    static BOOL made;
+    if (!made) {
+        InitSemaphore(&nodesem);
+        made = TRUE;
+    }
+    ObtainSemaphore(&nodesem);
+}
+
+void grid_empty(Pane *p)
+{
+    nodes_lock();
+    p->gst.count = 0;
+    ReleaseSemaphore(&nodesem);
+}
+
 static void render(struct Gadget *g, struct RastPort *rp, struct DrawInfo *dri, Pane *p)
 {
     GridState *s = &p->gst;
@@ -269,11 +291,13 @@ static void render(struct Gadget *g, struct RastPort *rp, struct DrawInfo *dri, 
 
     SetAPen(rp, dri->dri_Pens[BACKGROUNDPEN]);
     RectFill(rp, x0, y0, x0 + g->Width - 1, y0 + g->Height - 1);
+    nodes_lock();
     for (i = first; i < last && i < s->count; i++) {
         LONG c = (i - first) % cols, r = (i - first) / cols;
         draw_cell(rp, dri, s, i, x0 + pad + c * CELL_W, y0 + r * ch, ch,
                   i == p->cursor && p->id == p->ctx->active);
     }
+    ReleaseSemaphore(&nodesem);
 }
 
 /* ------------------------------------------------------------------ */
@@ -474,7 +498,7 @@ static void update_scroller(Pane *p)
     GridState *s = &p->gst;
     struct Gadget *g = (struct Gadget *)p->grid;
     LONG cols, rows, total;
-    if (!g || !p->gscroll)
+    if (!g || !p->gscroll || !p->ctx->win)
         return;
     cols = cols_of(g);
     rows = rows_of(g, gfont());
@@ -521,6 +545,7 @@ void grid_reload(Pane *p, BOOL totop)
     LONG c = 0;
     for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ)
         c++;
+    nodes_lock();
     if (c > s->cap) {
         LONG ncap = c + 64;
         struct Node **v = AllocVec(ncap * sizeof(*v), MEMF_ANY);
@@ -535,6 +560,7 @@ void grid_reload(Pane *p, BOOL totop)
     s->count = 0;
     for (n = p->lbnodes.lh_Head; n->ln_Succ && s->count < c; n = n->ln_Succ)
         s->nodes[s->count++] = n;
+    ReleaseSemaphore(&nodesem);
     if (totop)
         s->top = 0;
     if (p->grid) {

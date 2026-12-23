@@ -404,7 +404,7 @@ static BOOL read_text(ULONG size, char *out, ULONG max)
 /* the contents of an entry, read now */
 static BOOL keep_data(Ent *e, ULONG size)
 {
-    UBYTE *d = malloc(size + 1);
+    UBYTE *d = size < 16 * 1024 * 1024 ? malloc(size + 1) : NULL;
     if (!d)
         return st_skip(size);
     if (st_read(d, size) != (LONG)size) {
@@ -466,15 +466,15 @@ static BOOL tar_pass(int pass)
             }
             pax[size] = 0;
             for (p = pax; *p;) {
-                ULONG len = strtoul(p, NULL, 10);
+                ULONG len = strtoul(p, NULL, 10), room = pax + size - p;
                 char *kv = strchr(p, ' '), *end = p + len;
-                if (!len || !kv || end > pax + size)
+                if (!len || len > room || !kv || kv >= end)
                     break;
                 kv++;
-                if (!strncmp(kv, "path=", 5) && end - kv - 6 < 1023) {
+                if (!strncmp(kv, "path=", 5) && end - kv >= 6 && end - kv - 6 < 1023) {
                     memcpy(longname, kv + 5, end - kv - 6);
                     longname[end - kv - 6] = 0;
-                } else if (!strncmp(kv, "linkpath=", 9) && end - kv - 10 < 1023) {
+                } else if (!strncmp(kv, "linkpath=", 9) && end - kv >= 10 && end - kv - 10 < 1023) {
                     memcpy(longlink, kv + 9, end - kv - 10);
                     longlink[end - kv - 10] = 0;
                 }
@@ -660,7 +660,9 @@ static BOOL zip_pass(int pass)
         if (le32(c) != 0x02014b50)
             break;
         pos += 46 + nl + xl + cl;
-        if (nl >= sizeof(name) || c[46 + nl - 1] == '/')
+        if (pos > zdirlen)
+            break;
+        if (!nl || nl >= sizeof(name) || c[46 + nl - 1] == '/')
             continue;
         memcpy(name, c + 46, nl);
         name[nl] = 0;

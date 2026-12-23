@@ -122,6 +122,7 @@ typedef struct Pane {
     ZGridState gst;
     char     path[ZPATH_MAX];   /* AmigaDOS path, e.g. "SYS:Prefs" */
     ZListing lst;
+    ULONG    gen;               /* counts the listings shown: entries of an old one are gone */
     struct List lbnodes;        /* nodes shown by the listbrowser */
     Object  *lb;                /* listbrowser gadget (list view) */
     Object  *grid;              /* icon gadget (icon view) */
@@ -266,7 +267,9 @@ void   fmt_size(char *buf, ULONG len, ULONG bytes);
 void   fmt_date(char *buf, ULONG len, const struct DateStamp *ds);
 int    natcmp(const char *a, const char *b);      /* natural, no case */
 STRPTR pool_strdup(APTR pool, const char *s);
-void   path_join(char *dst, ULONG len, const char *dir, const char *name);
+void   temp_path(const char *name, char *out, ULONG len);   /* pane.c: a copy in T:Zorro */
+void   temp_reap(BOOL all);
+BOOL   path_join(char *dst, ULONG len, const char *dir, const char *name);
 BOOL   path_parent(char *path);                    /* FALSE at root */
 const char *path_file(const char *path);
 BOOL   str_endsi(const char *s, const char *suffix);
@@ -328,6 +331,8 @@ BOOL   grid_init(void);
 void   grid_cleanup(void);
 Object *grid_create(Pane *p, ULONG id);
 void   grid_reload(Pane *p, BOOL totop);
+void   grid_empty(Pane *p);     /* before its nodes or entries are freed */
+BOOL   gui_have_window(void);
 void   grid_redraw(Pane *p);
 void   grid_show(Pane *p, LONG idx);
 void   grid_scroll(Pane *p, LONG rows);

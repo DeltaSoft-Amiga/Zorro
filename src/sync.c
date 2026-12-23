@@ -59,6 +59,7 @@ struct Sub {
 typedef struct {
     char   root[2][ZPATH_MAX];
     ZRemote *rem[2];            /* the panes' connections */
+    ULONG  relmax;              /* longest rel that makes a whole path on both sides */
     BOOL   sub, contents, trust;    /* trust: both sides keep the dates of copies (not FTP) */
     APTR   pool;
     struct MinList todo;
@@ -91,7 +92,8 @@ static void add_dir(Cmp *c, const char *rel)
     if (s) {
         strcpy(s->rel, rel);
         AddTail((struct List *)&c->todo, (struct Node *)s);
-    }
+    } else
+        c->unread++;
 }
 
 static void close_files(Cmp *c)
@@ -246,7 +248,11 @@ static void both(Cmp *c, const char *rel, const ZEntry *a, const ZEntry *b)
             c->pend[c->npend].a.sizetxt = c->pend[c->npend].b.sizetxt = pool_strdup(c->pool, (char *)a->sizetxt);
             c->pend[c->npend].a.datetxt = pool_strdup(c->pool, (char *)a->datetxt);
             c->pend[c->npend].b.datetxt = pool_strdup(c->pool, (char *)b->datetxt);
-            c->npend++;
+            if (c->pend[c->npend].rel && c->pend[c->npend].a.sizetxt &&
+                c->pend[c->npend].a.datetxt && c->pend[c->npend].b.datetxt)
+                c->npend++;
+            else
+                c->unread++;
             return;
         }
         if (!c->trust || st == ST_DIFF || !a->date.ds_Days || !b->date.ds_Days ||
@@ -306,7 +312,7 @@ static void compare_dir(Cmp *c, const char *rel)
         e = a ? a : b;
         if (!strcmp((char *)e->name, ".") || !strcmp((char *)e->name, ".."))
             continue;
-        if (strlen(rel) + strlen((char *)e->name) + 2 > sizeof(r)) {
+        if (strlen(rel) + strlen((char *)e->name) + 1 > c->relmax) {
             c->unread++;
             continue;
         }
@@ -493,6 +499,9 @@ static BOOL cmp_init(Cmp *c)
         gui_message("Zorro - Compare Folders", "One of the two folders must be on this computer.");
         return FALSE;
     }
+    /* (512: ZPATH_MAX of the paths, less the "/" and the end) */
+    l = strlen(c->root[0]) > strlen(c->root[1]) ? strlen(c->root[0]) : strlen(c->root[1]);
+    c->relmax = l + 2 < ZPATH_MAX ? ZPATH_MAX - 2 - l : 0;
     for (i = 0; i < 2; i++) {
         /* one inside the other would copy into itself for ever */
         l = strlen(c->root[i]);

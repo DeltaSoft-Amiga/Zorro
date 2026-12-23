@@ -176,10 +176,11 @@ static void queue(ZFind *f, const char *path, UWORD depth)
     AddTail((struct List *)&f->dirs, (struct Node *)d);
 }
 
-static void join(char *out, ULONG len, const char *dir, const char *name)
+/* FALSE: too long, the caller leaves it out */
+static BOOL join(char *out, ULONG len, const char *dir, const char *name)
 {
     ULONG n = strlen(dir);
-    snprintf(out, len, "%s%s%s", dir, n && dir[n - 1] != '/' && dir[n - 1] != ':' ? "/" : "", name);
+    return (ULONG)snprintf(out, len, "%s%s%s", dir, n && dir[n - 1] != '/' && dir[n - 1] != ':' ? "/" : "", name) < len;
 }
 
 /* path below the root */
@@ -208,7 +209,10 @@ static void find_local(ZFind *f)
             while (!f->abort && ExNext(l, fib)) {
                 BOOL dir = fib->fib_DirEntryType > 0;
                 int r;
-                join(full, sizeof(full), d->path, (char *)fib->fib_FileName);
+                if (!join(full, sizeof(full), d->path, (char *)fib->fib_FileName)) {
+                    f->st.unread++;
+                    continue;
+                }
                 /* not into links: they can make loops */
                 if (fib->fib_DirEntryType == ST_USERDIR)
                     queue(f, full, d->depth + 1);
@@ -254,7 +258,10 @@ static void find_remote(ZFind *f)
                 BOOL dir = e->dtype > 0;
                 if (!strcmp((char *)e->name, ".") || !strcmp((char *)e->name, ".."))
                     continue;
-                join(full, sizeof(full), d->path, (char *)e->name);
+                if (!join(full, sizeof(full), d->path, (char *)e->name)) {
+                    f->st.unread++;
+                    continue;
+                }
                 if (dir && !(e->flags & ZEF_LINK))
                     queue(f, full, d->depth + 1);
                 if (!match_name(&f->name, (char *)e->name) || (dir && f->text[0]))
@@ -342,7 +349,10 @@ static void find_archive(ZFind *f)
                 continue;
         }
         arc_date(fi, &ds);
-        join(full, sizeof(full), f->root, rest);
+        if (!join(full, sizeof(full), f->root, rest)) {
+            f->st.unread++;
+            continue;
+        }
         found(f, rest, full, dir, dir ? 0 : fi->xfi_Size, fi->xfi_Protection, &ds,
               (char *)fi->xfi_Comment);
     }

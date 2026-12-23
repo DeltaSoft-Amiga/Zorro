@@ -248,7 +248,8 @@ static BOOL copy_file(const char *from, const char *to)
         return FALSE;
     if ((fh = Open((STRPTR)to, MODE_NEWFILE))) {
         ok = Write(fh, b, strlen(b)) == (LONG)strlen(b);
-        Close(fh);
+        if (!Close(fh))
+            ok = FALSE;
     }
     FreeVec(b);
     return ok;
@@ -737,15 +738,33 @@ static BOOL save_wireless(char *err, ULONG elen)
         snprintf(text, sizeof(text), "# set by ZorroNet\nnetwork={\n\tssid=\"%s\"\n\tkey_mgmt=WPA-PSK\n\tpsk=\"%s\"\n}\n", s, k);
     else
         snprintf(text, sizeof(text), "# set by ZorroNet\nnetwork={\n\tssid=\"%s\"\n\tkey_mgmt=NONE\n}\n", s);
+    {
+        /* networks somebody else wrote there are kept in a copy */
+        char *b = slurp("ENVARC:" WPREFS);
+        BOOL other = b && strncmp(b, "# set by ZorroNet", 17) != 0;
+        if (b)
+            FreeVec(b);
+        if (other) {
+            ensure_dir("ENVARC:ZorroNet");
+            if (!copy_file("ENVARC:" WPREFS, "ENVARC:ZorroNet/Wireless.prefs.old")) {
+                snprintf(err, elen, "The old wireless settings could not be kept in\nENVARC:ZorroNet: nothing was changed.");
+                return FALSE;
+            }
+        }
+    }
     for (i = 0; i < 2; i++) {
+        BOOL ok;
         const char *where = i ? "ENV:" WPREFS : "ENVARC:" WPREFS;
         ensure_dir(i ? "ENV:Sys" : "ENVARC:Sys");
         if (!(fh = Open((STRPTR)where, MODE_NEWFILE))) {
             snprintf(err, elen, "%s could not be written.", where);
             return FALSE;
         }
-        Write(fh, text, strlen(text));
-        Close(fh);
+        ok = Write(fh, text, strlen(text)) == (LONG)strlen(text);
+        if (!Close(fh) || !ok) {
+            snprintf(err, elen, "%s could not be written.", where);
+            return FALSE;
+        }
     }
     return TRUE;
 }
@@ -1160,6 +1179,8 @@ static BOOL startup_add_wm(Iface *f, char *err, ULONG elen)
     char *b = slurp("S:Network-Startup"), *at;
     char line[160];
     BPTR fh;
+    BOOL ok;
+    LONG l, n;
     if (!b) {
         snprintf(err, elen, "S:Network-Startup was not found.");
         return FALSE;
@@ -1175,17 +1196,23 @@ static BOOL startup_add_wm(Iface *f, char *err, ULONG elen)
         snprintf(err, elen, "S:Network-Startup could not be written.");
         return FALSE;
     }
-    if (at) {
-        Write(fh, b, at - b);
-        Write(fh, line, strlen(line));
-        Write(fh, at, strlen(at));
-    } else {
-        Write(fh, b, strlen(b));
-        Write(fh, line, strlen(line));
+    if (!at)
+        at = b + strlen(b);
+    n = at - b;
+    l = strlen(line);
+    ok = Write(fh, b, n) == n && Write(fh, line, l) == l && Write(fh, at, strlen(at)) == (LONG)strlen(at);
+    if (!Close(fh))
+        ok = FALSE;
+    if (!ok) {
+        /* the disk is full: as it was, without the new line */
+        if ((fh = Open((STRPTR)"S:Network-Startup", MODE_NEWFILE))) {
+            Write(fh, b, strlen(b));
+            Close(fh);
+        }
+        snprintf(err, elen, "S:Network-Startup could not be written.\nIs the disk full?");
     }
-    Close(fh);
     FreeVec(b);
-    return TRUE;
+    return ok;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2066,14 +2093,20 @@ static void do_remove(void)
                        "Its settings are deleted\n(a copy goes to ENVARC:ZorroNet).");
     if (!ask(t, "Remove|Cancel"))
         return;
+    if (f->file[0]) {
+        /* the copy first: without it nothing is removed */
+        ensure_dir("ENVARC:ZorroNet");
+        snprintf(old, sizeof(old), "ENVARC:ZorroNet/%s.removed", f->name);
+        if (!copy_file(f->file, old)) {
+            ask("The copy in ENVARC:ZorroNet could not be written,\nso nothing was removed.", "OK");
+            return;
+        }
+    }
     if (f->live) {
         snprintf(cmd, sizeof(cmd), "ConfigureNetInterface \"%s\" QUIET DOWN", f->name);
         run(cmd);
     }
     if (f->file[0]) {
-        ensure_dir("ENVARC:ZorroNet");
-        snprintf(old, sizeof(old), "ENVARC:ZorroNet/%s.removed", f->name);
-        copy_file(f->file, old);
         DeleteFile((STRPTR)f->file);
         snprintf(old, sizeof(old), "%s.info", f->file);
         DeleteFile((STRPTR)old);

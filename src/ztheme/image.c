@@ -87,7 +87,7 @@ UBYTE *png_decode(const UBYTE *d, ULONG len, int *pw, int *ph)
         const UBYTE *t = d + pos + 4, *c = d + pos + 8;
         if (n > len - pos - 12)
             break;
-        if (!memcmp(t, "IHDR", 4)) {
+        if (!memcmp(t, "IHDR", 4) && n >= 13) {
             w = be32(c);
             h = be32(c + 4);
             depth = c[8];

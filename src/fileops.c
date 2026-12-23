@@ -150,17 +150,33 @@ static LONG ask(ZJob *j, const char *title, const char *gadgets, const char *fmt
     return EasyRequest(j->win, &es, NULL, (ULONG)text);
 }
 
-/* report a DOS error; returns FALSE if the user wants to stop */
+/* one of the things to do was left out: a move keeps its original then */
+static BOOL skipped(ZJob *j)
+{
+    j->left++;
+    return TRUE;
+}
+
+/* report an error with its text; returns FALSE if the user wants to stop */
+static BOOL report_text(ZJob *j, const char *what, const char *path, const char *why)
+{
+    ULONG l = strlen(path);
+    if (j->abort)
+        return FALSE;
+    /* the end of a long path, or the buttons would be off the screen */
+    if (ask(j, "Zorro", "Skip|Cancel", "%s\n\"%s%s\"\n\n%s", what, l > 64 ? "..." : "",
+            l > 64 ? path + l - 60 : path, why) == 1)
+        return skipped(j);
+    j->abort = TRUE;
+    return FALSE;
+}
+
+/* the same for a DOS error */
 static BOOL report(ZJob *j, LONG err, const char *what, const char *path)
 {
     char f[96];
-    if (j->abort)
-        return FALSE;
     Fault(err, NULL, f, sizeof(f));
-    if (ask(j, "Zorro", "Skip|Cancel", "%s\n\"%s\"\n\n%s", what, path, f) == 1)
-        return TRUE;
-    j->abort = TRUE;
-    return FALSE;
+    return report_text(j, what, path, f);
 }
 
 static void set_current(ZJob *j, const char *path)
@@ -168,19 +184,100 @@ static void set_current(ZJob *j, const char *path)
     xstrlcpy(j->current, path_file(path), sizeof(j->current));
 }
 
-static BOOL is_dir(const char *path, struct FileInfoBlock *fib)
+/* Folders are walked with one path in one buffer of ZPATH_MAX, made longer
+ * on the way down and cut again on the way up: a buffer for each level
+ * would need more stack than there is. FALSE: it does not fit, and a path
+ * that was cut short would name something else. */
+static BOOL down(char *path, const char *name, ULONG max)
 {
-    BPTR l = Lock((STRPTR)path, SHARED_LOCK);
-    BOOL d = FALSE;
-    if (l) {
-        if (Examine(l, fib))
-            d = fib->fib_DirEntryType > 0;
-        UnLock(l);
-    }
-    return d;
+    ULONG n = strlen(path), k = strlen(name);
+    if (n + k + 2 > max)
+        return FALSE;
+    if (n && path[n - 1] != ':' && path[n - 1] != '/')
+        path[n++] = '/';
+    memcpy(path + n, name, k + 1);
+    return TRUE;
 }
 
-/* count files and bytes below a path (for the progress percentage) */
+#define DOS_PATH 256            /* AmigaDOS takes no more, with the 0 */
+#define path_down(path, name) down(path, name, DOS_PATH)
+
+#define DEPTH_MAX 64
+
+static BOOL too_long(ZJob *j, const char *path, const char *name)
+{
+    char t[ZNAME_MAX + 40];
+    snprintf(t, sizeof(t), "The path to \"%.100s\" is too long.", name);
+    return report_text(j, "Cannot go on in", path, t);
+}
+
+/* do two paths name the same file or folder? */
+static BOOL same_object(const char *a, const char *b)
+{
+    BPTR la = Lock((STRPTR)a, SHARED_LOCK), lb = Lock((STRPTR)b, SHARED_LOCK);
+    BOOL same = la && lb && SameLock(la, lb) == LOCK_SAME;
+    if (la) UnLock(la);
+    if (lb) UnLock(lb);
+    return same;
+}
+
+/* is path the folder dir, or somewhere in it? (by locks: the same place
+ * can have several names) */
+static BOOL inside_of(const char *path, const char *dir)
+{
+    BPTR cur = Lock((STRPTR)path, SHARED_LOCK), d = Lock((STRPTR)dir, SHARED_LOCK), up;
+    BOOL in = FALSE;
+    while (d && cur) {
+        if (SameLock(cur, d) == LOCK_SAME) {
+            in = TRUE;
+            break;
+        }
+        up = ParentDir(cur);
+        UnLock(cur);
+        cur = up;
+    }
+    if (cur) UnLock(cur);
+    if (d) UnLock(d);
+    return in;
+}
+
+/* the folder src, locked by l, is reached through a link (or may be, when
+ * nothing is known of it): its real path, to be freed, else NULL. The files
+ * are asked for with that, because the RAM disk does not find them through
+ * a soft link. loop: the link is in the folder it points to */
+static char *link_target(char *src, BPTR l, struct FileInfoBlock *known, BOOL *loop)
+{
+    char *real;
+    *loop = FALSE;
+    if (known && known->fib_DirEntryType != ST_SOFTLINK && known->fib_DirEntryType != ST_LINKDIR)
+        return NULL;
+    if (!(real = AllocVec(ZPATH_MAX, MEMF_ANY)))
+        return NULL;
+    if (!NameFromLock(l, (STRPTR)real, ZPATH_MAX)) {
+        FreeVec(real);
+        return NULL;
+    }
+    if (known) {
+        /* the folder the link is in, not what it points to */
+        char *cut = (char *)PathPart((STRPTR)src), c = *cut;
+        *cut = 0;
+        *loop = inside_of(src, real);
+        *cut = c;
+    }
+    return real;
+}
+
+/* the local name of something that comes from a server or an archive: no
+ * character that means a drive or another folder to AmigaDOS */
+static void local_name(const char *name, char *out, ULONG len)
+{
+    const char *b = strrchr(name, '/');
+    xstrlcpy(out, b ? b + 1 : name, len);
+    for (; *out; out++)
+        if (*out == ':')
+            *out = '_';
+}
+
 /* the archive a virtual path ("Work:a.lha/x/y") points into; opened once
  * per job. inner receives the path inside the archive. */
 static ZArc *job_arc(ZJob *j, const char *path, char *inner, ULONG ilen)
@@ -225,85 +322,106 @@ static ZRemote *job_ftp(ZJob *j, const char *url, char *rpath, ULONG rlen)
     return j->rem;
 }
 
-static void join_remote(char *out, ULONG len, const char *dir, const char *name)
+/* the same for a server's path, "/" is its root */
+#define remote_down(path, name) down(path, name, ZPATH_MAX)
+
+/* is e certainly a folder (1), certainly a file (0), or a link (-1)? */
+static int entry_dir(const ZEntry *e)
 {
-    if (!strcmp(dir, "/"))
-        snprintf(out, len, "/%s", name);
-    else
-        snprintf(out, len, "%s/%s", dir, name);
+    return e->flags & ZEF_LINK ? -1 : e->dtype > 0;
 }
 
-static void scan_remote(ZJob *j, ZRemote *f, const char *rpath, int depth)
+/* dir: what is known about rpath, as entry_dir() says */
+static void scan_remote(ZJob *j, ZRemote *f, char *rpath, int dir, int depth)
 {
     ZListing l;
-    ULONG i;
-    if (depth > 32 || j->abort)
+    ULONG i, n = strlen(rpath);
+    if (depth > DEPTH_MAX || j->abort)
         return;
-    if (!rem_isdir(f, rpath)) {
+    if (dir < 0)
+        dir = rem_isdir(f, rpath);
+    j->total_files++;
+    if (!dir) {
         ULONG sz;
-        j->total_files++;
         if (rem_size(f, rpath, &sz))
             j->total_bytes += sz;
         return;
     }
     listing_init(&l);
     if (!rem_list(f, rpath, &l))
-        for (i = 0; i < l.count; i++) {
+        for (i = 0; i < l.count && !j->abort; i++) {
             ZEntry *e = l.ent[i];
-            j->total_files++;
-            if (e->dtype > 0) {
-                char sub[ZPATH_MAX];
-                join_remote(sub, sizeof(sub), rpath, e->name);
-                scan_remote(j, f, sub, depth + 1);
-            } else
+            if (entry_dir(e)) {
+                if (remote_down(rpath, e->name))
+                    scan_remote(j, f, rpath, entry_dir(e), depth + 1);
+                rpath[n] = 0;
+            } else {
+                j->total_files++;
                 j->total_bytes += e->size;
+            }
         }
     listing_free(&l);
 }
 
-static BOOL download(ZJob *j, ZRemote *f, const char *rpath, const char *dstdir, int depth)
+static BOOL download(ZJob *j, ZRemote *f, char *rpath, char *dst, int dir, int depth)
 {
-    char dst[ZPATH_MAX];
     BPTR fh, l;
     LONG err, date;
+    ULONG rn = strlen(rpath), dn = strlen(dst);
+    char name[ZNAME_MAX];
+    BOOL ok = TRUE;
 
-    if (depth > 32 || j->abort)
+    if (j->abort)
         return FALSE;
-    path_join(dst, sizeof(dst), dstdir, path_file(rpath));
     set_current(j, rpath);
-    if (rem_isdir(f, rpath)) {
+    if (depth > DEPTH_MAX)
+        return report(j, ERROR_TOO_MANY_LEVELS, "Cannot read", rpath);
+    local_name(rpath, name, sizeof(name));
+    if (!name[0])
+        xstrlcpy(name, f->url.host, sizeof(name));      /* the whole server */
+    if (!path_down(dst, name))
+        return too_long(j, dst, name);
+    if (dir < 0)
+        dir = rem_isdir(f, rpath);
+    if (dir) {
         ZListing ls;
         ULONG i;
-        BOOL ok = TRUE;
         if ((l = CreateDir((STRPTR)dst)))
             UnLock(l);
-        else if (IoErr() != ERROR_OBJECT_EXISTS)
-            return report(j, IoErr(), "Cannot create", dst);
+        else if (IoErr() != ERROR_OBJECT_EXISTS) {
+            ok = report(j, IoErr(), "Cannot create", dst);
+            goto out;
+        }
         j->files_done++;
         listing_init(&ls);
-        if (rem_list(f, rpath, &ls)) {
-            listing_free(&ls);
-            return report(j, ERROR_OBJECT_NOT_FOUND, "Cannot read", rpath);
-        }
+        if (rem_list(f, rpath, &ls))
+            ok = report_text(j, "Cannot read", rpath, f->error);
         for (i = 0; i < ls.count && ok && !j->abort; i++) {
-            char sub[ZPATH_MAX];
-            join_remote(sub, sizeof(sub), rpath, ls.ent[i]->name);
-            ok = download(j, f, sub, dst, depth + 1);
+            if (remote_down(rpath, ls.ent[i]->name))
+                ok = download(j, f, rpath, dst, entry_dir(ls.ent[i]), depth + 1);
+            else
+                ok = too_long(j, rpath, ls.ent[i]->name);
+            rpath[rn] = 0;
         }
         listing_free(&ls);
-        return ok;
+        goto out;
     }
     if ((l = Lock((STRPTR)dst, SHARED_LOCK))) {
         UnLock(l);
         if (!may_replace(j, dst)) {
             j->files_done++;
-            return !j->abort;
+            ok = !j->abort && skipped(j);
+            goto out;
         }
+        SetProtection((STRPTR)dst, 0);
     }
-    if (!(fh = Open((STRPTR)dst, MODE_NEWFILE)))
-        return report(j, IoErr(), "Cannot create", dst);
+    if (!(fh = Open((STRPTR)dst, MODE_NEWFILE))) {
+        ok = report(j, IoErr(), "Cannot create", dst);
+        goto out;
+    }
     err = rem_get(f, rpath, fh, &date, &j->abort, &j->bytes_done);
-    Close(fh);
+    if (!Close(fh) && !err)
+        err = IoErr();                  /* the last of it did not fit */
     if (!err && date > 0) {
         struct DateStamp ds;
         ds.ds_Days = date / 86400;
@@ -314,127 +432,151 @@ static BOOL download(ZJob *j, ZRemote *f, const char *rpath, const char *dstdir,
     j->files_done++;
     if (err) {
         DeleteFile((STRPTR)dst);
-        if (j->abort)
-            return FALSE;
-        if (ask(j, "Zorro", "Skip|Cancel", "Cannot download\n\"%s\"\n\n%s", rpath, f->error) != 1) {
-            j->abort = TRUE;
-            return FALSE;
-        }
+        ok = report_text(j, "Cannot download", rpath, f->error);
     }
-    return TRUE;
+out:
+    dst[dn] = 0;
+    return ok;
 }
 
-static BOOL upload(ZJob *j, ZRemote *f, const char *src, const char *rdir, int depth)
+/* known: what the folder's listing says about src, or NULL */
+static BOOL upload(ZJob *j, ZRemote *f, char *src, char *rdir, struct FileInfoBlock *known, int depth)
 {
-    struct FileInfoBlock *fib;
-    char rpath[ZPATH_MAX];
-    BPTR l, fh;
+    struct FileInfoBlock *fib = known;
+    ULONG sn = strlen(src), rn = strlen(rdir), osz;
+    const char *name;
+    BPTR l = 0, fh;
     BOOL ok = TRUE;
-    ULONG osz;
     LONG date;
 
-    if (depth > 32 || j->abort)
+    if (j->abort)
         return FALSE;
-    if (!(fib = AllocDosObject(DOS_FIB, NULL)))
-        return FALSE;
-    if (!(l = Lock((STRPTR)src, SHARED_LOCK)) || !Examine(l, fib)) {
-        LONG e = IoErr();
-        if (l) UnLock(l);
-        FreeDosObject(DOS_FIB, fib);
-        return report(j, e, "Cannot read", src);
-    }
-    join_remote(rpath, sizeof(rpath), rdir, fib->fib_FileName);
     set_current(j, src);
+    if (depth > DEPTH_MAX)
+        return report(j, ERROR_TOO_MANY_LEVELS, "Cannot read", src);
+    if (!known || known->fib_DirEntryType >= 0 || known->fib_DirEntryType == ST_LINKFILE) {
+        if (!(fib = AllocDosObject(DOS_FIB, NULL)))
+            return report(j, ERROR_NO_FREE_STORE, "Cannot read", src);
+        if (!(l = Lock((STRPTR)src, SHARED_LOCK)) || !Examine(l, fib)) {
+            ok = report(j, IoErr(), "Cannot read", src);
+            goto out;
+        }
+    }
+    name = path_file(src);
+    if (!*name)
+        name = (char *)fib->fib_FileName;               /* a whole volume */
+    if (!remote_down(rdir, name)) {
+        ok = too_long(j, rdir, name);
+        goto out;
+    }
     if (fib->fib_DirEntryType > 0) {
-        rem_mkdir(f, rpath);                    /* fine if it exists */
+        LONG e;
+        rem_mkdir(f, rdir);                     /* fine if it exists */
         j->files_done++;
-        while (ok && !j->abort && ExNext(l, fib)) {
-            char sub[ZPATH_MAX];
-            path_join(sub, sizeof(sub), src, fib->fib_FileName);
-            ok = upload(j, f, sub, rpath, depth + 1);
+        while (ok && !j->abort) {
+            if (!ExNext(l, fib)) {
+                if ((e = IoErr()) && e != ERROR_NO_MORE_ENTRIES)
+                    ok = report(j, e, "Cannot read", src);
+                break;
+            }
+            if (path_down(src, (char *)fib->fib_FileName))
+                ok = upload(j, f, src, rdir, fib, depth + 1);
+            else
+                ok = too_long(j, src, (char *)fib->fib_FileName);
+            src[sn] = 0;
         }
-        UnLock(l);
-        FreeDosObject(DOS_FIB, fib);
-        return ok;
+        goto out;
     }
-    UnLock(l);
     date = fib->fib_Date.ds_Days * 86400 + fib->fib_Date.ds_Minute * 60 + fib->fib_Date.ds_Tick / TICKS_PER_SECOND;
-    FreeDosObject(DOS_FIB, fib);
-    if (j->policy != POL_REPLACE_ALL && rem_size(f, rpath, &osz)) {
-        char shown[ZPATH_MAX];
-        url_format(&f->url, rpath, shown, sizeof(shown));
-        if (!may_replace(j, shown)) {
-            j->files_done++;
-            return !j->abort;
-        }
+    if (j->policy != POL_REPLACE_ALL && rem_size(f, rdir, &osz) && !may_replace(j, rdir)) {
+        j->files_done++;
+        ok = !j->abort && skipped(j);
+        goto out;
     }
-    if (!(fh = Open((STRPTR)src, MODE_OLDFILE)))
-        return report(j, IoErr(), "Cannot open", src);
-    if (rem_put(f, rpath, fh, date, &j->abort, &j->bytes_done)) {
-        Close(fh);
-        if (j->abort)
-            return FALSE;
-        if (ask(j, "Zorro", "Skip|Cancel", "Cannot upload\n\"%s\"\n\n%s", path_file(src), f->error) != 1) {
-            j->abort = TRUE;
-            return FALSE;
-        }
-    } else
-        Close(fh);
+    if (!(fh = Open((STRPTR)src, MODE_OLDFILE))) {
+        ok = report(j, IoErr(), "Cannot open", src);
+        goto out;
+    }
+    if (rem_put(f, rdir, fh, date, &j->abort, &j->bytes_done))
+        ok = report_text(j, "Cannot upload", src, f->error);
+    Close(fh);
     j->files_done++;
-    return TRUE;
+out:
+    rdir[rn] = 0;
+    if (l) UnLock(l);
+    if (fib && fib != known) FreeDosObject(DOS_FIB, fib);
+    return ok;
 }
 
-static BOOL delete_remote(ZJob *j, ZRemote *f, const char *rpath, int depth)
+static BOOL delete_remote(ZJob *j, ZRemote *f, char *rpath, int dir, int depth)
 {
-    set_current(j, rpath);
-    if (depth > 32 || j->abort)
+    ULONG n = strlen(rpath), left = j->left;
+    BOOL ok = TRUE;
+    if (j->abort)
         return FALSE;
-    if (rem_isdir(f, rpath)) {
+    set_current(j, rpath);
+    if (depth > DEPTH_MAX)
+        return report(j, ERROR_TOO_MANY_LEVELS, "Cannot delete", rpath);
+    /* A link to a folder goes, never what is in that folder: only what is
+     * a folder for certain, or will not go as a file, is emptied */
+    if (dir <= 0) {
+        BOOL gone = rem_delete(f, rpath);
+        /* SMB says yes for a folder with something in it, and leaves it */
+        if (gone && dir < 0 && f->smb && rem_isdir(f, rpath))
+            gone = FALSE;
+        if (gone) {
+            j->files_done++;
+            return TRUE;
+        }
+        if (depth || !rem_isdir(f, rpath) || rem_islink(f, rpath))
+            return report_text(j, "Cannot delete", rpath, f->error);
+    }
+    {
         ZListing ls;
         ULONG i;
         listing_init(&ls);
-        if (!rem_list(f, rpath, &ls))
-            for (i = 0; i < ls.count && !j->abort; i++) {
-                char sub[ZPATH_MAX];
-                join_remote(sub, sizeof(sub), rpath, ls.ent[i]->name);
-                delete_remote(j, f, sub, depth + 1);
+        if (rem_list(f, rpath, &ls))
+            ok = report_text(j, "Cannot read", rpath, f->error);
+        for (i = 0; i < ls.count; i++)
+            if (entry_dir(ls.ent[i]) == 1) {
+                rem_mark_links(f, rpath, &ls);
+                break;
             }
+        for (i = 0; i < ls.count && ok && !j->abort; i++) {
+            if (remote_down(rpath, ls.ent[i]->name))
+                ok = delete_remote(j, f, rpath, entry_dir(ls.ent[i]), depth + 1);
+            else
+                ok = too_long(j, rpath, ls.ent[i]->name);
+            rpath[n] = 0;
+        }
         listing_free(&ls);
-        if (!rem_rmdir(f, rpath))
-            goto fail;
-    } else if (!rem_delete(f, rpath))
-        goto fail;
+    }
+    if (!ok || j->abort || j->left != left)
+        return ok;                      /* something in it stays, so it does too */
+    if (!rem_rmdir(f, rpath))
+        return report_text(j, "Cannot delete", rpath, f->error);
     j->files_done++;
     return TRUE;
-fail:
-    if (ask(j, "Zorro", "Skip|Cancel", "Cannot delete\n\"%s\"\n\n%s", rpath, f->error) != 1)
-        j->abort = TRUE;
-    return FALSE;
 }
 
 /* copy one source, to or from a server; FALSE if neither end is remote */
-static BOOL remote_copy(ZJob *j, const char *src, BOOL *ok)
+static BOOL remote_copy(ZJob *j, char *src, char *dst, BOOL *ok)
 {
-    char rp[ZPATH_MAX], rd[ZPATH_MAX];
+    char rp[ZPATH_MAX];
     ZRemote *f;
-    BOOL rs = url_is_remote(src), rdst = url_is_remote(j->dest);
+    BOOL rs = url_is_remote(src), rdst = url_is_remote(dst);
     if (!rs && !rdst)
         return FALSE;
     *ok = FALSE;
     if (rs && rdst) {
         ask(j, "Zorro", "OK", "Copying between two servers is not supported.\nCopy to a local folder first.");
         j->abort = TRUE;
-    } else if (rs) {
-        if ((f = job_ftp(j, src, rp, sizeof(rp))))
-            *ok = download(j, f, rp, j->dest, 0);
-        else
-            j->abort = TRUE;
-    } else {
-        if ((f = job_ftp(j, j->dest, rd, sizeof(rd))))
-            *ok = upload(j, f, src, rd, 0);
-        else
-            j->abort = TRUE;
-    }
+    } else if (!(f = job_ftp(j, rs ? src : dst, rp, sizeof(rp))))
+        j->abort = TRUE;
+    else if (rs)
+        *ok = download(j, f, rp, dst, -1, 0);
+    else
+        *ok = upload(j, f, src, rp, NULL, 0);
     return TRUE;
 }
 
@@ -443,22 +585,58 @@ static BOOL in_tree(const char *name, const char *inner, LONG n)
     return n == 0 || (!Strnicmp((STRPTR)name, (STRPTR)inner, n) && (name[n] == 0 || name[n] == '/'));
 }
 
-static void scan(ZJob *j, const char *path, int depth)
+/* count files and bytes below a path (for the progress percentage) */
+static void scan_dir(ZJob *j, char *path, struct FileInfoBlock *known, int depth)
 {
     struct FileInfoBlock *fib;
+    char *real = NULL;
+    BOOL loop = FALSE;
+    ULONG n;
     BPTR l;
+
+    j->total_files++;
+    if (j->op == OP_DELETE && known && known->fib_DirEntryType != ST_USERDIR)
+        return;                         /* only the link goes */
+    if (depth > DEPTH_MAX || !(fib = AllocDosObject(DOS_FIB, NULL)))
+        return;
+    if ((l = Lock((STRPTR)path, SHARED_LOCK))) {
+        if (Examine(l, fib)) {
+            if (fib->fib_DirEntryType > 0) {
+                if ((real = link_target(path, l, known, &loop)))
+                    path = real;
+                n = strlen(path);
+                while (!j->abort && !loop && ExNext(l, fib))
+                    if (fib->fib_DirEntryType > 0) {
+                        if (path_down(path, (char *)fib->fib_FileName))
+                            scan_dir(j, path, fib, depth + 1);
+                        path[n] = 0;
+                    } else {
+                        j->total_files++;
+                        j->total_bytes += fib->fib_Size;
+                    }
+            } else
+                j->total_bytes += fib->fib_Size;
+        }
+        UnLock(l);
+    }
+    if (real)
+        FreeVec(real);
+    FreeDosObject(DOS_FIB, fib);
+}
+
+/* path: a buffer of ZPATH_MAX */
+static void scan(ZJob *j, char *path)
+{
     char inner[ZPATH_MAX];
     ZArc *a;
 
     if (url_is_remote(path)) {
         ZRemote *f = job_ftp(j, path, inner, sizeof(inner));
         if (f)
-            scan_remote(j, f, inner, 0);
+            scan_remote(j, f, inner, -1, 0);
         else
             j->abort = TRUE;
-        return;
-    }
-    if ((a = job_arc(j, path, inner, sizeof(inner)))) {
+    } else if ((a = job_arc(j, path, inner, sizeof(inner)))) {
         struct xadFileInfo *fi;
         LONG n = strlen(inner);
         for (fi = arc_files(a); fi; fi = fi->xfi_Next)
@@ -467,37 +645,15 @@ static void scan(ZJob *j, const char *path, int depth)
                 if (!(fi->xfi_Flags & XADFIF_DIRECTORY))
                     j->total_bytes += fi->xfi_Size;
             }
-        return;
-    }
-    if (!(fib = AllocDosObject(DOS_FIB, NULL)))
-        return;
-    if ((l = Lock((STRPTR)path, SHARED_LOCK))) {
-        if (Examine(l, fib)) {
-            if (fib->fib_DirEntryType > 0 && depth < 64) {
-                char sub[ZPATH_MAX];
-                while (!j->abort && ExNext(l, fib)) {
-                    path_join(sub, sizeof(sub), path, fib->fib_FileName);
-                    if (fib->fib_DirEntryType > 0)
-                        scan(j, sub, depth + 1);
-                    else {
-                        j->total_files++;
-                        j->total_bytes += fib->fib_Size;
-                    }
-                }
-                j->total_files++;           /* the directory itself */
-            } else {
-                j->total_files++;
-                j->total_bytes += fib->fib_Size;
-            }
-        }
-        UnLock(l);
-    }
-    FreeDosObject(DOS_FIB, fib);
+    } else
+        scan_dir(j, path, NULL, 0);
 }
 
 static void copy_attrs(const char *dst, struct FileInfoBlock *fib)
 {
-    SetProtection((STRPTR)dst, fib->fib_Protection & ~FIBF_ARCHIVE);
+    /* a new file has no bits set: nothing to write then */
+    if (fib->fib_DirEntryType > 0 || (fib->fib_Protection & ~FIBF_ARCHIVE))
+        SetProtection((STRPTR)dst, fib->fib_Protection & ~FIBF_ARCHIVE);
     SetFileDate((STRPTR)dst, &fib->fib_Date);
     if (fib->fib_Comment[0])
         SetComment((STRPTR)dst, fib->fib_Comment);
@@ -525,15 +681,17 @@ static BOOL copy_file(ZJob *j, const char *src, const char *dst, struct FileInfo
 {
     BPTR in, out;
     LONG n = 0, err = 0;
+    ULONG got = 0;
     BPTR l;
 
-    set_current(j, src);
     if ((l = Lock((STRPTR)dst, SHARED_LOCK))) {
         UnLock(l);
+        if (same_object(src, dst))
+            return report_text(j, "Cannot copy", src, "It would be copied onto itself.");
         if (!may_replace(j, dst)) {
             j->files_done++;
             j->bytes_done += fib->fib_Size;
-            return !j->abort;
+            return !j->abort && skipped(j);
         }
         SetProtection((STRPTR)dst, 0);      /* allow overwriting protected files */
     }
@@ -550,11 +708,15 @@ static BOOL copy_file(ZJob *j, const char *src, const char *dst, struct FileInfo
             break;
         }
         j->bytes_done += n;
+        got += n;
+        if (n < (LONG)j->bufsize && got == (ULONG)fib->fib_Size)
+            break;                          /* all of it: no read for the end */
     }
     if (n < 0)
         err = IoErr();
     Close(in);
-    Close(out);
+    if (!Close(out) && !err)
+        err = IoErr();                      /* the last of it did not fit */
     if (err || j->abort) {
         DeleteFile((STRPTR)dst);           /* no half copies */
         if (err)
@@ -566,44 +728,62 @@ static BOOL copy_file(ZJob *j, const char *src, const char *dst, struct FileInfo
     return TRUE;
 }
 
-static BOOL copy_tree(ZJob *j, const char *src, const char *dstdir, int depth);
+static BOOL copy_tree(ZJob *j, char *src, char *dst, struct FileInfoBlock *known, int depth);
 
-static BOOL copy_dir(ZJob *j, const char *src, const char *dst, struct FileInfoBlock *fib, int depth)
+/* the folder src, which l is a lock of, becomes the folder dst */
+static BOOL copy_dir(ZJob *j, char *src, char *dst, BPTR l, struct FileInfoBlock *fib, int depth)
 {
     struct FileInfoBlock *f2;
-    BPTR l, nd;
+    ULONG n = strlen(src);
+    BPTR nd;
     BOOL ok = TRUE;
 
-    set_current(j, src);
-    /* never copy a directory into itself */
-    {
-        LONG ls = strlen(src);
-        if (!Strnicmp((STRPTR)dst, (STRPTR)src, ls) && (dst[ls] == '/' || dst[ls] == 0)) {
-            ask(j, "Zorro", "Cancel", "Cannot copy \"%s\" into itself.", path_file(src));
-            j->abort = TRUE;
-            return FALSE;
-        }
-    }
     if ((nd = CreateDir((STRPTR)dst)))
         UnLock(nd);
     else if (IoErr() != ERROR_OBJECT_EXISTS)
         return report(j, IoErr(), "Cannot create folder", dst);
 
     if (!(f2 = AllocDosObject(DOS_FIB, NULL)))
-        return FALSE;
-    if ((l = Lock((STRPTR)src, SHARED_LOCK))) {
-        if (Examine(l, f2))
-            while (ok && !j->abort && ExNext(l, f2)) {
-                char sub[ZPATH_MAX];
-                path_join(sub, sizeof(sub), src, f2->fib_FileName);
-                ok = copy_tree(j, sub, dst, depth + 1);
+        return report(j, ERROR_NO_FREE_STORE, "Cannot read", src);
+    if (Examine(l, f2))
+        while (ok && !j->abort) {
+            if (!ExNext(l, f2)) {
+                LONG e = IoErr();
+                /* never take a folder that was read in part for all of it */
+                if (e && e != ERROR_NO_MORE_ENTRIES)
+                    ok = report(j, e, "Cannot read", src);
+                break;
             }
-        UnLock(l);
-    }
+            if (path_down(src, (char *)f2->fib_FileName))
+                ok = copy_tree(j, src, dst, f2, depth + 1);
+            else
+                ok = too_long(j, src, (char *)f2->fib_FileName);
+            src[n] = 0;
+        }
+    else
+        ok = report(j, IoErr(), "Cannot read", src);
     FreeDosObject(DOS_FIB, f2);
     copy_attrs(dst, fib);
     j->files_done++;
     return ok && !j->abort;
+}
+
+/* where an entry of an archive goes: always below dir. "a//b" and "/b" go
+ * up a folder in AmigaDOS and "x:b" to another drive; FALSE: too long */
+static BOOL arc_out_path(char *out, const char *dir, const char *name)
+{
+    ULONG n = xstrlcpy(out, dir, ZPATH_MAX);
+    if (n && out[n - 1] != ':' && out[n - 1] != '/' && n < ZPATH_MAX - 1)
+        out[n++] = '/';
+    for (; *name; name++) {
+        if (*name == '/' && (out[n - 1] == '/' || out[n - 1] == ':'))
+            continue;
+        if (n >= ZPATH_MAX - 1)
+            return FALSE;
+        out[n++] = *name == ':' ? '_' : *name;
+    }
+    out[n] = 0;
+    return TRUE;
 }
 
 /* extract 'inner' (a file, a folder, or "" = everything) into dstdir */
@@ -622,8 +802,12 @@ static BOOL extract_tree(ZJob *j, ZArc *a, const char *inner, const char *dstdir
         LONG e;
         if (!name || !in_tree(name, inner, n))
             continue;
-        path_join(out, sizeof(out), dstdir, name + plen);
         set_current(j, name);
+        if (!arc_out_path(out, dstdir, name + plen)) {
+            if (!too_long(j, dstdir, path_file(name)))
+                return FALSE;
+            continue;
+        }
         if (fi->xfi_Flags & XADFIF_DIRECTORY) {
             /* create the folder and its parents */
             char *s;
@@ -642,16 +826,16 @@ static BOOL extract_tree(ZJob *j, ZArc *a, const char *inner, const char *dstdir
             if (!may_replace(j, out)) {
                 j->files_done++;
                 j->bytes_done += fi->xfi_Size;
+                skipped(j);
                 continue;
             }
+            SetProtection((STRPTR)out, 0);
         }
         if ((e = arc_extract_entry(a, fi, out))) {
             if (j->abort)
                 return FALSE;
-            if (ask(j, "Zorro", "Skip|Cancel", "Cannot extract\n\"%s\"\n\n%s", name, arc_error(e)) != 1) {
-                j->abort = TRUE;
+            if (!report_text(j, "Cannot extract", name, arc_error(e)))
                 return FALSE;
-            }
         }
         j->files_done++;
         j->bytes_done += fi->xfi_Size;
@@ -659,105 +843,194 @@ static BOOL extract_tree(ZJob *j, ZArc *a, const char *inner, const char *dstdir
     return !j->abort;
 }
 
-static BOOL copy_tree(ZJob *j, const char *src, const char *dstdir, int depth)
+/* Copy src into the folder dst (both buffers of ZPATH_MAX). known: what
+ * the listing of src's folder says about it, or NULL; that saves a lock
+ * and a look at every single file */
+static BOOL copy_tree(ZJob *j, char *src, char *dst, struct FileInfoBlock *known, int depth)
 {
-    struct FileInfoBlock *fib;
-    char dst[ZPATH_MAX];
+    struct FileInfoBlock *fib = known;
+    ULONG dn = strlen(dst);
+    const char *name;
+    BPTR l = 0;
     BOOL ok;
-    BPTR l;
 
-    if (depth == 0) {
+    if (!depth) {
         char inner[ZPATH_MAX];
         ZArc *a = job_arc(j, src, inner, sizeof(inner));
         if (a)
-            return extract_tree(j, a, inner, dstdir);
+            return extract_tree(j, a, inner, dst);
     }
-
-    if (depth > 64)
+    set_current(j, src);
+    if (depth > DEPTH_MAX)
         return report(j, ERROR_TOO_MANY_LEVELS, "Folders nested too deep", src);
-    if (!(fib = AllocDosObject(DOS_FIB, NULL)))
-        return FALSE;
-    if (!(l = Lock((STRPTR)src, SHARED_LOCK)) || !Examine(l, fib)) {
-        LONG e = IoErr();
-        if (l) UnLock(l);
-        FreeDosObject(DOS_FIB, fib);
-        return report(j, e, "Cannot read", src);
+    if (!known || known->fib_DirEntryType >= 0 || known->fib_DirEntryType == ST_LINKFILE) {
+        if (!(fib = AllocDosObject(DOS_FIB, NULL)))
+            return report(j, ERROR_NO_FREE_STORE, "Cannot read", src);
+        if (!(l = Lock((STRPTR)src, SHARED_LOCK)) || !Examine(l, fib)) {
+            ok = report(j, IoErr(), "Cannot read", src);
+            goto out;
+        }
     }
-    UnLock(l);
-    path_join(dst, sizeof(dst), dstdir, fib->fib_FileName);
-    if (fib->fib_DirEntryType > 0)
-        ok = copy_dir(j, src, dst, fib, depth);
-    else
+    /* the name it has here: a link's target can have another one */
+    name = path_file(src);
+    if (!*name)
+        name = (char *)fib->fib_FileName;               /* a whole volume */
+    if (fib->fib_DirEntryType > 0 && !depth && inside_of(dst, src)) {
+        ask(j, "Zorro", "Cancel", "Cannot copy \"%s\" into itself.", name);
+        j->abort = TRUE;
+        ok = FALSE;
+    } else if (!path_down(dst, name))
+        ok = too_long(j, dst, name);
+    else if (!depth && same_object(src, dst))
+        ok = report_text(j, "Cannot copy", src, "It would be copied onto itself.");
+    else if (fib->fib_DirEntryType > 0) {
+        BOOL loop;
+        char *real = link_target(src, l, known, &loop);
+        if (loop)
+            ok = report_text(j, "Not copied", src, "It is a link to a folder it is in itself.");
+        else
+            ok = copy_dir(j, real ? real : src, dst, l, fib, depth);
+        if (real)
+            FreeVec(real);
+    } else {
+        if (l) UnLock(l);
+        l = 0;
         ok = copy_file(j, src, dst, fib);
-    FreeDosObject(DOS_FIB, fib);
+    }
+out:
+    dst[dn] = 0;
+    if (l) UnLock(l);
+    if (fib != known) FreeDosObject(DOS_FIB, fib);
     return ok;
 }
 
-static BOOL delete_tree(ZJob *j, const char *path, int depth)
+/* a folder with something in it, and not a link to one (its parent is
+ * where path says) */
+static BOOL full_folder(char *path)
 {
-    struct FileInfoBlock *fib;
+    struct FileInfoBlock *fib = AllocDosObject(DOS_FIB, NULL);
+    BPTR l = Lock((STRPTR)path, SHARED_LOCK), up, here;
+    BOOL full = FALSE;
+    if (l && fib && Examine(l, fib) && fib->fib_DirEntryType > 0 &&
+        !Stricmp(fib->fib_FileName, (STRPTR)path_file(path)) && ExNext(l, fib)) {
+        char *f = (char *)path_file(path), c = *f;
+        up = ParentDir(l);
+        *f = 0;
+        here = Lock((STRPTR)path, SHARED_LOCK);
+        *f = c;
+        full = up && here && SameLock(up, here) == LOCK_SAME;
+        if (up) UnLock(up);
+        if (here) UnLock(here);
+    }
+    if (l) UnLock(l);
+    if (fib) FreeDosObject(DOS_FIB, fib);
+    return full;
+}
+
+static BOOL delete_tree(ZJob *j, char *path, int depth);
+
+typedef struct DName { struct DName *next; char name[1]; } DName;
+
+/* what is in the folder path. The names are read first: deleting while
+ * ExNext() goes through the folder is not reliable */
+static BOOL delete_contents(ZJob *j, char *path, int depth)
+{
+    struct FileInfoBlock *fib = AllocDosObject(DOS_FIB, NULL);
+    APTR pool = CreatePool(MEMF_ANY, 2048, 512);
+    DName *list = NULL, **tail = &list, *d;
+    ULONG n = strlen(path);
     BPTR l;
+    LONG e = 0;
     BOOL ok = TRUE;
 
-    set_current(j, path);
-    if (!(fib = AllocDosObject(DOS_FIB, NULL)))
-        return FALSE;
-    if (is_dir(path, fib) && depth < 64) {
-        /* delete the contents first; restart the scan after each pass
-         * because deleting while ExNext()-ing is not reliable */
-        BOOL again = TRUE;
-        char (*names)[108] = AllocVec(16 * 108, MEMF_ANY);
-        if (!names) ok = FALSE;
-        while (again && ok && !j->abort) {
-            int n = 0, i;
-            again = FALSE;
-            if ((l = Lock((STRPTR)path, SHARED_LOCK))) {
-                if (Examine(l, fib))
-                    while (n < 16 && ExNext(l, fib))
-                        xstrlcpy(names[n++], fib->fib_FileName, 108);
-                UnLock(l);
+    if (!fib || !pool)
+        e = ERROR_NO_FREE_STORE;
+    else if ((l = Lock((STRPTR)path, SHARED_LOCK))) {
+        if (Examine(l, fib)) {
+            while (ExNext(l, fib)) {
+                if (!(d = AllocPooled(pool, sizeof(DName) + strlen((char *)fib->fib_FileName)))) {
+                    SetIoErr(ERROR_NO_FREE_STORE);
+                    break;
+                }
+                strcpy(d->name, (char *)fib->fib_FileName);
+                d->next = NULL;
+                *tail = d;
+                tail = &d->next;
             }
-            for (i = 0; i < n && ok && !j->abort; i++) {
-                char sub[ZPATH_MAX];
-                path_join(sub, sizeof(sub), path, names[i]);
-                ok = delete_tree(j, sub, depth + 1);
-            }
-            if (n == 16)
-                again = TRUE;
         }
-        if (names) FreeVec(names);
+        if ((e = IoErr()) == ERROR_NO_MORE_ENTRIES)
+            e = 0;
+        UnLock(l);
+    } else
+        e = IoErr();
+    if (fib) FreeDosObject(DOS_FIB, fib);
+    for (d = list; d && ok && !j->abort; d = d->next) {
+        if (path_down(path, d->name))
+            ok = delete_tree(j, path, depth + 1);
+        else
+            ok = too_long(j, path, d->name);
+        path[n] = 0;
     }
-    FreeDosObject(DOS_FIB, fib);
-    if (!ok || j->abort)
-        return FALSE;
-    if (!DeleteFile((STRPTR)path)) {
-        LONG err = IoErr();
-        if (err == ERROR_DELETE_PROTECTED) {
-            LONG r = j->policy == POL_REPLACE_ALL ? 1 :
+    if (ok && e && !j->abort)
+        ok = report(j, e, "Cannot read", path);
+    if (pool) DeletePool(pool);
+    return ok && !j->abort;
+}
+
+static BOOL delete_tree(ZJob *j, char *path, int depth)
+{
+    BOOL asked = FALSE, emptied = FALSE;
+    ULONG left = j->left, n = strlen(path);
+
+    set_current(j, path);
+    if (!n || path[n - 1] == ':')
+        return report_text(j, "Cannot delete", path, "This is a whole drive.");
+    if (depth > DEPTH_MAX)
+        return report(j, ERROR_TOO_MANY_LEVELS, "Cannot delete", path);
+    /* Simply delete it. A folder that is not empty stays, and is emptied
+     * then; a link to a folder goes, and nothing in that folder */
+    while (!DeleteFile((STRPTR)path)) {
+        LONG err = IoErr(), r;
+        if (err == ERROR_OBJECT_NOT_FOUND)
+            return TRUE;
+        if (err == ERROR_DELETE_PROTECTED && !asked) {
+            r = j->policy == POL_REPLACE_ALL ? 1 :
                 ask(j, "Zorro", "Delete|Delete All|Skip|Cancel",
                     "\"%s\" is protected from deletion.\nDelete it anyway?", path_file(path));
-            if (r == 2) { j->policy = POL_REPLACE_ALL; r = 1; }
-            if (r == 1) {
-                SetProtection((STRPTR)path, 0);
-                if (DeleteFile((STRPTR)path)) {
-                    j->files_done++;
-                    return TRUE;
-                }
-                err = IoErr();
-            } else if (r == 3) {
+            if (r == 3) {
                 j->files_done++;
-                return TRUE;
-            } else {
+                return skipped(j);
+            }
+            if (r != 1 && r != 2) {
                 j->abort = TRUE;
                 return FALSE;
             }
-        }
-        if (err == ERROR_OBJECT_NOT_FOUND)
-            return TRUE;
-        return report(j, err, "Cannot delete", path);
+            if (r == 2)
+                j->policy = POL_REPLACE_ALL;
+            SetProtection((STRPTR)path, 0);
+            asked = TRUE;
+        } else if (!emptied && (err == ERROR_DIRECTORY_NOT_EMPTY || full_folder(path))) {
+            emptied = TRUE;
+            if (!delete_contents(j, path, depth))
+                return FALSE;
+            if (j->left != left)
+                return TRUE;            /* something in it stays, so it does too */
+        } else
+            return report(j, err, "Cannot delete", path);
     }
     j->files_done++;
     return TRUE;
+}
+
+/* the original after it was copied somewhere else: only if all of it was */
+static void delete_moved(ZJob *j, char *src, ULONG left)
+{
+    if (j->abort)
+        return;
+    if (j->left != left)
+        j->kept = TRUE;
+    else
+        delete_tree(j, src, 0);
 }
 
 /* "Foo" -> "Foo.info" if it exists and is not selected itself */
@@ -768,6 +1041,8 @@ static BOOL companion(ZJob *j, ULONG idx, char *buf, ULONG len)
     if (str_endsi(j->src[idx], ".info") || url_is_remote(j->src[idx]) ||
         (j->dest[0] && url_is_remote(j->dest)))
         return FALSE;               /* icons stay home on servers */
+    if (strlen(j->src[idx]) + 6 > len || path_file(j->src[idx])[0] == 0)
+        return FALSE;
     snprintf(buf, len, "%s.info", j->src[idx]);
     for (i = 0; i < j->nsrc; i++)
         if (!Stricmp((STRPTR)j->src[i], (STRPTR)buf))
@@ -779,12 +1054,91 @@ static BOOL companion(ZJob *j, ULONG idx, char *buf, ULONG len)
     return FALSE;
 }
 
+#define PACK_CMD 4096
+#define PACK_FILES 50           /* LhA leaves out what comes after 127 words, and says nothing */
+
+/* name in quotes at the end of a command; FALSE: no room */
+static BOOL add_quoted(char *cmd, ULONG *len, const char *name)
+{
+    ULONG n = *len;
+    if (n + 4 > PACK_CMD)
+        return FALSE;
+    cmd[n++] = ' ';
+    cmd[n++] = '"';
+    for (; *name; name++) {
+        if (n + 4 > PACK_CMD) {
+            cmd[*len] = 0;
+            return FALSE;
+        }
+        if (*name == '"' || *name == '*')
+            cmd[n++] = '*';
+        cmd[n++] = *name;
+    }
+    cmd[n++] = '"';
+    cmd[n] = 0;
+    *len = n;
+    return TRUE;
+}
+
+/* the archiver, run in the folder of the files; again and again if there
+ * are more names than one command can take (both add to what is there) */
+static void pack(ZJob *j)
+{
+    char *cmd = AllocVec(PACK_CMD, MEMF_ANY);
+    BPTR dir, old, nil;
+    ULONG k = 0, len;
+    if (!cmd) {
+        report(j, ERROR_NO_FREE_STORE, "Cannot create", j->dest);
+        return;
+    }
+    xstrlcpy(j->sbuf, j->src[0], ZPATH_MAX);
+    path_parent(j->sbuf);
+    j->total_files = j->nsrc;
+    if ((dir = Lock((STRPTR)j->sbuf, SHARED_LOCK))) {
+        old = CurrentDir(dir);
+        while (k < j->nsrc && !j->rc && !j->abort) {
+            ULONG first = k;
+            strcpy(cmd, str_endsi(j->dest, ".zip") ? "C:Zip -r -q" : "C:LhA -r -q a");
+            len = strlen(cmd);
+            add_quoted(cmd, &len, j->dest);
+            xstrlcpy(j->current, path_file(j->dest), sizeof(j->current));
+            while (k < j->nsrc && k - first < PACK_FILES && add_quoted(cmd, &len, path_file(j->src[k])))
+                k++;
+            if (k == first)
+                break;
+            nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+            j->rc = SystemTags((STRPTR)cmd, SYS_Input, (ULONG)nil, SYS_Output, 0, TAG_DONE);
+            if (nil) Close(nil);
+            j->files_done = k;
+        }
+        CurrentDir(old);
+        UnLock(dir);
+        if (j->rc)
+            ask(j, "Zorro", "OK", "The archiver reported an error (return code %d).", (int)j->rc);
+    } else
+        report(j, IoErr(), "Cannot read", j->sbuf);
+    FreeVec(cmd);
+}
+
+/* src: a buffer of ZPATH_MAX, on a server or not */
+static BOOL delete_any(ZJob *j, char *src)
+{
+    char rp[ZPATH_MAX];
+    ZRemote *f;
+    if (!url_is_remote(src))
+        return delete_tree(j, src, 0);
+    if ((f = job_ftp(j, src, rp, sizeof(rp))))
+        return delete_remote(j, f, rp, -1, 0);
+    j->abort = TRUE;
+    return FALSE;
+}
+
 static void worker(void)
 {
     ZJob *j = zjob;
     struct Process *me = (struct Process *)FindTask(NULL);
-    ULONG i;
-    char info[ZPATH_MAX + 8];
+    ULONG i, left;
+    char info[ZPATH_MAX], *src = j->sbuf, *dst = j->dbuf;
 
     me->pr_WindowPtr = j->win;           /* DOS requesters on our screen */
 
@@ -803,81 +1157,75 @@ static void worker(void)
             xstrlcpy(j->dest, j->dsts[i], sizeof(j->dest));
         {
             ULONG b = j->total_bytes;
-            scan(j, j->src[i], 0);
+            xstrlcpy(src, j->src[i], ZPATH_MAX);
+            scan(j, src);
             if (j->op == OP_SYNC && !j->dsts[i])
                 j->total_bytes = b;         /* nothing to copy */
         }
         if (j->op != OP_SYNC && companion(j, i, info, sizeof(info)))
-            scan(j, info, 0);
+            scan(j, info);
     }
     j->phase = PHASE_WORK;
 
     for (i = 0; i < j->nsrc && !j->abort; i++) {
         BOOL hasinfo = j->op != OP_SYNC && companion(j, i, info, sizeof(info));
+        BOOL ok;
+        left = j->left;
+        xstrlcpy(src, j->src[i], ZPATH_MAX);
+        xstrlcpy(dst, j->op == OP_SYNC && j->dsts[i] ? j->dsts[i] : j->dest, ZPATH_MAX);
         switch (j->op) {
-        case OP_SYNC: {
+        case OP_SYNC:
             /* icons are files like the others here */
-            BOOL ok;
             if (!j->dsts[i]) {
                 j->policy = POL_ASK;        /* protected files: ask */
-                if (url_is_remote(j->src[i])) {
-                    char rp[ZPATH_MAX];
-                    ZRemote *f = job_ftp(j, j->src[i], rp, sizeof(rp));
-                    if (f) delete_remote(j, f, rp, 0);
-                    else j->abort = TRUE;
-                } else
-                    delete_tree(j, j->src[i], 0);
+                delete_any(j, src);
                 break;
             }
             j->policy = POL_REPLACE_ALL;    /* that was decided in the window */
-            xstrlcpy(j->dest, j->dsts[i], sizeof(j->dest));
-            if (!remote_copy(j, j->src[i], &ok))
-                copy_tree(j, j->src[i], j->dest, 0);
+            if (!remote_copy(j, src, dst, &ok))
+                copy_tree(j, src, dst, NULL, 0);
             break;
-        }
-        case OP_COPY: {
-            BOOL ok;
-            if (remote_copy(j, j->src[i], &ok))
-                break;
-        }
-            if (copy_tree(j, j->src[i], j->dest, 0) && hasinfo)
-                copy_tree(j, info, j->dest, 0);
+        case OP_COPY:
+            if (!remote_copy(j, src, dst, &ok) && copy_tree(j, src, dst, NULL, 0) && hasinfo)
+                copy_tree(j, info, dst, NULL, 0);
             break;
         case OP_MOVE: {
-            char dst[ZPATH_MAX];
-            path_join(dst, sizeof(dst), j->dest, path_file(j->src[i]));
-            set_current(j, j->src[i]);
-            if (!Stricmp((STRPTR)dst, (STRPTR)j->src[i]))
-                break;                          /* same place */
-            {
-                BOOL ok;
-                if (remote_copy(j, j->src[i], &ok)) {
-                    char rp[ZPATH_MAX];
-                    ZRemote *f;
-                    if (ok && !j->abort) {
-                        if (url_is_remote(j->src[i])) {
-                            if ((f = job_ftp(j, j->src[i], rp, sizeof(rp))))
-                                delete_remote(j, f, rp, 0);
-                        } else
-                            delete_tree(j, j->src[i], 0);
-                    }
-                    break;
+            ULONG n = strlen(dst);
+            BOOL fits;
+            set_current(j, src);
+            if (remote_copy(j, src, dst, &ok)) {
+                if (ok && !j->abort) {
+                    if (j->left != left)
+                        j->kept = TRUE;
+                    else
+                        delete_any(j, src);
                 }
-            }
-            if (Rename((STRPTR)j->src[i], (STRPTR)dst)) {
-                if (hasinfo) {
-                    char dinfo[ZPATH_MAX + 8];
-                    snprintf(dinfo, sizeof(dinfo), "%s.info", dst);
-                    Rename((STRPTR)info, (STRPTR)dinfo);
-                }
-                j->files_done++;
                 break;
             }
+            fits = path_down(dst, path_file(src));
+            if (fits && same_object(src, dst))
+                break;                          /* same place */
+            if (fits && Rename((STRPTR)src, (STRPTR)dst)) {
+                dst[n] = 0;
+                j->files_done++;
+                if (hasinfo) {
+                    fits = path_down(dst, path_file(info));
+                    if (fits && Rename((STRPTR)info, (STRPTR)dst))
+                        break;
+                    dst[n] = 0;
+                    left = j->left;
+                    if (copy_tree(j, info, dst, NULL, 0))
+                        delete_moved(j, info, left);
+                }
+                break;
+            }
+            dst[n] = 0;
             /* other volume (or the name exists): copy, then delete */
-            if (copy_tree(j, j->src[i], j->dest, 0) && !j->abort) {
-                delete_tree(j, j->src[i], 0);
-                if (hasinfo && copy_tree(j, info, j->dest, 0))
-                    delete_tree(j, info, 0);
+            if (copy_tree(j, src, dst, NULL, 0) && !j->abort) {
+                delete_moved(j, src, left);
+                left = j->left;
+                if (hasinfo && !j->abort && copy_tree(j, info, dst, NULL, 0))
+                    delete_moved(j, info, left);
             }
             break;
         }
@@ -890,6 +1238,8 @@ static void worker(void)
             path_join(dir, sizeof(dir), j->dest, path_file(j->src[i]));
             if ((dot = strrchr(dir, '.')) && dot > (char *)path_file(dir))
                 *dot = 0;
+            else        /* the archive itself has that name */
+                xstrlcpy(dir + strlen(dir), "_files", sizeof(dir) - strlen(dir));
             if ((l = CreateDir((STRPTR)dir))) UnLock(l);
             set_current(j, j->src[i]);
             if (!(a = arc_open(j->src[i], &err))) {
@@ -911,51 +1261,19 @@ static void worker(void)
             extract_tree(j, a, "", dir);
             break;
         }
-        case OP_PACK: {
-            /* run the archiver in the source folder */
-            char *cmd = AllocVec(4096, MEMF_ANY);
-            BPTR dir, old, nil;
-            ULONG k, len;
-            char parent[ZPATH_MAX];
-            if (!cmd) break;
-            xstrlcpy(parent, j->src[0], sizeof(parent));
-            path_parent(parent);
-            if (str_endsi(j->dest, ".zip"))
-                len = snprintf(cmd, 4096, "C:Zip -r -q \"%s\"", j->dest);
-            else
-                len = snprintf(cmd, 4096, "C:LhA -r -q a \"%s\"", j->dest);
-            for (k = 0; k < j->nsrc && len < 4000; k++)
-                len += snprintf(cmd + len, 4096 - len, " \"%s\"", path_file(j->src[k]));
-            xstrlcpy(j->current, path_file(j->dest), sizeof(j->current));
-            j->total_files = 1;
-            if ((dir = Lock((STRPTR)parent, SHARED_LOCK))) {
-                old = CurrentDir(dir);
-                nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
-                j->rc = SystemTags((STRPTR)cmd, SYS_Input, (ULONG)nil, SYS_Output, 0, TAG_DONE);
-                if (nil) Close(nil);
-                CurrentDir(old);
-                UnLock(dir);
-                if (j->rc)
-                    ask(j, "Zorro", "OK", "The archiver reported an error (return code %d).", (int)j->rc);
-            }
-            j->files_done = 1;
-            FreeVec(cmd);
-            i = j->nsrc;                    /* one command for all */
+        case OP_PACK:
+            pack(j);
+            i = j->nsrc;                    /* one job for all */
             break;
-        }
         case OP_DELETE:
-            if (url_is_remote(j->src[i])) {
-                char rp[ZPATH_MAX];
-                ZRemote *f = job_ftp(j, j->src[i], rp, sizeof(rp));
-                if (f) delete_remote(j, f, rp, 0);
-                else j->abort = TRUE;
-                break;
-            }
-            if (delete_tree(j, j->src[i], 0) && hasinfo)
+            if (delete_any(j, src) && hasinfo)
                 delete_tree(j, info, 0);
             break;
         }
     }
+
+    if (j->kept && !j->abort)
+        ask(j, "Zorro - Move", "OK", "Not everything could be copied, so the\noriginals of those items were kept.");
 
     if (j->buf)
         FreeVec(j->buf);
@@ -999,7 +1317,7 @@ static BOOL job_start(ZJob *j)
         return FALSE;
     }
     zjob = j;
-    j->win = zwin;
+    j->win = NULL;              /* not ours: it may be closed while the job runs */
     if (!CreateNewProcTags(NP_Entry, (ULONG)worker,
                            NP_Name, (ULONG)"Zorro Worker",
                            NP_StackSize, 32768,
@@ -1092,7 +1410,7 @@ void fileops_paste(Pane *p)
 void fileops_paste_to(const char *dest)
 {
     char **v;
-    ULONG i;
+    ULONG i, n = 0;
     ZJob *j;
 
     if (!nclip) {
@@ -1102,9 +1420,9 @@ void fileops_paste_to(const char *dest)
     if (!(v = AllocVec(nclip * sizeof(char *), MEMF_ANY | MEMF_CLEAR)))
         return;
     for (i = 0; i < nclip; i++)
-        if ((v[i] = AllocVec(strlen(clip[i]) + 1, MEMF_ANY)))
-            strcpy(v[i], clip[i]);
-    if ((j = job_new(clipcut ? OP_MOVE : OP_COPY, v, nclip, dest))) {
+        if ((v[n] = AllocVec(strlen(clip[i]) + 1, MEMF_ANY)))
+            strcpy(v[n++], clip[i]);
+    if ((j = job_new(clipcut ? OP_MOVE : OP_COPY, v, n, dest))) {
         j->fromclip = TRUE;
         job_start(j);
     }
@@ -1120,8 +1438,10 @@ void fileops_copy_to_other(Pane *p, BOOL move)
         gui_flash("Split the view first (F3)");
         return;
     }
-    if (!(v = collect_selected(p, &n)) || !n)
+    if (!(v = collect_selected(p, &n)) || !n) {
+        free_paths(v, 0);
         return;
+    }
     if ((j = job_new(move ? OP_MOVE : OP_COPY, v, n, o->path)))
         job_start(j);
 }
@@ -1292,7 +1612,7 @@ void fileops_trash(Pane *p)
     char trash[ZPATH_MAX], msg[ZPATH_MAX + 64];
     ZJob *j;
 
-    if (p->rem || p->arc || p->virt || !find_trash(p->path, trash, sizeof(trash))) {
+    if (p->rem || p->arc || p->virt || url_is_remote(p->path) || !find_trash(p->path, trash, sizeof(trash))) {
         fileops_delete(p);              /* asks first */
         return;
     }
@@ -1378,6 +1698,10 @@ void fileops_mkdir(Pane *p)
     BPTR l;
     if (!gui_ask("Zorro - New Folder", "Folder name:", name, sizeof(name)) || !name[0])
         return;
+    if (strchr(name, '/') || strchr(name, ':')) {
+        gui_message("Zorro", "A name cannot contain \"/\" or \":\".");
+        return;
+    }
     if (p->rem) {
         pane_remote_path(p, name, path, sizeof(path));
         if (!rem_mkdir(p->rem, path)) {
@@ -1442,8 +1766,10 @@ void fileops_extract(Pane *p)
     }
     if (!deps_need(DEP_XAD))
         return;
-    if (!(v = collect_selected(p, &n)) || !n)
+    if (!(v = collect_selected(p, &n)) || !n) {
+        free_paths(v, 0);
         return;
+    }
     if ((j = job_new(OP_EXTRACT, v, n, p->path)))
         job_start(j);
 }
@@ -1458,8 +1784,10 @@ void fileops_compress(Pane *p)
         gui_flash("Archives are read-only");
         return;
     }
-    if (!(v = collect_selected(p, &n)) || !n)
+    if (!(v = collect_selected(p, &n)) || !n) {
+        free_paths(v, 0);
         return;
+    }
     if (n == 1)
         snprintf(name, sizeof(name), "%s.lha", path_file(v[0]));
     else

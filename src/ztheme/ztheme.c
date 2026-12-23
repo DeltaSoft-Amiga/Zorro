@@ -822,7 +822,8 @@ static BOOL write_theme(Theme *t, const char *out, int size, int ti, int nt, int
     free(text);
     n1 = section(f, t, size, ti, nt, done, total);
     n2 = n1 >= 0 && wr(f, "\002" "16", 3) ? section(f, t, 16, ti, nt, done, total) : n1 < 0 ? n1 : -1;
-    Close(f);
+    if (!Close(f) && n1 > 0 && n2 > 0)
+        n2 = -1;                /* the last of it did not fit */
     if (n1 <= 0 || n2 <= 0) {
         DeleteFile((STRPTR)out);
         if (n1 == -2 || n2 == -2)

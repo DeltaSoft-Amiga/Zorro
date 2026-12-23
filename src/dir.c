@@ -248,7 +248,7 @@ static void match_icons(ZListing *l)
     ULONG nb = 64, i;
     ZEntry **tab;
 
-    while (nb < l->count * 2 && nb < 65536)
+    while (nb < l->count * 2)
         nb <<= 1;
     if (!(tab = AllocPooled(l->pool, nb * sizeof(ZEntry *))))
         return;
@@ -331,6 +331,9 @@ LONG listing_read(ZListing *l, const char *path)
             e->date.ds_Days = ed->ed_Days;
             e->date.ds_Minute = ed->ed_Mins;
             e->date.ds_Tick = ed->ed_Ticks;
+            if (e->dtype == ST_SOFTLINK || e->dtype == ST_LINKDIR || e->dtype == ST_LINKFILE)
+                e->flags |= ZEF_LINK;
+            if (!e->name) { err = ERROR_NO_FREE_STORE; break; }
             e->kind = kind_from_name(e->name, e->dtype, e->prot);
             if (e->dtype > 0) {
                 e->sizetxt = (STRPTR)"";

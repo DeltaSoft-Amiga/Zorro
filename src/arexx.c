@@ -68,6 +68,16 @@ ULONG cmd_from_name(const char *name)
 #define RXF(name) static void name(register struct ARexxCmd *ac __asm("a0"), \
                                    register struct RexxMsg *rm __asm("a1"))
 
+/* most commands need an open window; without one they fail */
+static BOOL need_window(struct ARexxCmd *ac)
+{
+    if (gui_have_window())
+        return TRUE;
+    xstrlcpy(zlasterr, "No Zorro window is open.", sizeof(zlasterr));
+    ac->ac_RC = 10;
+    return FALSE;
+}
+
 static Pane *arg_pane(ULONG *arg)
 {
     if (arg && *arg < ZPANES)
@@ -78,7 +88,7 @@ static Pane *arg_pane(ULONG *arg)
 RXF(rx_go)
 {
     Pane *p;
-    if (!zwin) {                    /* desktop only: a window for it */
+    if (!gui_have_window()) {       /* desktop only: a window for it */
         ac->ac_RC = gui_new_window((STRPTR)ac->ac_ArgList[0], FALSE) ? 0 : 10;
         return;
     }
@@ -93,6 +103,8 @@ RXF(rx_cmd)
 {
     ULONG c = cmd_from_name((STRPTR)ac->ac_ArgList[0]);
     if (!c) { ac->ac_RC = 10; return; }
+    if (!need_window(ac))
+        return;
     if (!gui_command(c))
         zquit_request = TRUE;
     ac->ac_RC = 0;
@@ -101,7 +113,10 @@ RXF(rx_cmd)
 /* FILTER [TEXT]: show only the names that match, no text = all */
 RXF(rx_filter)
 {
-    Pane *p = arg_pane((ULONG *)ac->ac_ArgList[1]);
+    Pane *p;
+    if (!need_window(ac))
+        return;
+    p = arg_pane((ULONG *)ac->ac_ArgList[1]);
     pane_set_filter(p, ac->ac_ArgList[0] ? (STRPTR)ac->ac_ArgList[0] : (STRPTR)"");
     ac->ac_RC = 0;
 }
@@ -111,6 +126,7 @@ RXF(rx_filter)
  * by default) whose names match */
 RXF(rx_search)
 {
+    BOOL have = gui_have_window();
     Pane *p = &zpane[zactive];
     char url[ZPATH_MAX];
     const char *root = ac->ac_ArgList[1] ? (const char *)ac->ac_ArgList[1] : (const char *)p->path;
@@ -118,12 +134,12 @@ RXF(rx_search)
     if (p->virt == VIRT_SEARCH && !ac->ac_ArgList[1] &&
         search_parse(p->path, r2, sizeof(r2), pat, sizeof(pat)))
         root = r2;
-    if (!zwin && !ac->ac_ArgList[1]) {
+    if (!have && !ac->ac_ArgList[1]) {
         ac->ac_RC = 10;                 /* desktop only: no folder to search */
         return;
     }
     search_url(url, sizeof(url), root, (STRPTR)ac->ac_ArgList[0], (char *)ac->ac_ArgList[2]);
-    if (!zwin) {                        /* desktop only: a window for it */
+    if (!have) {                        /* desktop only: a window for it */
         ac->ac_RC = 10;
         if (gui_new_window(url, FALSE)) {
             gui_command(CMD_VIEW_LIST);
@@ -188,6 +204,8 @@ RXF(rx_status)
 
 RXF(rx_select)
 {
+    if (!need_window(ac))
+        return;
     pane_typeahead(&zpane[zactive], (STRPTR)ac->ac_ArgList[0]);
     gui_update_status();
 }
@@ -207,6 +225,8 @@ RXF(rx_key)
 {
     LONG code = *(LONG *)ac->ac_ArgList[0];
     LONG qual = ac->ac_ArgList[1] ? *(LONG *)ac->ac_ArgList[1] : 0;
+    if (!need_window(ac))
+        return;
     if (!gui_rawkey((UWORD)code, (UWORD)qual))
         zquit_request = TRUE;
 }
@@ -241,6 +261,8 @@ RXF(rx_installtheme)
 RXF(rx_rename)
 {
     LONG *st = (LONG *)ac->ac_ArgList[3];
+    if (!need_window(ac))
+        return;
     zrexx_quiet = TRUE;
     ac->ac_RC = rename_batch(&zpane[zactive], (char *)ac->ac_ArgList[0], (char *)ac->ac_ArgList[1],
                              (char *)ac->ac_ArgList[2], st ? *st : 1) ? 0 : 10;
@@ -254,6 +276,8 @@ RXF(rx_rename)
  * left like right (3 and 4 delete, and do not ask) */
 RXF(rx_sync)
 {
+    if (!need_window(ac))
+        return;
     zrexx_quiet = TRUE;
     ac->ac_RC = compare_batch(*(LONG *)ac->ac_ArgList[0], !ac->ac_ArgList[1], ac->ac_ArgList[2] != 0,
                               ac->ac_ArgList[3] != 0, rxresult, sizeof(rxresult)) ? 0 : 10;
