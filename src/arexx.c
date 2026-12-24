@@ -89,7 +89,10 @@ RXF(rx_go)
 {
     Pane *p;
     if (!gui_have_window()) {       /* desktop only: a window for it */
+        zlasterr[0] = 0;
+        zrexx_quiet = TRUE;
         ac->ac_RC = gui_new_window((STRPTR)ac->ac_ArgList[0], FALSE) ? 0 : 10;
+        zrexx_quiet = FALSE;
         return;
     }
     p = arg_pane((ULONG *)ac->ac_ArgList[1]);
