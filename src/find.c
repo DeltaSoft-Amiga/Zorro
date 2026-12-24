@@ -44,7 +44,8 @@ struct ZFind {
     ULONG nlen[2];
     int   nneedles;
     UBYTE fold[256];
-    UBYTE skip[2][256];
+    ULONG skip[2][256];         /* by the byte in the file, in either case; 0: the last letter */
+    ULONG after[2];             /* how far to go on from there */
     UBYTE *buf;
     struct MinList dirs;
     struct SignalSemaphore sem;     /* for results */
@@ -78,10 +79,18 @@ static void prepare(ZFind *f)
         ULONG n = f->nlen[k] = strlen((char *)f->needle[k]), j;
         for (j = 0; j < n; j++)
             f->needle[k][j] = f->fold[f->needle[k][j]];
-        for (j = 0; j < 256; j++)
-            f->skip[k][j] = n;
-        for (j = 0; j + 1 < n; j++)
-            f->skip[k][f->needle[k][j]] = n - 1 - j;
+        if (!n)
+            continue;
+        for (j = 0; j < 256; j++) {
+            ULONG i = n - 1;            /* the nearest place of this letter before the last */
+            while (i > 0 && f->needle[k][i - 1] != f->fold[j])
+                i--;
+            f->skip[k][j] = n - i;
+            if (f->fold[j] == f->needle[k][n - 1]) {
+                f->after[k] = n - i;
+                f->skip[k][j] = 0;
+            }
+        }
     }
 }
 
@@ -91,22 +100,22 @@ static BOOL in_block(ZFind *f, const UBYTE *b, ULONG len)
     const UBYTE *fold = f->fold;
     int k;
     for (k = 0; k < f->nneedles; k++) {
-        const UBYTE *nd = f->needle[k], *sk = f->skip[k];
-        ULONG n = f->nlen[k], pos = 0;
-        UBYTE last;
+        const UBYTE *nd = f->needle[k], *p, *end = b + len;
+        const ULONG *sk = f->skip[k];
+        ULONG n = f->nlen[k], s;
         if (!n || len < n)
             continue;
-        last = nd[n - 1];
-        while (pos + n <= len) {
-            UBYTE c = fold[b[pos + n - 1]];
-            if (c == last) {
-                ULONG i = n - 1;
-                while (i > 0 && fold[b[pos + i - 1]] == nd[i - 1])
-                    i--;
-                if (!i)
-                    return TRUE;
+        p = b + n - 1;                  /* the last letter would be here */
+        while (p < end) {
+            if ((s = sk[*p])) {
+                p += s;
+                continue;
             }
-            pos += sk[c];
+            for (s = 1; s < n && fold[p[-(LONG)s]] == nd[n - 1 - s]; s++)
+                ;
+            if (s >= n)
+                return TRUE;
+            p += f->after[k];
         }
     }
     return FALSE;

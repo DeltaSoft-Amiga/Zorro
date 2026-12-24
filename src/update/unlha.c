@@ -7,7 +7,7 @@ static unsigned short crctab[256];
 
 unsigned short lha_crc(unsigned short crc, const unsigned char *p, long n)
 {
-    if (!crctab[1]) {
+    if (!crctab[255]) {              /* the last one: another process may be filling it now */
         int i, k;
         for (i = 0; i < 256; i++) {
             unsigned short c = i;
@@ -151,9 +151,19 @@ typedef struct {
     unsigned char win[65536];
 } St;
 
-static void fill(St *s)
+static void fill(St *s)                 /* 16 bits or more, nearly always two bytes at a time */
 {
-    while (s->have <= 24) {
+    while (s->have <= 16 && s->in_n - s->ip >= 2) {
+#ifdef __mc68020__
+        unsigned int w = *(unsigned short *)(s->in + s->ip);
+#else
+        unsigned int w = s->in[s->ip] << 8 | s->in[s->ip + 1];
+#endif
+        s->ip += 2;
+        s->acc |= w << (16 - s->have);
+        s->have += 16;
+    }
+    while (s->have <= 16) {
         unsigned long v = 0;
         if (s->ip >= s->in_n) {
             long n = s->left > INBUF ? INBUF : s->left;
@@ -397,6 +407,14 @@ const char *lha_unpack(LhaRead rd, void *h, const LhaEntry *e, LhaWrite wr, void
                 d = (1 << (d - 1)) + bits(s, d - 1);
             src = (w - d - 1) & (wsize - 1);
             out += len;
+            if (w + len < wsize && src + len <= wsize) {        /* nearly always */
+                unsigned char *to = s->win + w, *of = s->win + src;
+                w += len;
+                do
+                    *to++ = *of++;
+                while (--len);
+                continue;
+            }
             while (len--) {
                 s->win[w++] = s->win[src];
                 src = (src + 1) & (wsize - 1);

@@ -20,6 +20,7 @@ typedef struct ZJob {
     volatile ULONG bytes_done, total_bytes;
     char    current[ZNAME_MAX];
     volatile BOOL  abort, finished;
+    BOOL    fresh;               /* the folder copied into was made just now: nothing is in it */
     int     policy;
     ULONG   left;                /* things skipped so far */
     BOOL    kept;                /* OP_MOVE: some originals stay because of that */

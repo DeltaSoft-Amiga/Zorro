@@ -20,6 +20,7 @@
 
 #include "zorro.h"
 #include "archive.h"
+#include "update/unlha.h"
 #include "xad/xad_inline.h"
 
 struct Library *xadMasterBase;
@@ -118,6 +119,8 @@ void arc_close(ZArc *a)
 {
     if (!a)
         return;
+    if (a->lha)
+        Close(a->lha);
     if (a->ai) {
         xadFreeInfo(a->ai);
         xadFreeObjectA(a->ai, NULL);
@@ -265,19 +268,92 @@ BOOL arc_has_dir(ZArc *a, const char *inner)
     return FALSE;
 }
 
+BOOL arc_has_file(ZArc *a, const char *inner)
+{
+    struct xadFileInfo *fi;
+    for (fi = arc_files(a); fi; fi = fi->xfi_Next)
+        if (fi->xfi_FileName && !(fi->xfi_Flags & XADFIF_DIRECTORY) &&
+            !Stricmp(fi->xfi_FileName, (STRPTR)inner))
+            return TRUE;
+    return FALSE;
+}
+
+/* .lha files are unpacked here: XAD takes 0.15 s for each file on a 68020,
+ * however small it is. What is not known here, and what does not come out
+ * right, is left to XAD */
+static long lha_rd(void *h, long pos, void *buf, long n)
+{
+    if (Seek((BPTR)h, pos, OFFSET_BEGINNING) < 0)
+        return -1;
+    return Read((BPTR)h, buf, n);
+}
+
+static int lha_wr(void *h, const unsigned char *buf, long n)
+{
+    return Write((BPTR)h, (APTR)buf, n) == n;
+}
+
+static BOOL lha_extract(ZArc *a, struct xadFileInfo *fi, BPTR out)
+{
+    LhaEntry e;
+    long pos;
+    if (a->kind != ARC_FILES || a->lhapos < 0 || !(fi->xfi_Flags & XADFIF_SEEKDATAPOS))
+        return FALSE;
+    memset(&e, 0, sizeof(e));
+    if (!a->lha && !(a->lha = Open((STRPTR)a->path, MODE_OLDFILE))) {
+        a->lhapos = -1;
+        return FALSE;
+    }
+    /* mostly the one after the last one */
+    for (pos = a->lhapos; ; pos = 0) {
+        while (lha_entry(lha_rd, (void *)a->lha, pos, &e) > 0 && e.data < (long)fi->xfi_DataPos)
+            pos = e.next;
+        if (e.data == (long)fi->xfi_DataPos || !a->lhapos)
+            break;
+        a->lhapos = 0;
+    }
+    if (e.data != (long)fi->xfi_DataPos || e.osize != fi->xfi_Size || e.csize != fi->xfi_CrunchSize) {
+        if (!pos)
+            a->lhapos = -1;             /* no .lha at all */
+        return FALSE;
+    }
+    a->lhapos = e.next;
+    return lha_unpack(lha_rd, (void *)a->lha, &e, lha_wr, (void *)out) == NULL;
+}
+
 LONG arc_extract_entry(ZArc *a, struct xadFileInfo *fi, const char *out)
 {
-    LONG e = xadFileUnArcA(a->ai, XADTAGS(XAD_ENTRYNUMBER, fi->xfi_EntryNumber,
-                                          XAD_OUTFILENAME, (ULONG)out,
-                                          XAD_MAKEDIRECTORY, TRUE,
-                                          XAD_OVERWRITE, TRUE,
-                                          TAG_DONE));
+    /* the file opened here: XAD asks the disk about it again and again.
+     * Only when its folder is not there yet, XAD makes that and all */
+    BPTR fh = Open((STRPTR)out, MODE_NEWFILE);
+    LONG e;
+    if (fh) {
+        if (lha_extract(a, fi, fh))
+            e = 0;
+        else {
+            Seek(fh, 0, OFFSET_BEGINNING);      /* over what may be there */
+            SetFileSize(fh, 0, OFFSET_BEGINNING);
+            e = xadFileUnArcA(a->ai, XADTAGS(XAD_ENTRYNUMBER, fi->xfi_EntryNumber,
+                                             XAD_OUTFILEHANDLE, (ULONG)fh,
+                                             TAG_DONE));
+        }
+        if (!Close(fh) && !e)
+            e = XADERR_OUTPUT;                  /* the last of it did not fit */
+        if (e)
+            DeleteFile((STRPTR)out);            /* no half files */
+    } else
+        e = xadFileUnArcA(a->ai, XADTAGS(XAD_ENTRYNUMBER, fi->xfi_EntryNumber,
+                                         XAD_OUTFILENAME, (ULONG)out,
+                                         XAD_MAKEDIRECTORY, TRUE,
+                                         XAD_OVERWRITE, TRUE,
+                                         TAG_DONE));
     if (!e) {
         struct DateStamp ds;
         arc_date(fi, &ds);
         if (ds.ds_Days || ds.ds_Minute)
             SetFileDate((STRPTR)out, &ds);
-        SetProtection((STRPTR)out, fi->xfi_Protection & ~FIBF_ARCHIVE);
+        if (!fh || (fi->xfi_Protection & ~FIBF_ARCHIVE))    /* a new file has no bits set */
+            SetProtection((STRPTR)out, fi->xfi_Protection & ~FIBF_ARCHIVE);
         if (fi->xfi_Comment && fi->xfi_Comment[0])
             SetComment((STRPTR)out, fi->xfi_Comment);
     }

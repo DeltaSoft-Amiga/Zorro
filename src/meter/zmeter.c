@@ -332,11 +332,13 @@ static void cpu_next(void)
 {
     static ULONG rnd = 12345;
     /* uneven steps of 5 to 9 ms: tasks that wake with the vertical blank
-     * or with a timer are not always seen, or always missed */
+     * or with a timer are not always seen, or always missed. Before a
+     * 68040 every look is dear: 16 to 32 ms there (it was 9% of a 68020) */
     rnd = rnd * 1103515245 + 12345;
     cpureq->tr_node.io_Command = TR_ADDREQUEST;
     cpureq->tr_time.tv_secs = 0;
-    cpureq->tr_time.tv_micro = 5000 + ((rnd >> 16) & 4095);
+    cpureq->tr_time.tv_micro = SysBase->AttnFlags & AFF_68040 ? 5000 + ((rnd >> 16) & 4095)
+                                                              : 16000 + ((rnd >> 16) & 16383);
     BeginIO((struct IORequest *)cpureq);
 }
 
@@ -391,7 +393,7 @@ static void cpu_stop(void)
     if (!cpureq)
         return;
     cpurun = FALSE;
-    while (!cpustopped)         /* the last request comes within 10 ms */
+    while (!cpustopped)         /* the last request comes within 33 ms */
         Delay(1);
     CloseDevice((struct IORequest *)cpureq);
     DeleteIORequest((struct IORequest *)cpureq);

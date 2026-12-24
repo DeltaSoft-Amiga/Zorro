@@ -143,6 +143,7 @@ typedef struct Pane {
     BOOL     dirty;             /* change seen, refresh pending */
     struct DateStamp ddate;     /* directory date, for polling */
     ULONG    dirty_since;       /* ticks */
+    ULONG    read_at, read_cost;    /* when it was read again last (ticks), and how long that took (ms) */
     /* lazy kind detection progress */
     ULONG    sniffpos;
     ULONG    typepos;                  /* the Type column is right up to here */

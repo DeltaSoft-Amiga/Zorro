@@ -964,6 +964,7 @@ void pane_refresh(Pane *p, BOOL keepsel)
     ULONG nsel = 0, i, top = 0;
     char curname[ZNAME_MAX] = "";
     ZEntry *cur;
+    ULONG t0 = zmillis();
 
     if (!p->path[0])
         return;
@@ -1049,6 +1050,8 @@ void pane_refresh(Pane *p, BOOL keepsel)
                        TAG_DONE);
     p->dirty = FALSE;
     gui_update_status();
+    p->read_at = zticks;
+    p->read_cost = zmillis() - t0;
 }
 
 void pane_back(Pane *p)

@@ -12,6 +12,8 @@ typedef struct ZArc {
     struct xadArchiveInfo *ai;
     int   kind;
     char  type[32];                  /* "LhA", "Zip", "FFS"... */
+    BPTR  lha;                       /* the file, when it is read here and not by XAD */
+    long  lhapos;                    /* the header of the next file there; -1: XAD does it */
 } ZArc;
 
 BOOL  arc_available(void);
@@ -21,6 +23,7 @@ ZArc *arc_open(const char *path, LONG *err);
 void  arc_close(ZArc *a);
 struct xadFileInfo *arc_files(ZArc *a);
 void  arc_date(struct xadFileInfo *fi, struct DateStamp *ds);
+BOOL  arc_has_file(ZArc *a, const char *inner);
 LONG  arc_list(ZArc *a, const char *inner, ZListing *l);
 BOOL  arc_has_dir(ZArc *a, const char *inner);
 LONG  arc_extract_entry(ZArc *a, struct xadFileInfo *fi, const char *out);

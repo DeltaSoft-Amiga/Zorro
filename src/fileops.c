@@ -684,7 +684,9 @@ static BOOL copy_file(ZJob *j, const char *src, const char *dst, struct FileInfo
     ULONG got = 0;
     BPTR l;
 
-    if ((l = Lock((STRPTR)dst, SHARED_LOCK))) {
+    /* (nothing can be in a folder that was just made; every question less
+     * counts: RAM: looks through all the names for each) */
+    if (!j->fresh && (l = Lock((STRPTR)dst, SHARED_LOCK))) {
         UnLock(l);
         if (same_object(src, dst))
             return report_text(j, "Cannot copy", src, "It would be copied onto itself.");
@@ -736,15 +738,20 @@ static BOOL copy_dir(ZJob *j, char *src, char *dst, BPTR l, struct FileInfoBlock
     struct FileInfoBlock *f2;
     ULONG n = strlen(src);
     BPTR nd;
-    BOOL ok = TRUE;
+    BOOL ok = TRUE, fresh = j->fresh;
 
-    if ((nd = CreateDir((STRPTR)dst)))
+    j->fresh = FALSE;
+    if ((nd = CreateDir((STRPTR)dst))) {
         UnLock(nd);
+        j->fresh = TRUE;
+    }
     else if (IoErr() != ERROR_OBJECT_EXISTS)
         return report(j, IoErr(), "Cannot create folder", dst);
 
-    if (!(f2 = AllocDosObject(DOS_FIB, NULL)))
+    if (!(f2 = AllocDosObject(DOS_FIB, NULL))) {
+        j->fresh = fresh;
         return report(j, ERROR_NO_FREE_STORE, "Cannot read", src);
+    }
     if (Examine(l, f2))
         while (ok && !j->abort) {
             if (!ExNext(l, f2)) {
@@ -763,6 +770,7 @@ static BOOL copy_dir(ZJob *j, char *src, char *dst, BPTR l, struct FileInfoBlock
     else
         ok = report(j, IoErr(), "Cannot read", src);
     FreeDosObject(DOS_FIB, f2);
+    j->fresh = fresh;
     copy_attrs(dst, fib);
     j->files_done++;
     return ok && !j->abort;
@@ -1050,6 +1058,12 @@ static BOOL companion(ZJob *j, ULONG idx, char *buf, ULONG len)
     if ((l = Lock((STRPTR)buf, SHARED_LOCK))) {
         UnLock(l);
         return TRUE;
+    }
+    /* out of an archive (scan() has opened it) */
+    if (j->arc) {
+        ULONG n = strlen(j->arc->path);
+        if (!Strnicmp((STRPTR)buf, (STRPTR)j->arc->path, n) && buf[n] == '/')
+            return arc_has_file(j->arc, buf + n + 1);
     }
     return FALSE;
 }

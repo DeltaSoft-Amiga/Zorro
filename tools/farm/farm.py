@@ -43,6 +43,7 @@ if REAL:        # what takes a second there needs two here
     _time = time; time = _Slow()
 
 
+SET = os.environ.get("FARM_SET", "")        # a letter: a second round next to the first, with machines of its own
 ALL = []        # the machines of this run: none is left behind when it is stopped
 
 
@@ -89,7 +90,7 @@ class Amiga:
 
     def mmu(self):
         """a machine that watches every access to memory (MuForce, MuGuardianAngel)"""
-        if REAL: return
+        if REAL or os.environ.get("FARM_NOMMU"): return
         mu = H + "/Amiga/third_party/mu/"
         self.conf.update(jit_compiler=0, uae_mmu_model="68040")
         for f in ("mmu", "68040", "680x0", "disassembler"):
@@ -103,7 +104,7 @@ class Amiga:
             if "Workbench" in self.do("Status"): break
             time.sleep(.5)
         time.sleep(3)
-        if REAL: return
+        if REAL or os.environ.get("FARM_NOMMU"): return
         self.do("Run >NIL: <NIL: C:SegTracker", "Run >NIL: <NIL: C:MuForce STACKLINES=24 FILE=Work:mf.log", "Wait 2",
                 "Run >NIL: <NIL: C:MuGuardianAngel TOMUFORCE SHOWHUNK NAMETAG", "Wait 2")
 
@@ -352,12 +353,12 @@ def run(tests, setup, n=16, **conf):
     """tests: functions of an Amiga; each worker has one, setup(a) after its start"""
     import fcntl, queue, threading, traceback
     global LOCK
-    LOCK = open(FARM + "/lock", "w"); fcntl.flock(LOCK, fcntl.LOCK_EX)     # one round at a time: they share the machines
+    LOCK = open(FARM + "/lock" + SET, "w"); fcntl.flock(LOCK, fcntl.LOCK_EX)     # one round at a time: they share the machines
     q, res, lock = queue.Queue(), [], threading.Lock()
     for t in tests: q.put(t)
 
     def worker(k):
-        a = Amiga("w%d" % k, k, **conf)
+        a = Amiga((SET or "w") + str(k), k + (0 if not SET else 20 * (ord(SET) - 96)), **conf)
         up = False
         while True:
             try: name, fn = q.get_nowait()
@@ -394,5 +395,5 @@ def run(tests, setup, n=16, **conf):
 
 
 VERBOSE = os.environ.get("FARM_VERBOSE")
-OUT = FARM + "/out"
+OUT = FARM + "/out" + SET
 os.makedirs(OUT, exist_ok=True)
