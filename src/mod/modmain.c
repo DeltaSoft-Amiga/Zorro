@@ -12,14 +12,35 @@ APTR *zmod_init(const struct ZModImp *imp);
 __asm(".text\n"
       ".globl _zmod_head\n"
       "_zmod_head:\n"
-      "    moveq #20,%d0\n"
-      "    rts\n"
+      "    bra.w zmod_prog\n"
       "    .long 0x5A4D4F44\n"
       "    .long " ZSTR(ZMOD_API) "\n"
       "    .ascii \"" ZORRO_VERSION "\"\n"
       "    .fill 12-(.-_zmod_head-12),1,0\n"
       "    .long _zmod_init\n"
-      "    .even\n");
+      "    .even\n"
+      /* Started like a program, there is nothing to do; but Workbench's
+       * message must be answered, or DOS takes it for a packet of its own
+       * and the Amiga goes down */
+      "zmod_prog:\n"
+      "    movem.l %d2/%a2/%a6,-(%sp)\n"
+      "    move.l 4.w,%a6\n"
+      "    sub.l %a1,%a1\n"
+      "    jsr -294(%a6)\n"            /* FindTask */
+      "    move.l %d0,%a2\n"
+      "    tst.l 172(%a2)\n"           /* pr_CLI */
+      "    bne.s 1f\n"
+      "    lea 92(%a2),%a0\n"          /* pr_MsgPort */
+      "    jsr -384(%a6)\n"            /* WaitPort */
+      "    lea 92(%a2),%a0\n"
+      "    jsr -372(%a6)\n"            /* GetMsg */
+      "    move.l %d0,%d2\n"
+      "    jsr -132(%a6)\n"            /* Forbid: until the process is gone */
+      "    move.l %d2,%a1\n"
+      "    jsr -378(%a6)\n"            /* ReplyMsg */
+      "1:  moveq #20,%d0\n"
+      "    movem.l (%sp)+,%d2/%a2/%a6\n"
+      "    rts\n");
 
 /* A call of name() here goes to Zorro's: the arguments are on the stack, so
  * any function with any arguments can be passed on like this. */

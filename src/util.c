@@ -174,7 +174,8 @@ BOOL is_module(const char *path)
     static const char *const end[] = {
         ".library", ".device", ".class", ".datatype", ".gadget", ".image", ".resource",
         ".usbclass", "-handler", "filesystem", "/Shell-Seg", ":Shell-Seg",
-        "/System-startup", ":System-startup"
+        "/System-startup", ":System-startup",
+        "/Zorro.sftp", ":Zorro.sftp", "/Zorro.smb", ":Zorro.smb"        /* ours */
     };
     char info[ZPATH_MAX];
     ULONG w = 0;
@@ -417,4 +418,33 @@ BOOL wb_open(const char *path, struct TagItem *tags)
     } else
         ok = OpenWorkbenchObjectA((STRPTR)path, tags);
     return ok;
+}
+
+/* for programs that inherit the current drawer: SYS:, not where Zorro was
+ * started from (SYS:WBStartup). cd_back() takes what cd_sys() gave */
+BPTR cd_sys(void)
+{
+    BPTR l = Lock((STRPTR)"SYS:", SHARED_LOCK);
+    return l ? CurrentDir(l) : (BPTR)-1;
+}
+
+void cd_back(BPTR old)
+{
+    if (old != (BPTR)-1)
+        UnLock(CurrentDir(old));
+}
+
+/* the path of an icon with no file of its name: Workbench knows it by the
+ * name without .info */
+void lone_icon(char *path)
+{
+    LONG n = strlen(path);
+    BPTR l;
+    if (n < 6 || !str_endsi(path, ".info") || path[n - 6] == '/' || path[n - 6] == ':')
+        return;
+    path[n - 5] = 0;
+    if ((l = Lock((STRPTR)path, SHARED_LOCK))) {
+        UnLock(l);
+        path[n - 5] = '.';
+    }
 }

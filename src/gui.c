@@ -35,6 +35,7 @@
 #include <gadgets/scroller.h>
 #include <clib/alib_protos.h>
 #include <string.h>
+#include <stdarg.h>
 #include <stdio.h>
 
 #include "zorro.h"
@@ -733,6 +734,91 @@ void gui_busy(BOOL on)
     }
 }
 
+static struct Task *guitask;
+
+/* Our windows do nothing while a question is open. Behind them it would be
+ * out of sight, and Zorro would look frozen: when one of them is made the
+ * active one, the question comes to the front. */
+static ULONG wait_owed;             /* signals of theirs we took */
+static ULONG wait_seen;             /* how often they were activated */
+
+static ULONG activations(ULONG *sigs)
+{
+    ZWinCtx *c = zwins;
+    ULONG n = 0;
+    BOOL desk = zdesk != NULL;
+    *sigs = 0;
+    while (c || desk) {
+        struct Window *w = c ? c->win : zdesk;
+        struct Node *m;
+        if (c) c = c->next;
+        else desk = FALSE;
+        if (!w || !w->UserPort)
+            continue;
+        *sigs |= 1UL << w->UserPort->mp_SigBit;
+        Forbid();
+        for (m = w->UserPort->mp_MsgList.lh_Head; m->ln_Succ; m = m->ln_Succ)
+            n += ((struct IntuiMessage *)m)->Class == IDCMP_ACTIVEWINDOW;
+        Permit();
+    }
+    return n;
+}
+
+void gui_raise(struct Window *front)
+{
+    ULONG ours, now = activations(&ours);
+    if (now > wait_seen && front) {
+        WindowToFront(front);
+        ActivateWindow(front);
+    }
+    wait_seen = now;
+}
+
+ULONG gui_wait(ULONG sig, struct Window *front)
+{
+    ULONG ours, got;
+    if (FindTask(NULL) != guitask)
+        return Wait(sig);
+    do {
+        activations(&ours);
+        got = Wait(sig | ours);
+        wait_owed |= got & ours & ~sig;
+        gui_raise(front);
+    } while (!(got & sig));
+    return got & sig;
+}
+
+/* the question is gone: the windows get their signals */
+void gui_wait_done(void)
+{
+    if (FindTask(NULL) != guitask)
+        return;
+    SetSignal(wait_owed, wait_owed);
+    wait_owed = wait_seen = 0;
+}
+
+/* EasyRequest, with gui_wait() */
+LONG gui_easy(struct Window *ref, struct EasyStruct *es, ...)
+{
+    ULONG arg[4];
+    struct Window *w;
+    LONG r;
+    int i;
+    va_list ap;
+    va_start(ap, es);
+    for (i = 0; i < 4; i++)
+        arg[i] = va_arg(ap, ULONG);
+    va_end(ap);
+    w = BuildEasyRequestArgs(ref, es, 0, arg);
+    if ((ULONG)w <= 1)
+        return (LONG)w;
+    while ((r = SysReqHandler(w, NULL, FALSE)) == -2)
+        gui_wait(1UL << w->UserPort->mp_SigBit, w);
+    FreeSysRequest(w);
+    gui_wait_done();
+    return r;
+}
+
 BOOL zrexx_quiet;           /* errors during ARexx commands don't block */
 char zlasterr[256];
 
@@ -747,7 +833,7 @@ void gui_message(const char *title, const char *text)
         return;
     }
     struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)title, (STRPTR)"%s", (STRPTR)"OK" };
-    EasyRequest(zwin, &es, NULL, (ULONG)text);
+    gui_easy(zwin, &es, NULL, (ULONG)text);
 }
 
 /* new labels or current tab in a pane's tab bar */
@@ -986,7 +1072,6 @@ void gui_tabs_changed(Pane *p, BOOL relayout)
 
 /* ------------------------------------------------------------------ */
 
-static struct Task *guitask;
 static void toggle_preview(void);
 
 /* the screen and what all windows share */
@@ -1736,7 +1821,7 @@ BOOL gui_install_theme(const char *file)
                                  n == 2 ? (STRPTR)"The icon theme \"%s\" is installed already.\nReplace it?"
                                         : (STRPTR)"Install the icon theme \"%s\"?",
                                  n == 2 ? (STRPTR)"Replace|Cancel" : (STRPTR)"Install|Cancel" };
-        if (EasyRequest(zwin, &es, NULL, (ULONG)name) != 1)
+        if (gui_easy(zwin, &es, NULL, (ULONG)name) != 1)
             return FALSE;
     }
     if (n > 0) {
@@ -1772,7 +1857,7 @@ BOOL gui_remove_theme(const char *name, BOOL ask)
         struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)"Zorro - Icon Themes",
                                  (STRPTR)"Remove the icon theme \"%s\"?\nIts drawer in Zorro's Themes drawer is deleted.",
                                  (STRPTR)"Remove|Cancel" };
-        if (EasyRequest(zwin, &es, NULL, (ULONG)name) != 1)
+        if (gui_easy(zwin, &es, NULL, (ULONG)name) != 1)
             return FALSE;
     }
     if (!Stricmp((STRPTR)ztheme, (STRPTR)name))
@@ -2705,8 +2790,11 @@ static void places_menu(void)
 /* Workbench's Information window for a local path */
 static void info_path(const char *path)
 {
-    char dir[ZPATH_MAX];
+    char dir[ZPATH_MAX], icon[ZPATH_MAX];
     BPTR l;
+    xstrlcpy(icon, path, sizeof(icon));
+    lone_icon(icon);
+    path = icon;
     xstrlcpy(dir, path, sizeof(dir));
     if (!path_parent(dir) || !path_file(path)[0]) {
         /* a volume: its root */
@@ -3281,7 +3369,7 @@ static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG l
         while (!done) {
             ULONG r;
             UWORD code;
-            Wait(sig | SIGBREAKF_CTRL_E);
+            gui_wait(sig | SIGBREAKF_CTRL_E, w);
             if (ask_escaped)
                 break;
             while ((r = RA_HandleInput(wo, &code)) != WMHI_LASTMSG) {
@@ -3313,6 +3401,7 @@ static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG l
         }
     }
     DisposeObject(wo);
+    gui_wait_done();
     gui_busy(FALSE);
     return ok;
 }
@@ -3341,14 +3430,14 @@ BOOL gui_confirm_hostkey(const char *host, const char *keytype, const char *fing
                                    "Zorro will not connect. If the change is expected,\n"
                                    "remove the old key from ENVARC:Zorro/known_hosts.";
         es.es_GadgetFormat = (STRPTR)"OK";
-        EasyRequest(ref, &es, NULL, (ULONG)host, (ULONG)keytype, (ULONG)fingerprint);
+        gui_easy(ref, &es, NULL, (ULONG)host, (ULONG)keytype, (ULONG)fingerprint);
         return FALSE;
     }
     es.es_TextFormat = (STRPTR)"This is the first connection to \"%s\".\n\n"
                                "Its %s key fingerprint is:\n%s\n\n"
                                "Trust this server and remember it?";
     es.es_GadgetFormat = (STRPTR)"Trust|Cancel";
-    return EasyRequest(ref, &es, NULL, (ULONG)host, (ULONG)keytype, (ULONG)fingerprint) == 1;
+    return gui_easy(ref, &es, NULL, (ULONG)host, (ULONG)keytype, (ULONG)fingerprint) == 1;
 }
 
 /* ------------------------------------------------------------------ */

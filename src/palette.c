@@ -387,10 +387,11 @@ ULONG palette_pick(struct Menu *menus)
                 DisplayBeep(zscr);
                 ActivateGadget((struct Gadget *)str, w, NULL);
             } else
-                Delay(3);
+                Delay(3), gui_raise(w);
         }
     }
     DisposeObject(wo);
+    gui_wait_done();
     gui_busy(FALSE);
     FreeListBrowserList(&l);
     FreeVec(v);

@@ -133,7 +133,7 @@ void themes_window(void)
         while (!done) {
             ULONG m;
             UWORD code;
-            Wait(sig);
+            gui_wait(sig, w);
             while (!done && (m = RA_HandleInput(wo, &code)) != WMHI_LASTMSG) {
                 ULONG act = 0, sel = 0, ev = 0;
                 switch (m & WMHI_CLASSMASK) {
@@ -173,5 +173,6 @@ void themes_window(void)
         }
     }
     DisposeObject(wo);
+    gui_wait_done();
     FreeListBrowserList(&l);
 }

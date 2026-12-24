@@ -610,7 +610,7 @@ static BOOL confirm(Cmp *c, struct Window *w)
                           d == 1 ? "" : "s", c->root[i]);
     }
     snprintf(t + k, sizeof(t) - k, "Deleted files do not go to the Trash.");
-    return EasyRequest(w, &es, NULL, (ULONG)t) == 1;
+    return gui_easy(w, &es, NULL, (ULONG)t) == 1;
 }
 
 static Object *radio(ULONG id, const char *text, BOOL on)
@@ -780,7 +780,7 @@ void compare_window(void)
                 }
             }
             if (!more)
-                Wait(sig);
+                gui_wait(sig, w);
             while (!done && !again && (m = RA_HandleInput(wo, &code)) != WMHI_LASTMSG) {
                 ULONG id = m & WMHI_GADGETMASK, on = 0;
                 switch (m & WMHI_CLASSMASK) {
@@ -849,6 +849,7 @@ void compare_window(void)
         }
     }
     DisposeObject(wo);
+    gui_wait_done();
     FreeListBrowserList(&l);
     gui_busy(FALSE);
     if (ok)

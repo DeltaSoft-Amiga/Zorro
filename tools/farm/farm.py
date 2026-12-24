@@ -374,11 +374,14 @@ def run(tests, setup, n=16, **conf):
     import fcntl, queue, threading, traceback
     global LOCK
     LOCK = open(FARM + "/lock" + SET, "w"); fcntl.flock(LOCK, fcntl.LOCK_EX)     # one round at a time: they share the machines
+    kind = Amiga
+    if os.environ.get("FARM_CAF"):      # CaffeineOS (AmigaOS 3.9, 68040 with JIT) in the place of AmigaOS 3.2
+        from cafp import CafZ as kind
     q, res, lock = queue.Queue(), [], threading.Lock()
     for t in tests: q.put(t)
 
     def worker(k):
-        a = Amiga((SET or "w") + str(k), k + (0 if not SET else 20 * (ord(SET) - 96)), **conf)
+        a = kind((SET or "w") + str(k), k + (0 if not SET else 20 * (ord(SET) - 96)), **conf)
         up = False
         while True:
             try: name, fn = q.get_nowait()

@@ -826,7 +826,7 @@ BOOL ftp_isdir(ZFtp *f, const char *rpath)
 static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL upload,
                      volatile BOOL *abort, volatile ULONG *bytes)
 {
-    LONG ds, n, err = 0;
+    LONG ds, n = 0, err = 0;            /* n: stopped before the first block */
     char *buf;
     int c;
 
