@@ -18,10 +18,20 @@ def zorro_only(a):
 class CafZ(Caf):
     """for the tests made for AmigaOS 3.2: Zorro installed, not started; the programs' drawers in Stuff:"""
     stuffdir = CAF + "/stuff"
+    def mmu(self): self.conf["jit_compiler"] = int(os.environ.get("CAF_JIT", 0))     # with it FS-UAE loses an answer of its host disks now and then
     def prep(self):
         zorro_only(self); shutil.rmtree(self.work + "/Z")
         for f in ("Zorro", "Zorro.info"): os.remove(self.sys + "/WBStartup/" + f)
         self.install()
+        for r, _, fs in os.walk(self.sys):              # the owner's Wi-Fi and server passwords: not for pictures
+            for f in fs:
+                if f.lower().startswith(("wireless.prefs", "smbfs_password")) or f.lower().endswith("password"): os.remove(r + "/" + f)
+        f = self.sys + "/WBStartup/Finish"; b = open(f, "rb").read()        # no dock: random clicks would start its programs
+        assert b"WBDock2/WBDock" in b; open(f, "wb").write(b"\n".join(l for l in b.split(b"\n") if b"WBDock2/WBDock" not in l))
+    def watch(self):
+        time.sleep(8); d = self.sys + "/WBStartup"      # nor its patches a second time
+        for f in os.listdir(d):
+            if not f.startswith("Disabled"): shutil.rmtree(d + "/" + f) if os.path.isdir(d + "/" + f) else os.remove(d + "/" + f)
 def each(todo):
     def f(a):
         while todo:

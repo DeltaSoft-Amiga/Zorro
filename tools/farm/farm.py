@@ -295,7 +295,11 @@ class Amiga:
             if self.p.poll() is not None:
                 raise Dead(self.name + ": fs-uae ended")
             time.sleep(0.02)
-        raise Dead("%s: no answer to %s" % (self.name, lines[:3]))
+        more = time.time() + (40 if t >= 10 else 0)         # late, or never? (not while it starts)
+        while time.time() < more:
+            if os.path.exists(w + ".done"): raise Dead("%s: answer to %s %d s late" % (self.name, lines[:3], time.time() - end))
+            time.sleep(.1)
+        raise Dead("%s: no answer to %s (job %s, out %s)" % (self.name, lines[:3], "not taken" if os.path.exists(w) else "taken", os.path.exists(w + ".out")))
 
     def rx(self, *cmds, t=20):
         with open(self.work + "/s1", "w", encoding="latin-1") as f:

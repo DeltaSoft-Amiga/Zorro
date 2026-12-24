@@ -575,6 +575,22 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 @node History "History"
 @{b}History@{ub}
 
+Next version
+  - searching sub-folders shows what it finds in them again: since 1.5 only
+    what lay in the first folder was listed (by name, by words, in archives
+    and on servers)
+  - a question or message that got behind its window comes to the front when
+    you click the window: Zorro looked frozen
+  - Zorro.smb or Zorro.sftp opened like a program could take the Amiga down
+  - Put Away on a disk with very many left out icons lost the lines of others
+  - an icon with no file of its name: Leave Out and Information work on it
+  - programs, commands and Shells started from the desktop begin in SYS:, not
+    in SYS:WBStartup; a drawer in the Programs menu opens in Zorro
+  - ARexx: SELECTED, SELECT and KEY returned the error of an earlier call
+  - icon themes: a damaged .zip could overwrite memory
+  - SMB: after the connection was cut every file that followed failed too;
+    now Zorro connects again
+
 1.7 (25.12.2026)
   - a Programs menu on the desktop, with what you put in it
   - Zorro runs on CaffeineOS and can be its desktop (Install-on-CaffeineOS)

@@ -73,6 +73,21 @@ def copies(proto):
         cmd("CMD RELOAD", 2); a.shot(OUT + "/net-%s-end.png" % proto)
         return "; ".join(o) + " " + quit_zorro(a)
     return ("copies." + proto, fn)
+def search(proto):
+    """names and words found below the first folder too"""
+    def fn(a):
+        d = SRV + "/" + a.name; shutil.rmtree(d, ignore_errors=True); os.makedirs(d + "/one/two"); want = ["needle.txt", "one/needle.txt", "one/two/needle.txt"]
+        for f in want: open(d + "/" + f, "w").write("some magicword here\n")
+        open(d + "/one/other", "w").write("nothing\n"); a.do("Delete >NIL: ENVARC:Zorro/known_hosts ENV:Zorro/known_hosts"); fresh(a)
+        if not online(a): return "no network"
+        if not go(a, proto): return "did not open: " + repr(a.wins()[:2])
+        u = URL[proto] + a.name; o = []
+        for how, cmd in (("name", "SEARCH needle " + u), ("words", 'SEARCH "" %s TEXT magicword' % u)):
+            t = a.rx(cmd, "SLEEP 50", "WAIT", "CMD SELALL", "SELECTED 1", "SELECTED 2", "SELECTED 3", "SELECTED 4", t=90)
+            got = sorted(l.split("/" + a.name + "/")[1] for l in t.splitlines() if l.startswith("SELECTED") and "-> 0 " in l)
+            o.append(how + (" ok" if got == want else " WRONG %s | %s" % (got, t[-400:])))
+        return "; ".join(o) + " " + quit_zorro(a)
+    return ("search." + proto, fn)
 def item(proto, it):
     def fn(a):
         fill(a); a.do("Delete >NIL: ENVARC:Zorro/known_hosts"); fresh(a)
@@ -84,8 +99,9 @@ def item(proto, it):
         return "%s new=%s %s" % (r.strip(), [w["t"] for w in a.wins() if (w["t"], w["w"]) not in w0], quit_zorro(a))
     return ("%s|%d.%d.%d|%s" % (proto, it["m"], it["i"], it["s"], it["t"].split("  ")[0]), fn)
 if __name__ == "__main__":
-    servers(); jobs = [copies(p) for p in URL]
-    if len(sys.argv) > 2: jobs = [item(p, i) for p in ("ftp", "sftp", "samba") for i in json.load(open(FARM + "/items.json"))]
+    servers(); jobs = [copies(p) for p in URL] + [search(p) for p in URL]
+    if len(sys.argv) > 2 and sys.argv[2] != "walk": jobs = [j for j in jobs if j[0] in sys.argv[2:]]
+    elif len(sys.argv) > 2: jobs = [item(p, i) for p in ("ftp", "sftp", "samba") for i in json.load(open(FARM + "/items.json"))]
     t = time.time(); res = run(jobs, sample, n=int(sys.argv[1]))
     print("%d done in %d s" % (len(res), time.time() - t))
     for x, r, h in sorted(res): print(x, "=>", r[:900], "\n     " + h[:600] if h else "")
