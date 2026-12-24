@@ -329,6 +329,7 @@ int main(void)
         rc = 20;
         goto out;
     }
+    netmod_setup();
     if (desk) {
         if (!desktop_open()) {
             rc = 20;
@@ -436,7 +437,8 @@ out:
     places_free();
     timer_close();
     arc_unmount_all();
-    zssl_cleanup();
+    zssl_close();
+    netmod_cleanup();
     zsock_close();
     net_pass_clear();
     temp_reap(TRUE);

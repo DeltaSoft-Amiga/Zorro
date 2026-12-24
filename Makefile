@@ -16,7 +16,7 @@ LDFLAGS := -noixemul -s
 LIBS    := -lamiga -lm
 ASFLAGS := -Fhunk -m$(CPU) -quiet -I$(PREFIX)/m68k-amigaos/ndk-include
 
-SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c sftp.c smb.c zssl.c grid.c prefs.c virt.c desktop.c wbpatch.c theme.c dnd.c deps.c ctxmenu.c tabs.c search.c openwith.c wallpaper.c session.c rename.c themewin.c palette.c tabbar.c find.c sync.c
+SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c netmod.c grid.c prefs.c virt.c desktop.c wbpatch.c theme.c dnd.c deps.c ctxmenu.c tabs.c search.c openwith.c wallpaper.c session.c rename.c themewin.c palette.c tabbar.c find.c sync.c
 OBJS := $(addprefix build/,$(SRCS:.c=.o))
 ASMS := $(wildcard src/asm/*.s)
 AOBJS := $(patsubst src/asm/%.s,build/%.o,$(ASMS))
@@ -28,19 +28,34 @@ TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
 
 ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu)
 
-all: Zorro ZorroMeter ZorroNet ZorroTheme $(ZCMDS)
+all: Zorro Zorro.sftp Zorro.smb ZorroMeter ZorroNet ZorroTheme $(ZCMDS)
 
 # the z-commands: small Shell commands that work with Zorro
 C/%: src/zcmd/%.c src/zcmd/zcmd.h
 	@mkdir -p C
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
 
-Zorro: $(OBJS) $(AOBJS) build/libssh2.a build/libsmb2.a
-	$(CC) $(CFLAGS) -o $@ $(OBJS) $(AOBJS) build/libssh2.a build/libsmb2.a $(LDFLAGS) $(LIBS)
+Zorro: $(OBJS) $(AOBJS)
+	$(CC) $(CFLAGS) -o $@ $(OBJS) $(AOBJS) $(LDFLAGS) $(LIBS)
 	@ls -l $@ | awk '{print "Zorro:", $$5, "bytes"}'
 
 build/%.o: src/%.c src/zorro.h src/cmd.h src/fileops.h src/archive.h src/net.h src/icons16.h src/desktop.h src/wbpatch.h src/ctxmenu.h src/find.h | build
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+# SFTP and SMB: files of their own, loaded when needed (src/mod/modapi.h)
+build/netmod.o: src/mod/modapi.h src/mod/imp_sftp.h src/mod/imp_smb.h
+
+build/mod_%.o: src/mod/modmain.c src/mod/modapi.h src/mod/imp_%.h src/zorro.h src/net.h | build
+	$(CC) $(CFLAGS) $(if $(filter sftp,$*),-DZMOD_SFTP) -DZMOD_IMPORTS='"imp_$*.h"' \
+	  -DZMOD_NIMP=$$(grep -c '^X(' src/mod/imp_$*.h) -c -o $@ $<
+
+Zorro.sftp: build/mod_sftp.o build/sftp.o build/zssl.o build/libssh2.a
+	$(CC) -nostdlib -nostartfiles -m$(CPU) -noixemul -s -o $@ $^ -lgcc
+	@ls -l $@ | awk '{print "Zorro.sftp:", $$5, "bytes"}'
+
+Zorro.smb: build/mod_smb.o build/smb.o build/libsmb2.a
+	$(CC) -nostdlib -nostartfiles -m$(CPU) -noixemul -s -o $@ $^ -lgcc
+	@ls -l $@ | awk '{print "Zorro.smb:", $$5, "bytes"}'
 
 build/sftp.o build/zssl.o: CFLAGS += $(SSLFLAGS)
 
@@ -92,7 +107,7 @@ src/icons16.c src/icons16.h: tools/mkicons.py
 	$(HOME)/Amiga/tools/venv/bin/python -I tools/mkicons.py
 
 test: Zorro
-	cp Zorro $(TESTDIR)/Zorro
+	cp Zorro Zorro.sftp Zorro.smb $(TESTDIR)/
 
 clean:
 	rm -rf build Zorro ZorroMeter ZorroNet ZorroTheme C

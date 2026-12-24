@@ -15,6 +15,8 @@
 
 #define ZORRO_NAME     "Zorro"
 #define ZORRO_VERSION  "1.4"
+#define ZSTR2(x) #x
+#define ZSTR(x) ZSTR2(x)
 #define ZORRO_DATE     "24.12.2026"
 
 #define ZPATH_MAX      512

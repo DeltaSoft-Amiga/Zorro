@@ -255,7 +255,7 @@ static BOOL wait_sock(LONG s, BOOL forwrite, int secs)
 static LONG tcp_connect(ULONG addr, UWORD port, char *err, ULONG errlen)
 {
     struct sockaddr_in sa;
-    LONG s, one = 1, zero = 0;
+    LONG s, one = 1, zero = 0, e;
 
     if ((s = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
         snprintf(err, errlen, "Cannot create a socket");
@@ -267,8 +267,8 @@ static LONG tcp_connect(ULONG addr, UWORD port, char *err, ULONG errlen)
     sa.sin_port = port;                 /* m68k is big endian: htons() is a no-op */
     sa.sin_addr.s_addr = addr;
     IoctlSocket(s, FIONBIO, (char *)&one);
-    if (connect(s, (struct sockaddr *)&sa, sizeof(sa)) < 0 && Errno() != EINPROGRESS) {
-        snprintf(err, errlen, "Connection refused");
+    if (connect(s, (struct sockaddr *)&sa, sizeof(sa)) < 0 && (e = Errno()) != EINPROGRESS) {
+        snprintf(err, errlen, e == ECONNREFUSED ? "Connection refused" : "Connection failed (error %d)", (int)e);
         CloseSocket(s);
         return -1;
     }
@@ -278,7 +278,8 @@ static LONG tcp_connect(ULONG addr, UWORD port, char *err, ULONG errlen)
         return -1;
     }
     {
-        LONG e = 0, el = sizeof(e);
+        LONG el = sizeof(e);
+        e = 0;
         getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &el);
         if (e) {
             snprintf(err, errlen, "Connection failed (error %d)", (int)e);
@@ -543,7 +544,8 @@ static void set_date(ZEntry *e, int y, int mo, int d, int h, int mi)
 ZEntry *lst_new_entry(ZListing *l, const char *name, BOOL dir)
 {
     ZEntry *e;
-    if (!name[0] || !strcmp(name, ".") || !strcmp(name, ".."))
+    /* (a name with a slash is none: no server should send it) */
+    if (!name[0] || !strcmp(name, ".") || !strcmp(name, "..") || strchr(name, '/'))
         return NULL;
     /* (l->error: a listing that is not complete must not pass for one) */
     if (!l->pool || !(e = AllocPooled(l->pool, sizeof(ZEntry)))) {

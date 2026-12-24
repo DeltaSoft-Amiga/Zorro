@@ -1639,6 +1639,15 @@ void fileops_trash(Pane *p)
     }
 }
 
+/* a server's folder whose connection is gone: not for AmigaDOS */
+static BOOL lost_server(Pane *p)
+{
+    if (p->rem || !url_is_remote(p->path))
+        return FALSE;
+    gui_message("Zorro", "There is no connection to the server.\nRefresh connects again.");
+    return TRUE;
+}
+
 void fileops_rename(Pane *p)
 {
     ZEntry *e = pane_cursor(p);
@@ -1652,6 +1661,12 @@ void fileops_rename(Pane *p)
         gui_flash("Nothing selected");
         return;
     }
+    if (strlen(e->name) >= sizeof(name)) {
+        gui_message("Zorro", "This name is too long to change it here.");
+        return;                         /* it would be cut short */
+    }
+    if (lost_server(p))
+        return;
     xstrlcpy(name, e->name, sizeof(name));
     if (!gui_ask("Zorro - Rename", "New name:", name, sizeof(name)) || !name[0] ||
         !strcmp(name, e->name))
@@ -1696,6 +1711,8 @@ void fileops_mkdir(Pane *p)
 {
     char name[ZNAME_MAX] = "New Folder", path[ZPATH_MAX];
     BPTR l;
+    if (lost_server(p))
+        return;
     if (!gui_ask("Zorro - New Folder", "Folder name:", name, sizeof(name)) || !name[0])
         return;
     if (strchr(name, '/') || strchr(name, ':')) {

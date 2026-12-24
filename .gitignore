@@ -1,5 +1,7 @@
 build/
 Zorro
+Zorro.sftp
+Zorro.smb
 ZorroMeter
 *.uaem
 release/
