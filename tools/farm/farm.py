@@ -377,9 +377,9 @@ def run(tests, setup, n=16, **conf):
                     with lock: res.append((name, r, h)); print("done:", name, r[:160], h[:200], flush=True) if VERBOSE else None
                     break
                 except Dead as e:
-                    try: open(OUT + "/dead-%s-%s.txt" % (name, a.name), "w").write(a.frozen())
+                    try: open(OUT + "/dead-%s-%s.txt" % (name.replace("/", "_"), a.name), "w").write(a.frozen())
                     except Exception as x: print("no task list:", x)
-                    try: a.shot(OUT + "/dead-%s-%s.png" % (name, a.name))
+                    try: a.shot(OUT + "/dead-%s-%s.png" % (name.replace("/", "_"), a.name))
                     except Exception: pass
                     with lock: res.append((name, "DEAD %s (last: %s)" % (e, a.trace[-3:]), brief(None, a.hits()[-6000:])))
                     up = False; break

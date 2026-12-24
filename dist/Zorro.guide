@@ -554,6 +554,10 @@ Next version
   - ZorroUpdate: looks for a new version of Zorro, installs it, and goes
     back to the old one if you want (Project > Check for New Version...)
   - ARexx: JOB says if files are being copied, NEWVERSION opens ZorroUpdate
+  - faster on a real 68020: unpacking .lha archives (2.5 times as fast),
+    copying many small files, searching inside big files
+  - a file dragged or copied out of an archive takes its icon along
+  - ZorroMeter is 0.94: takes less of the processor before a 68040
 
 1.52 (24.12.2026)
   - closing a window or quitting could freeze the Amiga: Zorro still spoke
