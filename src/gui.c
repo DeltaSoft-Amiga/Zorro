@@ -798,14 +798,14 @@ void gui_wait_done(void)
 }
 
 /* EasyRequest, with gui_wait() */
-LONG gui_easy(struct Window *ref, struct EasyStruct *es, ...)
+LONG gui_easy(struct Window *ref, struct EasyStruct *es, ULONG *idcmp, ...)
 {
     ULONG arg[4];
     struct Window *w;
     LONG r;
     int i;
     va_list ap;
-    va_start(ap, es);
+    va_start(ap, idcmp);
     for (i = 0; i < 4; i++)
         arg[i] = va_arg(ap, ULONG);
     va_end(ap);

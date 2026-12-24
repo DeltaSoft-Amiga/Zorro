@@ -543,10 +543,16 @@ static void set_date(ZEntry *e, int y, int mo, int d, int h, int mi)
 
 ZEntry *lst_new_entry(ZListing *l, const char *name, BOOL dir)
 {
-    ZEntry *e;
     /* (a name with a slash is none: no server should send it) */
     if (!name[0] || !strcmp(name, ".") || !strcmp(name, "..") || strchr(name, '/'))
         return NULL;
+    return lst_new_found(l, name, dir);
+}
+
+/* the same for search results: their names are paths below the folder searched */
+ZEntry *lst_new_found(ZListing *l, const char *name, BOOL dir)
+{
+    ZEntry *e;
     /* (l->error: a listing that is not complete must not pass for one) */
     if (!l->pool || !(e = AllocPooled(l->pool, sizeof(ZEntry)))) {
         l->error = ERROR_NO_FREE_STORE;
