@@ -874,12 +874,37 @@ static void forget_clicks(void)
     Permit();
 }
 
+/*
+ * No clicks for the gadgets while they are laid out anew. layout.gadget 47
+ * draws first (the window's layer) and takes its own semaphore then; a click
+ * goes the other way round in input.device, and on a slow Amiga the two met:
+ * each waited for the other, and nothing moved any more. An empty requester
+ * keeps the clicks away.
+ */
+static BOOL hold_clicks(struct Window *w, struct Requester *rq)
+{
+    InitRequester(rq);
+    return Request(rq, w);
+}
+
+static void rebuild_panes2(void);
 static void rebuild_panes(void)
+{
+    struct Requester rq;
+    struct Window *w = zwin;
+    BOOL held;
+    if (!zwinobj || !w)
+        return;
+    held = hold_clicks(w, &rq);
+    rebuild_panes2();
+    if (held)
+        EndRequest(&rq, w);
+}
+
+static void rebuild_panes2(void)
 {
     Object *np;
     int i;
-    if (!zwinobj || !zwin)
-        return;
     for (i = 0; i < ZPANES; i++) {
         STRPTR t = NULL;
         pane_detach(&zpane[i]);
@@ -907,7 +932,7 @@ static void rebuild_panes(void)
             if (n - G->lbname[i] > 6 || G->lbname[i] - n > 6) {
                 G->lbname[i] = n;
                 G->lbgw[i] = g->Width;
-                rebuild_panes();
+                rebuild_panes2();
                 return;
             }
         }
@@ -1451,12 +1476,14 @@ static void toggle_info(void)
 
 static void toggle_preview(void)
 {
-    if (!zwin)
+    struct Requester rq;
+    struct Window *w = zwin;
+    Object *o = NULL;
+    BOOL held;
+    if (!w || (!zpreview_on && !(o = preview_create())))
         return;
+    held = hold_clicks(w, &rq);
     if (!zpreview_on) {
-        Object *o = preview_create();
-        if (!o)
-            return;
         SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)G->holder, CHILD_WeightBar, TRUE, TAG_DONE);
         SetAttrs(G->rightgrp, LAYOUT_AddChild, (ULONG)o, CHILD_WeightedWidth, 40, TAG_DONE);
         zpreview_on = TRUE;
@@ -1470,6 +1497,8 @@ static void toggle_preview(void)
     }
     DoMethod(zwinobj, WM_RETHINK);
     fit_columns();
+    if (held)
+        EndRequest(&rq, w);
     menu_check(CMD_PREVIEW, zpreview_on);
 }
 

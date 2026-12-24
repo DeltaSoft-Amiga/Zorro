@@ -9,19 +9,22 @@ def the_window(a, prog, extra_wanted):
     ws = [w for w in a.wins() if ("B" not in w["f"] or prog == "ZorroMeter" and w["w"] < 200) and w["w"] > 60 and w["h"] > 20]
     return ws[0] if ws else None
 
+TOP = os.environ.get("SWEEP_TOP")     # only the first pixels: the title and the toolbar
 def rows(name, part, of):
     prog = SCENES[name][0]
     def fn(a):
         def again():
             scene(a, name); time.sleep(.5)
+            if prog == "Zorro": a.seg()
             return the_window(a, prog, None)
         w = again()
         if not w: return "no window"
         def idn(v): return (v["t"][-7:] if v["t"].endswith("- Zorro") else v["t"], v["w"], v["h"])     # any folder will do
-        ident = idn(w); end = time.time() + (500 if REAL else 110); clicks = opened = lost = 0
+        home = w["t"]; ident = idn(w); end = time.time() + (500 if REAL else 110); clicks = opened = lost = 0
         big = w["w"] * w["h"] > 250000      # a file manager window: its buttons are wider apart
         dx, dy = (23, 15) if big else (20, 9)
-        ys = list(range(w["y"] + 3, w["y"] + w["h"] - 2, dy))[part::of]
+        ys = list(range(w["y"] + 3, w["y"] + w["h"] - 2, dy))
+        ys = [y for y in ys if y < w["y"] + int(TOP)] if TOP else ys[part::of]
         random.Random(time.time() + part).shuffle(ys)       # time may run out: other rows next time
         for y in ys:
             if time.time() > end: return "%d clicks, time up at row %d of %d" % (clicks, ys.index(y), len(ys))
@@ -32,6 +35,8 @@ def rows(name, part, of):
                 if len(a.hits()) > h0:
                     time.sleep(.5); h = brief(a, a.hits()[h0:])
                     if h: a.shot(OUT + "/sw-hit-%s-%d-%d.png" % (name, x, y)); return "HIT at %d,%d" % (x - w["x"], y - w["y"])
+                if now and now[0]["t"].endswith("- Zorro") and now[0]["t"] != home:      # not on among the programs of the system
+                    a.rx("GO RAM:z"); a.do("@wait 20"); now = [v for v in a.wins() if "B" not in v["f"] and v["w"] > 100]
                 if now and idn(now[0]) == ident and now[0]["x"] == w["x"]: continue
                 if now:
                     key = (name, now[0]["t"][:14], now[0]["w"] // 40)

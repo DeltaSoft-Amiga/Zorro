@@ -276,6 +276,7 @@ void   temp_reap(BOOL all);
 BOOL   path_join(char *dst, ULONG len, const char *dir, const char *name);
 BOOL   path_parent(char *path);                    /* FALSE at root */
 const char *path_file(const char *path);
+BOOL   is_module(const char *path);
 BOOL   str_endsi(const char *s, const char *suffix);
 LONG   xstrlcpy(char *d, const char *s, LONG n);
 BOOL   safe_write(const char *file, const char *data, LONG len);   /* never leaves half a file */

@@ -162,6 +162,39 @@ int natcmp(const char *a, const char *b)
 const UBYTE *zlower_tab = lower_tab;
 #endif
 
+/*
+ * Libraries, devices, handlers and the like: program files by their looks,
+ * but nothing to start. A handler or Roadshow's bsdsocket.library started
+ * like a program takes the message of Workbench for something else, and
+ * the Amiga goes down. With an icon somebody meant it to be opened.
+ */
+BOOL is_module(const char *path)
+{
+    static const char *const end[] = {
+        ".library", ".device", ".class", ".datatype", ".gadget", ".image", ".resource",
+        ".usbclass", "-handler", "filesystem", "/Shell-Seg", ":Shell-Seg",
+        "/System-startup", ":System-startup"
+    };
+    char info[ZPATH_MAX];
+    ULONG w = 0;
+    BPTR f;
+    int i;
+    for (i = 0; !str_endsi(path, end[i]); )
+        if (++i == sizeof(end) / sizeof(end[0]))
+            return FALSE;
+    snprintf(info, sizeof(info), "%s.info", path);
+    if ((f = Lock((STRPTR)info, SHARED_LOCK))) {
+        UnLock(f);
+        return FALSE;
+    }
+    if ((f = Open((STRPTR)path, MODE_OLDFILE))) {
+        if (Read(f, &w, 4) != 4)
+            w = 0;
+        Close(f);
+    }
+    return w == 0x3F3;
+}
+
 BOOL str_endsi(const char *s, const char *suffix)
 {
     LONG ls = strlen(s), lx = strlen(suffix), i;
