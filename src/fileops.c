@@ -147,6 +147,8 @@ static LONG ask(ZJob *j, const char *title, const char *gadgets, const char *fmt
     struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)title, (STRPTR)"%s", (STRPTR)gadgets };
     char text[ZPATH_MAX + 128];
     va_list ap;
+    if (j->abort)
+        return 0;
     va_start(ap, fmt);
     vsnprintf(text, sizeof(text), fmt, ap);
     va_end(ap);
@@ -1075,6 +1077,7 @@ static BOOL companion(ZJob *j, ULONG idx, char *buf, ULONG len)
 }
 
 #define PACK_CMD 4096
+#define PACK_TASK "Zorro Archiver"
 #define PACK_FILES 50           /* LhA leaves out what comes after 127 words, and says nothing */
 
 /* name in quotes at the end of a command; FALSE: no room */
@@ -1114,7 +1117,10 @@ static void pack(ZJob *j)
     char *cmd = AllocVec(PACK_CMD, MEMF_ANY);
     BPTR dir, old, nil;
     ULONG k = 0, len, links = 0;
-    BOOL zip = str_endsi(j->dest, ".zip");
+    BOOL zip = str_endsi(j->dest, ".zip"), there;
+    if ((dir = Lock((STRPTR)j->dest, SHARED_LOCK)))
+        UnLock(dir);
+    there = dir != 0;
     if (!cmd) {
         report(j, ERROR_NO_FREE_STORE, "Cannot create", j->dest);
         return;
@@ -1144,13 +1150,16 @@ static void pack(ZJob *j)
             if (!names)
                 continue;
             nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
-            j->rc = SystemTags((STRPTR)cmd, SYS_Input, (ULONG)nil, SYS_Output, 0, TAG_DONE);
+            j->rc = SystemTags((STRPTR)cmd, SYS_Input, (ULONG)nil, SYS_Output, 0,
+                               NP_Name, (ULONG)PACK_TASK, TAG_DONE);
             if (nil) Close(nil);
             j->files_done = k;
         }
         CurrentDir(old);
         UnLock(dir);
-        if (j->rc)
+        if (j->abort && !there)
+            DeleteFile((STRPTR)j->dest);        /* no half archive */
+        if (j->rc && !j->abort)
             ask(j, "Zorro - Compress", "OK", "%s could not pack everything (return code %d):\n"
                 "files may be missing from \"%s\".", zip ? "Zip" : "LhA", (int)j->rc, path_file(j->dest));
         else if (links && !j->abort)
@@ -1181,6 +1190,7 @@ static void worker(void)
     ULONG i, left;
     char info[ZPATH_MAX], *src = j->sbuf, *dst = j->dbuf;
 
+    j->task = &me->pr_Task;
     me->pr_WindowPtr = j->win;           /* DOS requesters on our screen */
 
     j->bufsize = COPYBUF_BIG;
@@ -1421,7 +1431,7 @@ void fileops_done(void)
 void fileops_cleanup(void)
 {
     if (zjob) {
-        zjob->abort = TRUE;
+        fileops_abort();
         while (!zjob->finished)
             Wait(1UL << donesig);
         job_free(zjob);
@@ -1435,8 +1445,17 @@ void fileops_cleanup(void)
 
 void fileops_abort(void)
 {
-    if (zjob)
-        zjob->abort = TRUE;
+    struct Task *t;
+    if (!zjob)
+        return;
+    zjob->abort = TRUE;
+    Forbid();
+    if (zjob->task && !zjob->finished)
+        Signal(zjob->task, SIGBREAKF_CTRL_E);           /* a question goes away */
+    /* LhA or Zip at work: they know Ctrl+C */
+    if (zjob->op == OP_PACK && (t = FindTask((STRPTR)PACK_TASK)))
+        Signal(t, SIGBREAKF_CTRL_C);
+    Permit();
 }
 
 /* ------------------------------------------------------------------ */

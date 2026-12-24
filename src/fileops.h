@@ -14,6 +14,7 @@ typedef struct ZJob {
     char  **dsts;                /* OP_SYNC: each one's folder; NULL: delete it */
     BOOL    fromclip;
     struct Window *win;          /* for requesters */
+    struct Task *task;           /* the worker, once it runs */
     /* worker state, read by the main task */
     volatile int   phase;
     volatile ULONG files_done, total_files;
