@@ -30,6 +30,11 @@ def wait(a, t=30):
         time.sleep(.5); r = a.rx("STATUS")
         if "busy" not in r.lower(): break
     time.sleep(1)
+def job(a, t=150):
+    """until the copying ends"""
+    time.sleep(1.5); e = time.time() + t
+    while time.time() < e and not a.rx("JOB").strip().endswith("0"): time.sleep(.5)
+    time.sleep(1)
 def online(a):
     for _ in range(40):
         if "10.0.2" in a.do("ShowNetStatus", t=30): return True
@@ -52,18 +57,18 @@ def copies(proto):
         if not up: return "did not open: " + repr(a.wins()[:2])
         a.do("Delete >NIL: RAM:z/#? ALL FORCE")
         def cmd(c, w=6): a.do("Run >NIL: <NIL: rx \"address ZORRO; '%s'\"" % c); time.sleep(w)
-        cmd("CMD SELALL", 1); cmd("CMD COPYOTHER", 14); got = ram(a); a.shot(OUT + "/net-%s-down.png" % proto)
+        cmd("CMD SELALL", 1); cmd("CMD COPYOTHER", 1); job(a); got = ram(a); a.shot(OUT + "/net-%s-down.png" % proto)
         o.append("down " + ("ok" if got == src else "WRONG %s" % sorted(set(got.items()) ^ set(src.items()))))
         cmd("CMD SELNONE", 1)
         for n in os.listdir(d): p = d + "/" + n; shutil.rmtree(p) if os.path.isdir(p) else os.remove(p)
-        a.key("TAB"); time.sleep(1); cmd("CMD SELALL", 1); cmd("CMD COPYOTHER", 14); got = tree(d); a.shot(OUT + "/net-%s-up.png" % proto)
+        a.key("TAB"); time.sleep(1); cmd("CMD SELALL", 1); cmd("CMD COPYOTHER", 1); job(a); got = tree(d); a.shot(OUT + "/net-%s-up.png" % proto)
         o.append("up " + ("ok" if got == src else "WRONG %s" % sorted(set(got.items()) ^ set(src.items()))))
         a.key("TAB"); time.sleep(1); cmd("CMD RELOAD", 2); cmd("SELECT readme.txt", 1); cmd("CMD RENAME", 2); a.do("@key 32 80", "@text new name.txt", "@key 44"); time.sleep(3)
         o.append("rename " + ("ok" if os.path.exists(d + "/new name.txt") and not os.path.exists(d + "/readme.txt") else "WRONG %s" % os.listdir(d)))
         cmd("CMD MKDIR", 2); a.do("@key 32 80", "@text made here", "@key 44"); time.sleep(3)
         o.append("mkdir " + ("ok" if os.path.isdir(d + "/made here") else "WRONG %s" % os.listdir(d)))
         cmd("CMD RELOAD", 2); cmd("SELECT Drawer", 1); cmd("CMD DELETE", 2); a.shot(OUT + "/net-%s-del.png" % proto)
-        w = a.wins()[0]; a.click(w["x"] + 45, w["y"] + w["h"] - 13); time.sleep(5)
+        w = a.wins()[0]; a.click(w["x"] + 45, w["y"] + w["h"] - 13); job(a)
         o.append("delete " + ("ok" if not os.path.exists(d + "/Drawer") else "WRONG %s" % os.listdir(d)))
         cmd("CMD RELOAD", 2); a.shot(OUT + "/net-%s-end.png" % proto)
         return "; ".join(o) + " " + quit_zorro(a)

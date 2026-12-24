@@ -39,7 +39,7 @@ def zorro_runs(a): return "Utilities/Zorro\n" in a.do("Status") + "\n"
 
 def extra(a):
     """windows on top of the usual ones"""
-    return [w for w in a.wins() if "B" not in w["f"] and not w["t"].endswith("- Zorro") and w["w"] > 160]
+    return [w for w in a.wins() if "B" not in w["f"] and w["t"] != "Network log output" and not w["t"].endswith("- Zorro") and w["w"] > 160]
 
 def close_extra(a):
     """Esc, then the close gadget; says what Esc did not close"""

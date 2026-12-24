@@ -136,6 +136,10 @@ static void tick(void)
         if (!p->path[0])
             continue;
         /* refresh 300 ms after the last change notification */
+        /* while files are copied into it, reading a big folder again and
+         * again would take the time from the copying: a tenth at most */
+        if (zjob && (zticks - p->read_at) * 10 < p->read_cost)
+            continue;
         if (p->dirty && zticks - p->dirty_since >= 3)
             pane_refresh(p, TRUE);
         /* safety net for file systems that do not notify about every

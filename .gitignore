@@ -12,4 +12,6 @@ ZorroTheme
 ZorroUpdate
 tools/farm/zagent
 tools/farm/zwatch
+tools/farm/zprof
+tools/farm/zfs
 __pycache__/
