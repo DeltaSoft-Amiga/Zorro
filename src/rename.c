@@ -118,7 +118,9 @@ static BOOL make_name(const Rule *r, const Item *it, LONG num, char *out)
     const char *ext = "", *s, *dot;
     ULONG o = 0, fl = strlen(r->find);
 
-    xstrlcpy(base, it->old, sizeof(base));
+    if (strlen(it->old) >= sizeof(base))
+        return FALSE;                   /* a server's: never shorten it unasked */
+    strcpy(base, it->old);
     dot = strrchr(it->old, '.');
     if (r->keepext && !it->dir && dot && dot > it->old) {
         ext = dot;

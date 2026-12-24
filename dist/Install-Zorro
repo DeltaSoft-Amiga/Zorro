@@ -22,6 +22,18 @@
     (dest #dest)
     (infos))
 
+; the parts for SFTP and SMB servers: Zorro loads them when they are needed
+(copyfiles
+    (prompt "Copying Zorro.sftp")
+    (help @copyfiles-help)
+    (source "Zorro.sftp")
+    (dest #dest))
+(copyfiles
+    (prompt "Copying Zorro.smb")
+    (help @copyfiles-help)
+    (source "Zorro.smb")
+    (dest #dest))
+
 (copyfiles
     (prompt "Copying the manual")
     (help @copyfiles-help)

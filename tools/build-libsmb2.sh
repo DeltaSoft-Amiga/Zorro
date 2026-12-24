@@ -25,6 +25,7 @@ grep -q "Zorro: a guest" $SMB/lib/libsmb2.c ||
 grep -q "smb2_set_write_time" $SMB/lib/sync.c ||
   patch -d $SMB -p1 < third_party/libsmb2/write-time.patch || exit 1
 
+cd $SMB/lib                              # so __FILE__ is only the name
 for s in $SRCS; do
   # compat.c's stubs for programs without stdio clash with Zorro's stdio
   X=""; [ $s = compat ] && X="-Ulibnix"
@@ -34,7 +35,7 @@ for s in $SRCS; do
       -DHAVE_CONFIG_H "-D_U_=__attribute__((unused))" -DNEED_POLL -DNEED_GETADDRINFO \
       -DNEED_FREEADDRINFO -DNEED_GETLOGIN_R -DHAVE_LINGER -DHAVE_ADDRINFO -D__amigaos3__ \
       -Dfcntl=zsmb_fcntl -Dselect=zsmb_select \
-      -c $SMB/lib/$s.c -o $OUT/$s.o
+      -c $s.c -o $OUT/$s.o
 done
 rm -f $ROOT/build/libsmb2.a
 $AR rcs $ROOT/build/libsmb2.a $OUT/*.o

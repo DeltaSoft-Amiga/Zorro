@@ -118,7 +118,10 @@ void  net_nonblock(LONG s, BOOL on);
 /* AmiSSL per task (zssl.c) */
 BOOL  zssl_open(char *err, ULONG errlen);
 void  zssl_close(void);
-void  zssl_cleanup(void);
+
+/* Zorro.sftp and Zorro.smb (netmod.c) */
+void  netmod_setup(void);
+void  netmod_cleanup(void);
 
 /* host key confirmation (gui.c); TRUE = trust and remember */
 BOOL  gui_confirm_hostkey(const char *host, const char *keytype, const char *fingerprint, BOOL changed);

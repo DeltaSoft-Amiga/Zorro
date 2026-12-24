@@ -91,6 +91,24 @@ ZArc *arc_open(const char *path, LONG *err)
 
 ok:
     me->pr_WindowPtr = oldwin;
+    {
+        /* names like "/a" or "a//b" (archives of other systems): without
+         * the extra slashes, so that what is listed is also found */
+        struct xadFileInfo *fi;
+        for (fi = a->ai->xai_FileInfo; fi; fi = fi->xfi_Next) {
+            char *s = (char *)fi->xfi_FileName, *d = s;
+            if (!s)
+                continue;
+            for (; *s; s++)
+                if (*s != '/' || (d != (char *)fi->xfi_FileName && d[-1] != '/')) {
+                    if (d != s)
+                        *d = *s;
+                    d++;
+                }
+            if (d != s)
+                *d = 0;
+        }
+    }
     if (a->ai->xai_Client && a->ai->xai_Client->xc_ArchiverName)
         xstrlcpy(a->type, (char *)a->ai->xai_Client->xc_ArchiverName, sizeof(a->type));
     return a;

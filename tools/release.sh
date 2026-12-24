@@ -24,14 +24,14 @@ rm -rf $W/pkg && mkdir -p $P/Themes
 cp dist/Zorro.info $P/ZorroMeter.info
 cp dist/Zorro.info $P/ZorroNet.info
 cp dist/Zorro.info $P/ZorroTheme.info
-cp Zorro ZorroMeter ZorroNet ZorroTheme dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zorro \
+cp Zorro Zorro.sftp Zorro.smb ZorroMeter ZorroNet ZorroTheme dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zorro \
    dist/Install-Zorro.info dist/Zorro-Startup.info $P/
 mkdir -p $P/C && cp C/* $P/C/          # the z-commands
-# the libraries built into Zorro, and their licences
+# the libraries in Zorro.sftp and Zorro.smb, and their licences
 mkdir -p $P/Licences
-{ echo "Zorro contains libssh2 1.11.1 (https://libssh2.org) for SFTP. Its licence:"; echo
+{ echo "Zorro.sftp contains libssh2 1.11.1 (https://libssh2.org) for SFTP. Its licence:"; echo
   cat ${LIBSSH2_SRC:-$HOME/Amiga/third_party/libssh2-1.11.1}/COPYING; } > $P/Licences/libssh2.txt
-{ echo "Zorro contains libsmb2 7.0.0 (https://github.com/sahlberg/libsmb2) for SMB,"
+{ echo "Zorro.smb contains libsmb2 7.0.0 (https://github.com/sahlberg/libsmb2) for SMB,"
   echo "under the GNU Lesser General Public License 2.1 below. Zorro changes two"
   echo "things in it: guest logins are not signed, and the date of a file can be"
   echo "set; the changes are guest-nosign.patch and write-time.patch in"

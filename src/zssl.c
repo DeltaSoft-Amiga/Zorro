@@ -125,11 +125,6 @@ void zssl_close(void)
     ssl[i].task = NULL;                 /* last: now another task may have it */
 }
 
-void zssl_cleanup(void)
-{
-    zssl_close();
-}
-
 /* ------------------------------------------------------------------ */
 /* sockets for libssh2: the calling task's bsdsocket base             */
 

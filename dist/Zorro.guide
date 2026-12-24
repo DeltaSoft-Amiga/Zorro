@@ -64,7 +64,7 @@ Double-click "Install-Zorro" and choose a drawer (SYS:Utilities by default). The
 
 The start choice is a small script, SYS:WBStartup/Zorro; delete it (and its icon) to undo it.
 
-To install by hand, copy Zorro, Zorro.info and Zorro.guide anywhere.
+To install by hand, copy Zorro, Zorro.sftp, Zorro.smb, Zorro.info and Zorro.guide to one drawer, anywhere. Zorro.sftp and Zorro.smb are the parts for those servers: Zorro loads them when you first open one, and does without them (and their memory) until then.
 @endnode
 
 @node Using "Using Zorro"
