@@ -6,6 +6,7 @@
 #include <utility/date.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
+#include <proto/wb.h>
 #include <proto/utility.h>
 #include <proto/timer.h>
 #include <string.h>
@@ -390,4 +391,30 @@ BPTR safe_read(const char *file)
             fh = Open((STRPTR)file, MODE_OLDFILE);
     }
     return fh;
+}
+
+/* OpenWorkbenchObject from the drawer of the object and with its bare name:
+ * the new program gets that drawer as the current one (many look for their
+ * files there; ours is where Zorro was started from, SYS:WBStartup), and its
+ * WBArg is a name and not a whole path, as from Workbench */
+BOOL wb_open(const char *path, struct TagItem *tags)
+{
+    const char *name = (const char *)FilePart((STRPTR)path);
+    char up[ZPATH_MAX];
+    BPTR dir = 0, old;
+    BOOL ok;
+    /* from the path: a game often has an icon only, and no file of its name */
+    if (*name && name != path && strlen(path) < sizeof(up)) {
+        strcpy(up, path);
+        *PathPart((STRPTR)up) = 0;
+        dir = Lock((STRPTR)up, SHARED_LOCK);
+    }
+    if (dir) {
+        old = CurrentDir(dir);
+        ok = OpenWorkbenchObjectA((STRPTR)name, tags) || OpenWorkbenchObjectA((STRPTR)path, tags);
+        CurrentDir(old);
+        UnLock(dir);
+    } else
+        ok = OpenWorkbenchObjectA((STRPTR)path, tags);
+    return ok;
 }

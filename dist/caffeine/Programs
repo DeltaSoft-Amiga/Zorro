@@ -1,0 +1,161 @@
+; Zorro on CaffeineOS: the Programs menu of the desktop.
+; Edit with Desktop > Edit Programs Menu, or any text editor.
+;
+; [Name]                   a sub-menu, with the lines up to the next one
+; [-]                      the lines below are in the menu itself
+; Menu text = command      -- on a line of its own: a separator
+;   WB program             a program, as if its icon were double-clicked
+;   OPEN folder            a window of Zorro
+;   anything else          runs like a Shell command
+
+[Games]
+iGame = WB SYS:IGame/iGame
+Arcade (JOTD) = WB Stuff:Games/JOTD_Arcade/iGame
+WHDLoad Games = OPEN Stuff:Games/WHDload
+RTG Games = OPEN Stuff:Games/RTGGames
+Workbench Games = OPEN Stuff:Games/WBGames
+Amiten Games = OPEN Stuff:Games/Amiten
+Other Games = OPEN Stuff:Games/Mixed
+
+[Demos]
+iGame with Demos = WB Stuff:Demos/WhdLoad/iGame
+AGA Collection = OPEN Stuff:Demos/AGA Collection
+All Demos = OPEN Stuff:Demos
+
+[Emulators]
+AmiArcadia = WB Stuff:Emulators/AmiArcadia/AmiArcadia
+AmiMSX = WB Stuff:Emulators/MSX/AmiMSX/AmiMSX
+ASp (Spectrum) = WB Stuff:Emulators/ASP/ASp
+PC-Task = WB Stuff:Emulators/PC-Task440/PC-Task_Dynamic
+PocketSNES = WB Stuff:Emulators/Nintendo/PocketSNES/PocketSNES.exe
+ScummVM = WB Stuff:Emulators/ScummVM/ScummVM
+Atari 2600 (Stella) = WB Stuff:Emulators/Atari/Stella/Run_Stella
+Atari ST (Hatari) = WB Stuff:Emulators/Atari/Hatari/Run_Hatari
+C64 (MagiC64) = WB Stuff:Emulators/MagiC64/Run_Magic64
+ShapeShifter = WB Stuff:Emulators/ShapeShifter/81/ShapeShifter
+--
+All Emulators = OPEN Stuff:Emulators
+
+[Internet]
+IBrowse = WB Stuff:Internet/IBrowse/IBrowse
+NetSurf = WB Stuff:Internet/NetSurf/NetSurf
+AmiGemini = WB Stuff:Internet/AmiGemini/AmiGemini
+YAM = WB Stuff:Internet/YAM 2.9p1/YAM
+SimpleMail = WB Stuff:Internet/SimpleMail/SimpleMail
+AmIRC = WB Stuff:Internet/AmIRC/AmIRC
+Radio = WB Stuff:Internet/RadioStreams/TuneFinderMUI
+SSH = OPEN Stuff:Internet/Amigassh
+Telnet = WB Stuff:Internet/DCTelnet/DCTelnet
+--
+All Internet = OPEN Stuff:Internet
+
+[Music and Video]
+AmigaAMP = WB Stuff:Music/AmigaAMP/AmigaAMP
+HippoPlayer = WB Stuff:Music/Hippoplayer/HippoPlayer/HiPpo
+EaglePlayer = WB Stuff:Music/Eagleplayer/Eagleplayer
+DeliTracker = WB Stuff:Music/DeliTracker_II/DeliTracker2
+MilkyTracker = WB Stuff:Music/MilkyTracker/MilkyTracker
+OctaMED = WB Stuff:Music/MIDI/Octamed_Soundstudio/Run_Octamed
+HivelyTracker = WB Stuff:Music/HivelyTracker/HTracker
+FroggerNG = WB Stuff:Tools/Videoplayers/FroggerNG/FroGGui
+RiVA = WB Stuff:Tools/Videoplayers/Riva/RiVAv054
+--
+All Music = OPEN Stuff:Music
+All Videos = OPEN Stuff:Videos
+
+[Graphics]
+Personal Paint = WB Stuff:Office/Ppaint/Run_Ppaint
+TVPaint = WB Stuff:Office/TVPaint/TVPaint
+ImageFX = WB Stuff:Office/ImageFX4/ImageFX
+fxPAINT = WB Stuff:Office/fxPAINT/Run_FxPaint
+Photogenics = WB Stuff:Office/Photogenics/Photogenics
+Perfect Paint = WB Stuff:Office/PerfectPaint/PerfectPaint
+ArtPRO = WB Stuff:Office/ArtPRO/ArtPRO
+Cinema 4D = OPEN Stuff:3D/Cinema4D
+LightWave = OPEN Stuff:3D/LightWave
+Imagine = WB Stuff:3D/Imagine5_RTG/IMAGINE
+--
+All 3D = OPEN Stuff:3D
+Fractals = OPEN Stuff:Fractals
+
+[Office]
+Final Writer = WB Stuff:Office/FinalWriter97/FinalWriter
+FinalCalc = WB Stuff:Office/FinalCalc/Run_FinalCalc
+PageStream = WB Stuff:Office/PageStream4/Start_Pagestream4
+PDF Viewer = WB Stuff:Office/RNOPDF/RNOPDF
+Annotate = WB Stuff:Office/Editors/Annotate/Annotate
+Scala = WB Stuff:Office/ScalaMM400/ScalaMM
+--
+All Office = OPEN Stuff:Office
+
+[Developer]
+AmiBlitz = WB Stuff:Developer/AmiBlitz3/Run_AMiblitz
+AMOS Pro = WB Stuff:Developer/Amos_Pro/AMOSPro
+Asm-Pro = WB Stuff:Developer/AsmPro/Run_AsmPro
+Cubic IDE = WB Stuff:Developer/Cubic IDE/Start_CubicIDE
+REDPILL = WB Stuff:Developer/REDPILL/RedPillEditor
+--
+All Developer = OPEN Stuff:Developer
+
+[Tools]
+VirusZ = WB Stuff:Tools/AntiVirus/VirusZ/VirusZ
+MysticView = WB Stuff:Tools/MysticView/MysticView
+SimpleFind = WB Stuff:Tools/SimpleFind3/SimFind3
+Virtual CD = WB Stuff:Tools/ImageMount/VirtualCD
+X-Copy = WB Stuff:Tools/XCopyPro/XCopyProSept93EN
+SysInfo = WB Stuff:Expert/Benchmarks/SysInfo/SysInfo
+Scout = WB Stuff:Expert/ScoutOS3/Scout
+SnoopDos = WB Stuff:Expert/SnoopDos/snoopdos
+--
+All Tools = OPEN Stuff:Tools
+All Expert Tools = OPEN Stuff:Expert
+System Tools = OPEN SYS:Tools
+
+[-]
+--
+
+[PiStorm]
+Emu68 Info = WB SYS:System/Emu68/Emu68Info
+Emu68 Meter = WB SYS:System/Emu68/Emu68Meter/Emu68Meter
+Emu Control = WB SYS:System/Emu68/EmuControl
+VC4 Tweak = WB SYS:System/Emu68/VC4Tweak
+Command Line Editor = WB SYS:System/Emu68/CmdlineEditor
+Emu68 EnvCX = OPEN SYS:System/Emu68/Emu68EnvCX/WBStartup
+--
+Mount the FAT32 Partition = WB SYS:System/UserFAT
+System Info = Execute S:Sysinfo
+Device Tree = C:ListDeviceTree
+All Emu68 Tools = OPEN SYS:System/Emu68
+
+[Network]
+Online = C:WBRun MIAMI:S/startnet2
+Offline = C:WBRun MIAMI:S/stopnet
+--
+Wi-Fi Name and Password = WB SYS:Prefs/NetWork/ChangeWPA
+Wi-Fi Device = WB SYS:Prefs/NetWork/Wlan_Device_Selector
+TCP/IP Stack = WB SYS:Prefs/NetWork/TCPStackSelector
+Start with the Amiga = WB SYS:Prefs/NetWork/NetworkAutoStart
+SMB Folders = WB SYS:Prefs/NetWork/SMB2-GUI
+Remote Desktop = WB SYS:System/Network/RDesktop/RDesktopGui
+VNC = WB SYS:System/Network/TwinVNC/TwinVNC
+--
+All Network Settings = OPEN SYS:Prefs/NetWork
+
+[Settings]
+Screen Mode = WB SYS:Prefs/SetScreenMode
+Picasso96 Mode = WB SYS:Prefs/SetPicasso96Mode
+Sound (AHI) = WB SYS:Prefs/AHI
+Fonts = WB SYS:Prefs/Font
+Pointer = WB SYS:Prefs/Pointer
+Keyboard and Mouse = WB SYS:Prefs/Input
+Language = WB SYS:Prefs/Locale
+Time = WB SYS:Prefs/Time
+WHDLoad Settings = C:WO S:WHDLoad-Wrapper
+CaffeineOS Updates = WB SYS:System/CaffeineOSDT
+--
+All Settings = OPEN SYS:Prefs
+
+[-]
+Shell = NewShell
+Back to Magellan... = Execute "SYS:Utilities/Zorro-CaffeineOS/Desktop-Magellan"
+Restart... = Execute S:AskReboot/AskReboot

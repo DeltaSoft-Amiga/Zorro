@@ -1,0 +1,6 @@
+; Starts Zorro as the desktop of CaffeineOS (written by Install-on-CaffeineOS)
+If "$WBENV" EQ "workbench"
+  Run >NIL: SYS:Utilities/Zorro DESKTOP
+  ; wait until it watches for AppIcons, before the other WBStartup programs
+  SYS:Rexxc/WaitForPort ZORRO.DESKTOP
+EndIf

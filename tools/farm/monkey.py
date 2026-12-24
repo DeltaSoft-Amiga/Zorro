@@ -106,6 +106,6 @@ if __name__ == "__main__":
     names = sys.argv[4:] or list(SCENES)
     t = time.time()
     jobs = [episode(s, seed + k, secs) for k in range(max(1, n // len(names))) for s in names]
-    res = run(jobs, setup, n=n, network_card="0")
+    res = run(jobs, setup, n=n, **({} if os.environ.get("NET") else {"network_card": "0"}))
     print("%d episodes, %d s" % (len(res), time.time() - t))
     for x, r, h in sorted(res): print(x, "=>", r[:420], "\n     " + h[:700] if h else "")

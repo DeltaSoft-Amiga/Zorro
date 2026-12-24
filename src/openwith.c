@@ -453,7 +453,7 @@ static BOOL wb_start(Pane *p, const char *prog, ZEntry **v, ULONG n)
         k++;
     }
     tags[k * 2].ti_Tag = TAG_DONE;
-    ok = OpenWorkbenchObjectA((STRPTR)prog, tags);
+    ok = wb_open(prog, tags);
     for (i = 0; i < k; i++)
         UnLock(locks[i]);
     return ok;
@@ -517,8 +517,8 @@ static BOOL run_rule(Pane *p, Rule *r, BOOL here)
         if (here) {
             /* the folder as the argument */
             BPTR l = Lock((STRPTR)p->path, SHARED_LOCK);
-            ok = l && OpenWorkbenchObject((STRPTR)prog, WBOPENA_ArgLock, (ULONG)l,
-                                          WBOPENA_ArgName, (ULONG)"", TAG_DONE);
+            struct TagItem t[3] = { { WBOPENA_ArgLock, (ULONG)l }, { WBOPENA_ArgName, (ULONG)"" }, { TAG_DONE, 0 } };
+            ok = l && wb_open(prog, t);
             if (l) UnLock(l);
         } else
             ok = wb_start(p, prog, v, n);
@@ -718,27 +718,37 @@ BOOL openwith_pick(Pane *p)
 }
 
 /* the rules file in an editor */
+/* a text file in the editor the system has */
+void text_edit(const char *file)
+{
+    static const char *const ed[] = { "SYS:Tools/TextEdit", "SYS:Tools/EditPad", "SYS:Tools/Editor", "C:Ed" };
+    char cmd[ZPATH_MAX];
+    BPTR l, in, out;
+    int i;
+    for (i = 0; i < 3; i++)
+        if ((l = Lock((STRPTR)ed[i], SHARED_LOCK))) {
+            UnLock(l);
+            break;
+        }
+    snprintf(cmd, sizeof(cmd), "%s \"%s\"", ed[i], file);
+    in = Open((STRPTR)"NIL:", MODE_OLDFILE);
+    out = Open((STRPTR)"NIL:", MODE_NEWFILE);
+    if (SystemTags((STRPTR)cmd, SYS_Input, (ULONG)in, SYS_Output, (ULONG)out,
+                   SYS_Asynch, TRUE, NP_StackSize, 32768, TAG_DONE) == -1) {
+        if (in) Close(in);
+        if (out) Close(out);
+        snprintf(cmd, sizeof(cmd), "Could not start an editor for\n%s.", file);
+        gui_message("Zorro", cmd);
+    }
+}
+
 void openwith_edit(void)
 {
-    char cmd[ZPATH_MAX];
     BPTR l;
     load_rules();
     if (!(l = Lock((STRPTR)OW_FILE, SHARED_LOCK)))
         write_default();
     else
         UnLock(l);
-    if ((l = Lock((STRPTR)"SYS:Tools/TextEdit", SHARED_LOCK))) {
-        UnLock(l);
-        snprintf(cmd, sizeof(cmd), "SYS:Tools/TextEdit \"%s\"", OW_FILE);
-    } else
-        snprintf(cmd, sizeof(cmd), "C:Ed \"%s\"", OW_FILE);
-    {
-        BPTR in = Open((STRPTR)"NIL:", MODE_OLDFILE), out = Open((STRPTR)"NIL:", MODE_NEWFILE);
-        if (SystemTags((STRPTR)cmd, SYS_Input, (ULONG)in, SYS_Output, (ULONG)out,
-                       SYS_Asynch, TRUE, NP_StackSize, 32768, TAG_DONE) == -1) {
-            if (in) Close(in);
-            if (out) Close(out);
-            gui_message("Zorro", "Could not start an editor for\nENVARC:Zorro/OpenWith.");
-        }
-    }
+    text_edit(OW_FILE);
 }

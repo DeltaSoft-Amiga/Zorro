@@ -118,8 +118,9 @@ enum {
     DM_ABOUT, DM_QUIT, DM_FORMAT, DM_EMPTYTRASH, DM_SHELL,
     DM_WALLPAPER, DM_SETWALL,
     DM_BYNAME, DM_BYTYPE, DM_BYDATE, DM_BYSIZE,     /* Clean Up By */
-    DM_NETWORK, DM_NEWVERSION,
-    DM_APPBASE = 1000           /* + index in toolserial[]: a Tools menu item */
+    DM_NETWORK, DM_NEWVERSION, DM_EDITPROGRAMS,
+    DM_APPBASE = 1000,          /* + index in toolserial[]: a Tools menu item */
+    DM_PROGBASE = 2000          /* + line of the Programs menu (programs.c) */
 };
 
 #define MAX_TOOLS 48
@@ -136,6 +137,7 @@ static struct NewMenu dnewmenu[] = {
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Change Wallpaper...",  0, 0, 0, (APTR)DM_WALLPAPER },
     {  NM_ITEM, (STRPTR)"Network...",           0, 0, 0, (APTR)DM_NETWORK },
+    {  NM_ITEM, (STRPTR)"Edit Programs Menu...", 0, 0, 0, (APTR)DM_EDITPROGRAMS },
     {  NM_ITEM, (STRPTR)"Check for New Version...", 0, 0, 0, (APTR)DM_NEWVERSION },
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"About Zorro...",       0, 0, 0, (APTR)DM_ABOUT },
@@ -194,6 +196,7 @@ static void build_menus(void)
     dmenus = NULL;
     dmenus_gen++;
     if (dynmenu) FreeVec(dynmenu);
+    lines += programs_load() + 1;
     wbp_lock();
     for (a = wbp_first(); a; a = wbp_next(a))
         if (a->type == ZAPP_MENU) {
@@ -208,6 +211,7 @@ static void build_menus(void)
     txt = (char *)(nm + lines);
     end = txt + bytes;
     CopyMem(dnewmenu, nm, sizeof(struct NewMenu) * N_DNEWMENU);
+    n += programs_menu(nm + n, DM_PROGBASE);
     for (a = wbp_first(); a; a = wbp_next(a)) {
         ZApp *b;
         if (a->type != ZAPP_MENU || a->usekey || nt >= MAX_TOOLS || n >= lines - 1 || txt > end)
@@ -884,7 +888,7 @@ static void open_icon(DIcon *d)
         gui_show(d->path);
         return;
     }
-    if (!OpenWorkbenchObjectA((STRPTR)d->path, NULL)) {
+    if (!wb_open(d->path, NULL)) {
         char msg[ZPATH_MAX + 64];
         snprintf(msg, sizeof(msg), "Workbench could not open\n\"%s\".", d->label);
         gui_message("Zorro", msg);
@@ -1273,6 +1277,10 @@ static BOOL menu_pick(ULONG id)
         wbp_send(toolserial[id - DM_APPBASE], 0, n, v, 0, 0);
         return TRUE;
     }
+    if (id >= DM_PROGBASE && id < DM_PROGBASE + PROGRAMS_MAX) {
+        programs_run(id - DM_PROGBASE);
+        return TRUE;
+    }
     switch (id) {
     case DM_OPEN:     open_selected(); break;
     case DM_INFO:
@@ -1332,6 +1340,7 @@ static BOOL menu_pick(ULONG id)
     case DM_EXECUTE:  execute_command(); break;
     case DM_WALLPAPER: wallpaper_pick(zdesk); break;
     case DM_NETWORK:  tool_run("ZorroNet", NULL); break;
+    case DM_EDITPROGRAMS: programs_edit(); break;
     case DM_NEWVERSION: tool_run("ZorroUpdate", NULL); break;
     case DM_SETWALL:
         for (i = 0; i < nic; i++)
@@ -1649,7 +1658,7 @@ static BOOL drop(WORD x, WORD y)
                 tags[i * 2 + 1].ti_Data = (ULONG)path_file(v[i]);
             }
             tags[n * 2].ti_Tag = TAG_DONE;
-            OpenWorkbenchObjectA((STRPTR)d->path, tags);
+            wb_open(d->path, tags);
             for (i = 0; i < n; i++)
                 if (locks[i]) UnLock(locks[i]);
             return TRUE;
@@ -1956,7 +1965,7 @@ BOOL desktop_open(void)
         WA_Activate, TRUE,
         WA_ScreenTitle, (ULONG)"Zorro " ZORRO_VERSION " Desktop",
         WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_RAWKEY | IDCMP_MENUPICK |
-                  IDCMP_REFRESHWINDOW | IDCMP_DISKINSERTED | IDCMP_DISKREMOVED,
+                  IDCMP_REFRESHWINDOW | IDCMP_DISKINSERTED | IDCMP_DISKREMOVED | IDCMP_ACTIVEWINDOW,
         TAG_DONE);
     if (!zdesk)
         return FALSE;
@@ -2132,6 +2141,10 @@ BOOL desktop_handle(void)
         case IDCMP_DISKINSERTED:
         case IDCMP_DISKREMOVED:
             reload(TRUE);
+            break;
+        case IDCMP_ACTIVEWINDOW:        /* back from the editor, perhaps */
+            if (programs_changed())
+                dmenus_stale = TRUE;    /* desktop_tick */
             break;
         }
     }

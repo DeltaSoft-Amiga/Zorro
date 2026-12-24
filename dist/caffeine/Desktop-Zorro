@@ -1,0 +1,24 @@
+.KEY quiet/S
+.BRA {
+.KET }
+; Desktop-Zorro - Zorro is the desktop of CaffeineOS from the next start on
+FailAt 21
+If NOT EXISTS ENVARC:Zorro/Desktop-before
+  If "$WBENV" EQ "workbench"
+    Echo >ENVARC:Zorro/Desktop-before workbench NOLINE
+  Else
+    Echo >ENVARC:Zorro/Desktop-before dopus NOLINE
+  EndIf
+EndIf
+SetEnv SAVE WBENV workbench
+; as S:WorkbenchEnv does: Magellan shows a picture of its own
+If NOT EXISTS ENVARC:Sys/wbpattern.prefs
+  If EXISTS ENVARC:Sys/wbpattern.prefs-
+    Copy ENVARC:Sys/wbpattern.prefs- ENVARC:Sys/wbpattern.prefs CLONE QUIET
+  EndIf
+EndIf
+Copy SYS:Utilities/Zorro-CaffeineOS/Startup SYS:WBStartup/Zorro CLONE QUIET
+Copy SYS:Utilities/Zorro-CaffeineOS/Startup.info SYS:WBStartup/Zorro.info CLONE QUIET
+If "{quiet}" EQ ""
+  RequestChoice >NIL: "Zorro" "Zorro is the desktop after the next restart." "OK"
+EndIf

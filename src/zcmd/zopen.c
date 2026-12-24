@@ -19,8 +19,24 @@ static BOOL wb_open(const char *path)
     BOOL ok = FALSE;
     if (!WorkbenchBase)
         WorkbenchBase = OpenLibrary((STRPTR)"workbench.library", 44);
-    if (WorkbenchBase)
-        ok = OpenWorkbenchObject((STRPTR)path, TAG_DONE);
+    if (WorkbenchBase) {
+        /* from its drawer and by its bare name, as Workbench does (wb_open in util.c) */
+        static char up[ZC_PATH];
+        STRPTR name = FilePart((STRPTR)path);
+        BPTR dir = 0, old;
+        if (*name && name != (STRPTR)path) {
+            snprintf(up, sizeof(up), "%s", path);
+            *PathPart((STRPTR)up) = 0;
+            dir = Lock((STRPTR)up, SHARED_LOCK);
+        }
+        if (dir) {
+            old = CurrentDir(dir);
+            ok = OpenWorkbenchObject(name, TAG_DONE);
+            UnLock(CurrentDir(old));
+        }
+        if (!ok)
+            ok = OpenWorkbenchObject((STRPTR)path, TAG_DONE);
+    }
     return ok;
 }
 
@@ -57,6 +73,17 @@ static LONG open_dir(const char *path, BOOL newtab)
     return rc;
 }
 
+/* an icon with no file of its name (games often have that) */
+static BOOL icon_only(const char *name, char *path)
+{
+    static char info[ZC_PATH + 8];
+    snprintf(info, sizeof(info), "%s.info", name);
+    if (!full_path(info, path, ZC_PATH) || strlen(path) < 6)
+        return FALSE;
+    path[strlen(path) - 5] = 0;
+    return TRUE;
+}
+
 int main(void)
 {
     static char path[ZC_PATH];
@@ -74,7 +101,7 @@ int main(void)
     for (; *files; files++) {
         static int dirs;                /* the second folder on: a tab of its own */
         LONG r;
-        if (!full_path((char *)*files, path, sizeof(path))) {
+        if (!full_path((char *)*files, path, sizeof(path)) && !icon_only((char *)*files, path)) {
             say_err("zopen", "not found:", (char *)*files);
             rc = RETURN_ERROR;
             continue;
