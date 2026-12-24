@@ -69,7 +69,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VERSION "0.92"
+#define VERSION "0.93"
 #ifdef ZDEBUG
 static void tr(const char *m)
 {

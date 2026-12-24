@@ -13,10 +13,19 @@ THEMES="Adwaita Mint-Y Papirus"
 SIZE=48
 
 make clean >/dev/null && make >/dev/null
-mkdir -p build/themes release
+mkdir -p release
+# the converted themes and their licences are kept in TD: another computer
+# needs only that folder, not the Linux themes
+TD=${THEMES_SRC:-$HOME/Amiga/third_party/themes}
+mkdir -p $TD
 for t in $THEMES; do
-    [ -f build/themes/$t-$SIZE.ztb ] || $PY -I tools/mktheme.py $t $SIZE build/themes/$t-$SIZE.ztb >/dev/null
-    [ -f build/themes/$t-16.ztb ] || $PY -I tools/mktheme.py $t 16 build/themes/$t-16.ztb >/dev/null
+    [ -f $TD/$t-$SIZE.ztb ] || $PY -I tools/mktheme.py $t $SIZE $TD/$t-$SIZE.ztb >/dev/null
+    [ -f $TD/$t-16.ztb ] || $PY -I tools/mktheme.py $t 16 $TD/$t-16.ztb >/dev/null
+    [ -f $TD/$t.license ] || {
+        pkg=$(dpkg -S /usr/share/icons/$t/index.theme | cut -d: -f1)
+        { echo "The $t icon theme, converted for Zorro (${SIZE}x${SIZE} and 16x16, 256 colours) from"
+          echo "the Linux package $pkg. Its licence:"; echo
+          cat /usr/share/doc/$pkg/copyright; } > $TD/$t.license; }
 done
 
 P=$W/pkg/Zorro-$V
@@ -34,9 +43,9 @@ mkdir -p $P/Licences
 { echo "Zorro.smb contains libsmb2 7.0.0 (https://github.com/sahlberg/libsmb2) for SMB,"
   echo "under the GNU Lesser General Public License 2.1 below. Zorro changes two"
   echo "things in it: guest logins are not signed, and the date of a file can be"
-  echo "set; the changes are guest-nosign.patch and write-time.patch in"
+  echo "set; the changes are guest-nosign, guest-tree and write-time.patch in"
   echo "third_party/libsmb2 of Zorro's source:"; echo
-  cat third_party/libsmb2/guest-nosign.patch third_party/libsmb2/write-time.patch; echo
+  cat third_party/libsmb2/guest-nosign.patch third_party/libsmb2/guest-tree.patch third_party/libsmb2/write-time.patch; echo
   cat ${LIBSMB2_SRC:-$HOME/Amiga/third_party/libsmb2-7.0.0}/LICENCE-LGPL-2.1.txt; } > $P/Licences/libsmb2.txt
 # Extras: the software of others that Zorro uses and may be passed on. The
 # archives are as they were on Aminet (util/libs/AmiSSL-v5-OS3.lha and
@@ -65,11 +74,8 @@ done
 cp tools/amiga/zmktheme $W/zmktheme
 cmds=""
 for t in $THEMES; do
-    cp build/themes/$t-$SIZE.ztb build/themes/$t-16.ztb $W/pkg/
-    pkg=$(dpkg -S /usr/share/icons/$t/index.theme | cut -d: -f1)
-    { echo "The $t icon theme, converted for Zorro (${SIZE}x${SIZE} and 16x16, 256 colours) from"
-      echo "the Linux package $pkg. Its licence:"; echo
-      cat /usr/share/doc/$pkg/copyright; } > $P/Themes/$t.license
+    cp $TD/$t-$SIZE.ztb $TD/$t-16.ztb $W/pkg/
+    cp $TD/$t.license $P/Themes/$t.license
     cmds="$cmds|Work:zmktheme Work:pkg/$t-$SIZE.ztb Work:pkg/Zorro-$V/Themes/$t|Work:zmktheme Work:pkg/$t-16.ztb Work:pkg/Zorro-$V/Themes/$t/16"
 done
 IFS='|'
@@ -79,5 +85,10 @@ AMIRUN_TIMEOUT=300 $AMIRUN $cmds 'Delete >NIL: Work:pkg/#?.ztb' 'CD Work:pkg' \
     "Delete >NIL: Zorro-$V/Extras ALL" "Delete >NIL: Zorro-$V/Licences/AmiSSL.txt Zorro-$V/Licences/Zip.txt" \
     "C:LhA -r -a -q a Work:Zorro-$V-small.lha Zorro-$V" "C:LhA -q t Work:Zorro-$V-small.lha"
 unset IFS
+# every icon of the themes must be there: 27 of each size
+for f in Zorro-$V.lha Zorro-$V-small.lha; do
+    n=$(lha lq $W/$f | grep -c 'Themes/.*\.info')
+    [ "$n" = 162 ] || { echo "$f has $n theme icons, not 162: run it again" >&2; exit 1; }
+done
 cp $W/Zorro-$V.lha $W/Zorro-$V-small.lha release/       # small: without Extras
 ls -l release/Zorro-$V*.lha
