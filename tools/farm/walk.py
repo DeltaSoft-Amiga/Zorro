@@ -93,7 +93,7 @@ def walk(state, it):
 if __name__ == "__main__":
     a = Amiga("w0", 0); a.reset(); a.start(); sample(a); fresh(a); front(a); ms = a.menus(); a.stop()
     items = [m for m in ms if m["t"] != "(image)" and "E" in m["f"] and not (m["s"] < 0 and any(n["s"] >= 0 and (n["m"], n["i"]) == (m["m"], m["i"]) for n in ms))]
-    print(len(items), "items"); assert ms[0]["menu"] == "Project"
+    print(len(items), "items"); assert ms[0]["menu"] == "Project"; json.dump(items, open(FARM + "/items.json", "w"))
     st = sys.argv[1].split(",") if len(sys.argv) > 1 else list(STATES)
     t = time.time()
     res = run([walk(s, i) for s in st for i in items], sample, n=int(sys.argv[2]) if len(sys.argv) > 2 else 16)

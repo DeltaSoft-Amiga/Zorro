@@ -529,6 +529,8 @@ Next version
   - Compress to .lha with a link among the files packed only the first ones;
     the link is left out now, and you are told
   - files let go on the Trashcan are moved there; they were copied
+  - SMB: with a user name the server does not know, Samba lets you in as a
+    guest; Zorro kept asking for the password instead
   - the first window opens in the middle of the screen, and New Window next
     to the old one, not right over it
   - Extract Here on a file that is no archive leaves no empty folder; Open
