@@ -358,6 +358,8 @@ BOOL   deps_have(int d);
 BOOL   deps_need(int d);        /* FALSE: missing, and the user was told */
 void   deps_missing(int d);
 void   deps_report(void);
+void   tool_run(const char *prog, const char *args);  /* ZorroNet, ZorroUpdate */
+void   update_check(void);     /* the weekly one */
 
 /* dnd.c */
 BOOL   dnd_init(void);

@@ -33,7 +33,8 @@ rm -rf $W/pkg && mkdir -p $P/Themes
 cp dist/Zorro.info $P/ZorroMeter.info
 cp dist/Zorro.info $P/ZorroNet.info
 cp dist/Zorro.info $P/ZorroTheme.info
-cp Zorro Zorro.sftp Zorro.smb ZorroMeter ZorroNet ZorroTheme dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zorro \
+cp dist/Zorro.info $P/ZorroUpdate.info
+cp Zorro Zorro.sftp Zorro.smb ZorroMeter ZorroNet ZorroTheme ZorroUpdate dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zorro \
    dist/Install-Zorro.info dist/Zorro-Startup.info $P/
 mkdir -p $P/C && cp C/* $P/C/          # the z-commands
 # the libraries in Zorro.sftp and Zorro.smb, and their licences

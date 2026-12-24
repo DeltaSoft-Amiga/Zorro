@@ -19,7 +19,7 @@ def fresh(a, *rx, args="RAM:z", view=()):
     quit_zorro(a)
     a.do("Delete >NIL: RAM:z ALL FORCE QUIET", "Delete >NIL: ENV:Zorro/#? QUIET", "Copy >NIL: Work:smp RAM:z ALL CLONE",
          "Echo >ENVARC:Zorro/Zorro.prefs IconTheme=", "MakeLink >NIL: RAM:z/link RAM:z/readme.txt SOFT",
-         "Run >NIL: <NIL: SYS:Utilities/Zorro DESKTOP", "Wait 3", "Run >NIL: <NIL: SYS:Utilities/Zorro " + args, "Wait 1", t=60)
+         "Run >NIL: <NIL: SYS:Utilities/Zorro DESKTOP", "Wait %d" % (7 if REAL else 3), "Run >NIL: <NIL: SYS:Utilities/Zorro " + args, "Wait 1", t=60)
     for _ in range(60):
         if zwin(a): break
         time.sleep(.2)
@@ -91,7 +91,7 @@ def walk(state, it):
     return ("%s|%d.%d.%d|%s" % (state, it["m"], it["i"], it["s"], it["t"].split("  ")[0]), fn)
 
 if __name__ == "__main__":
-    a = Amiga("w0", 0); a.reset(); a.start(); sample(a); fresh(a); front(a); ms = a.menus(); a.stop()
+    a = Amiga("w0", 0); a.reset(); a.start(300); a.watch(); sample(a); fresh(a); front(a); ms = a.menus(); a.stop()
     items = [m for m in ms if m["t"] != "(image)" and "E" in m["f"] and not (m["s"] < 0 and any(n["s"] >= 0 and (n["m"], n["i"]) == (m["m"], m["i"]) for n in ms))]
     print(len(items), "items"); assert ms[0]["menu"] == "Project"; json.dump(items, open(FARM + "/items.json", "w"))
     st = sys.argv[1].split(",") if len(sys.argv) > 1 else list(STATES)

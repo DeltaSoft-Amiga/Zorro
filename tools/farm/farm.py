@@ -24,6 +24,24 @@ CONF = dict(cpu="68040", chip_memory=2048, fast_memory=8192, motherboard_ram=655
             jit_compiler=1, jit_memory="indirect",
             kickstart_file=H + "/FS-UAE/kickstart/amiga-os-310-a4000.rom")
 
+# FARM_68020=1: an A1200 as sold, with a 68020 at 14 MHz and 64 MB of fast RAM: every chip at its real
+# speed, its own screen, AmigaOS 3.2 with a TCP/IP stack and AmiSSL (mkbase68.sh). No MMU: no watchers
+REAL = os.environ.get("FARM_68020")
+if REAL:
+    BASE = H + "/Amiga/base68"
+    CONF = dict(amiga_model="A1200", cpu="68020", chip_memory=1024, zorro_iii_memory=65536, accuracy=1,
+                uae_cpu_speed="real", uae_cycle_exact="true", uae_cpu_24bit_addressing="false", jit_compiler=0,
+                network_card="a2065", floppy_drive_speed=100,
+                kickstart_file=H + "/FS-UAE/kickstart/Kickstart v3.1 rev 40.68 (1993)(Commodore)(A1200).rom")
+
+
+SW, SH = (640, 256) if REAL else (1280, 720)        # the screen
+if REAL:        # what takes a second there needs two here
+    class _Slow:
+        def __getattr__(self, n): return getattr(_time, n)
+        def sleep(self, s): _time.sleep(s * 2.2 if .25 < s < 10 else s)
+    _time = time; time = _Slow()
+
 
 ALL = []        # the machines of this run: none is left behind when it is stopped
 
@@ -71,6 +89,7 @@ class Amiga:
 
     def mmu(self):
         """a machine that watches every access to memory (MuForce, MuGuardianAngel)"""
+        if REAL: return
         mu = H + "/Amiga/third_party/mu/"
         self.conf.update(jit_compiler=0, uae_mmu_model="68040")
         for f in ("mmu", "68040", "680x0", "disassembler"):
@@ -84,6 +103,7 @@ class Amiga:
             if "Workbench" in self.do("Status"): break
             time.sleep(.5)
         time.sleep(3)
+        if REAL: return
         self.do("Run >NIL: <NIL: C:SegTracker", "Run >NIL: <NIL: C:MuForce STACKLINES=24 FILE=Work:mf.log", "Wait 2",
                 "Run >NIL: <NIL: C:MuGuardianAngel TOMUFORCE SHOWHUNK NAMETAG", "Wait 2")
 
@@ -192,7 +212,7 @@ class Amiga:
         return "\n".join(out)
 
     def install(self):
-        for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "ZorroNet", "ZorroMeter", "ZorroTheme"):
+        for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate"):
             shutil.copy(ZORRO + "/" + f, self.sys + "/Utilities/" + f)
         for f in os.listdir(ZORRO + "/C"):
             shutil.copy(ZORRO + "/C/" + f, self.sys + "/C/" + f)
@@ -212,7 +232,7 @@ class Amiga:
             time.sleep(1)
         env = dict(os.environ, DISPLAY=self.disp, LP_NUM_THREADS="1", LD_PRELOAD=H + "/.local/lib/fsuae-netfix.so")
         env.pop("WAYLAND_DISPLAY", None)
-        self.p = subprocess.Popen(["/usr/bin/fs-uae", cfg], env=env, stdout=open(self.dir + "/log", "w"),
+        self.p = subprocess.Popen((["gdb", "-batch", "-ex", "handle SIGUSR1 SIGUSR2 SIGPIPE nostop noprint", "-ex", "run", "-ex", "bt 30", "--args"] if os.environ.get("FARM_GDB") else []) + ["/usr/bin/fs-uae", cfg], env=env, stdout=open(self.dir + "/log", "w"),
                                   stderr=subprocess.STDOUT, start_new_session=True)
         self.d = display.Display(self.disp)
         t = time.time() + wait
@@ -346,7 +366,7 @@ def run(tests, setup, n=16, **conf):
                 try:
                     for go in range(4):
                         if up: break
-                        try: a.reset(); a.mmu(); a.start(90); a.watch(); setup(a); up = True
+                        try: a.reset(); a.mmu(); a.start(300 if REAL else 90); a.watch(); setup(a); up = True
                         except Dead as e: print("start again:", str(e)[:60])
                     n0 = len(a.hits())
                     a.trace = []

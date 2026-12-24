@@ -161,6 +161,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Reopen Windows at Start", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_SESSION },
     {  NM_ITEM, (STRPTR)"Manual...  Help",    0, 0, 0, (APTR)CMD_HELP },
     {  NM_ITEM, (STRPTR)"Requirements...",    0, 0, 0, (APTR)CMD_REQS },
+    {  NM_ITEM, (STRPTR)"Check for New Version...", 0, 0, 0, (APTR)CMD_NEWVERSION },
     {  NM_ITEM, (STRPTR)"About Zorro...",    0, 0, 0, (APTR)CMD_ABOUT },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Quit",             (STRPTR)"Q", 0, 0, (APTR)CMD_QUIT },
@@ -1912,6 +1913,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_INFO:       show_info(p); break;
     case CMD_HELP:       show_help(); break;
     case CMD_REQS:       deps_report(); break;
+    case CMD_NEWVERSION: tool_run("ZorroUpdate", NULL); break;
     case CMD_BOOKMARK:   add_bookmark(p->virt ? "" : p->path); break;
     case CMD_RENAME:     fileops_rename(p); break;
     case CMD_MKDIR:      fileops_mkdir(p); break;

@@ -347,6 +347,7 @@ int main(void)
         rc = 20;
         goto out;
     }
+    update_check();
     DBG("loop");
     busy = TRUE;
 
