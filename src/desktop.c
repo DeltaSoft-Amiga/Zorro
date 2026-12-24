@@ -1620,6 +1620,18 @@ static LONG hit_unselected(WORD x, WORD y)
     return -1;
 }
 
+/* into a disk or drawer of the desktop. What goes to a trashcan is thrown
+ * away: a copy of it there would help nobody */
+static void to_folder(const char **v, ULONG n, DIcon *d, BOOL move, BOOL canmove)
+{
+    BOOL trash = is_trash(d);
+    if (trash && !canmove) {
+        gui_flash("These cannot be moved to the Trashcan");
+        return;
+    }
+    fileops_transfer(v, n, d->path, canmove && (move || trash));
+}
+
 /* icons let go at x,y: TRUE if something took them (they stay put) */
 static BOOL drop(WORD x, WORD y)
 {
@@ -1639,7 +1651,7 @@ static BOOL drop(WORD x, WORD y)
         }
         if (d->vol || d->kind == KIND_DIR || d->kind == KIND_LINKDIR) {
             if ((n = selected_paths(v, 64, TRUE)))
-                fileops_transfer(v, n, d->path, FALSE);
+                to_folder(v, n, d, FALSE, TRUE);
             return TRUE;
         }
         if (d->kind == KIND_EXEC) {
@@ -1698,7 +1710,7 @@ static BOOL drop(WORD x, WORD y)
 }
 
 /* files dragged out of a file manager window, let go at screen sx,sy */
-void desktop_drop(const char **v, ULONG n, WORD sx, WORD sy, BOOL move)
+void desktop_drop(const char **v, ULONG n, WORD sx, WORD sy, BOOL move, BOOL canmove)
 {
     LONG t;
     if (!zdesk || !n)
@@ -1713,7 +1725,7 @@ void desktop_drop(const char **v, ULONG n, WORD sx, WORD sy, BOOL move)
         if (d->app)
             wbp_send(d->app, AMCLASSICON_Open, n, v, sx - zdesk->LeftEdge, sy - zdesk->TopEdge);
         else if (d->vol || d->kind == KIND_DIR || d->kind == KIND_LINKDIR)
-            fileops_transfer(v, n, d->path, move);
+            to_folder(v, n, d, move, canmove);
     }
 }
 
