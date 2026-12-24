@@ -29,6 +29,7 @@ def rows(name, part, of):
         for y in ys:
             if time.time() > end: return "%d clicks, time up at row %d of %d" % (clicks, ys.index(y), len(ys))
             for x in range(w["x"] + 6, w["x"] + w["w"] - 4, dx if y - w["y"] < 40 or not big else 61):
+                if time.time() > end: break
                 h0 = len(a.hits())
                 a.click(x, y); clicks += 1; a.do("@wait 6")
                 now = [v for v in a.wins() if "B" not in v["f"] and v["w"] > 100]

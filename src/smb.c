@@ -104,7 +104,8 @@ static void set_err(ZSmb *z, const char *what)
     snprintf(z->err, sizeof(z->err), "%s%s%s", what, e && *e ? ": " : "", e ? e : "");
     /* the socket went away: everything after this fails too */
     if (e && (strstr(e, "socket") || strstr(e, "Socket") || strstr(e, "timed out") ||
-              strstr(e, "Timeout") || strstr(e, "closed")))
+              strstr(e, "Timeout") || strstr(e, "closed") || strstr(e, "SHUTDOWN") ||
+              strstr(e, "smb2_service") || strstr(e, "Poll failed") || strstr(e, "IO_TIMEOUT")))
         z->lost = TRUE;
 }
 

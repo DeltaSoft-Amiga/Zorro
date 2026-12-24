@@ -51,6 +51,7 @@ def close_extra(a):
         if "A" not in w["f"]: a.click(w["x"] + w["w"] // 2, w["y"] + 4)
         n = len(e)
         a.key("ESC"); time.sleep(.6)
+        if os.environ.get("FARM_CAF") and len(extra(a)) >= n: a.do("@key 35 40"); time.sleep(.6)       # AmigaOS 3.9: left Amiga+B
         if len(extra(a)) >= n:
             left.append(w["t"] or "(%dx%d)" % (w["w"], w["h"]))
             if "C" in w["f"]: a.click(w["x"] + 8, w["y"] + 5); time.sleep(.6)

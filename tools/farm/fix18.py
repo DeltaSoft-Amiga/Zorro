@@ -21,7 +21,7 @@ def behind(cmd, title, prep=()):
         for x, y in ((main["x"] + 60, main["y"] + main["h"] - 5), (main["x"] + main["w"] // 2, main["y"] + 4)):
             if not (q[0]["x"] <= x < q[0]["x"] + q[0]["w"] and q[0]["y"] <= y < q[0]["y"] + q[0]["h"]): break
         a.click(x, y); a.do("@front " + main["t"], "@wait 30"); a.click(x, y); a.do("Wait 1"); w = [w for w in a.wins() if w["t"]][0]
-        a.key("ESC"); a.do("Wait 1"); left = [t for t in tops(a) if t.startswith(title)]
+        a.shot(OUT + "/f18-behind-%s.png" % title[-7:].strip().lower()); a.key("ESC"); a.do("Wait 1"); a.shot(OUT + "/f18-after-%s.png" % title[-7:].strip().lower()); left = [t for t in tops(a) if t.startswith(title)]
         return "in front: %s, active %s; after Esc left %s; %s" % (w["t"], "A" in w["f"], left, quit_zorro(a) or "quits")
     return f
 def lone(a):
@@ -68,7 +68,20 @@ def search(a):
         o.append("%s %s" % (how, "ok" if got == want else "WRONG %s | %s" % (got, r[-300:])))
     a.rx("SEARCH needle Work:find", "WAIT"); a.shot(OUT + "/f18-search.png")
     return "; ".join(o)
-CASES = {"search": search, "about": about, "module": module, "connect": behind("CMD CONNECT", "Zorro - Connect"), "themes": behind("CMD THEMES", "Zorro - Icon Themes"), "rename": behind("CMD RENAME", "Zorro - Rename", ("CMD SELALL",)),
+def closes(a):
+    """a message goes away: by its button, by Esc (3.2), by Amiga+B and Amiga+V"""
+    fresh(a, "SELECT readme.txt"); front(a); o = []
+    for how in ("click", "esc", "amiga-b", "amiga-v"):
+        a.do("Run >NIL: <NIL: rx \"address ZORRO; 'CMD ABOUT'\"", "Wait 2"); w = [w for w in a.wins() if w["t"] == "About Zorro"]
+        if not w: o.append(how + " no window"); continue
+        w = w[0]
+        if how == "click": a.click(w["x"] + w["w"] // 2, w["y"] + w["h"] - 18)
+        elif how == "esc": a.key("ESC")
+        else: a.do("@key %s 40" % {"amiga-b": "35", "amiga-v": "34"}[how])
+        a.do("Wait 1"); n = [w for w in a.wins() if w["t"] == "About Zorro"]; o.append(how + (" STAYS" if n else " ok"))
+        if n: a.click(w["x"] + w["w"] // 2, w["y"] + w["h"] - 18); a.do("Wait 1")
+    return ", ".join(o)
+CASES = {"closes": closes, "search": search, "about": about, "module": module, "connect": behind("CMD CONNECT", "Zorro - Connect"), "themes": behind("CMD THEMES", "Zorro - Icon Themes"), "rename": behind("CMD RENAME", "Zorro - Rename", ("CMD SELALL",)),
          "palette": behind("CMD PALETTE", "Zorro - "), "compare": behind("CMD COMPARE", "Zorro - Compare", ("CMD SPLITV", "GO RAM:z 0", "GO Work:smp 1")), "delete": behind("CMD DELETE", "Zorro", ("SELECT readme.txt",)),
          "lone": lone, "programs": programs, "backdrop": backdrop}
 if __name__ == "__main__":
