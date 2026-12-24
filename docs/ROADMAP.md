@@ -20,7 +20,7 @@
    - Στόχος: PiStorm με Emu68 σε Pi 3 και Pi 4. Wi-Fi μέσω `wifipi.device` (μόνο WPA2 CCMP-AES), LAN μέσω `genet.device` (μόνο στο Pi 4).
    - Ανεξάρτητο από το TCP/IP stack (Roadshow, AmiTCP, Miami κ.ά.): τα βασικά από το `bsdsocket.library`, τα επιπλέον (κίνηση, interfaces) όπου τα δίνει το stack, και Connect/Disconnect με εντολές που ρυθμίζονται ανά stack.
 
-## ✅ ZorroUpdate (24.12.2026, βγαίνει με την επόμενη έκδοση)
+## ✅ ZorroUpdate (24.12.2026, έκδοση 1.6)
 
 Ενημέρωση του Zorro από τα GitHub releases του `DeltaSoft-Amiga/Zorro`. Το σχέδιο, όπως έγινε (src/update, δοκιμές tools/farm/upd.py):
 
@@ -30,7 +30,7 @@
 - Δεν πειράζει ρυθμίσεις, bookmarks και θέματα.
 - Λύθηκαν: HTTPS με AmiSSL (και σωστή ώρα για τα πιστοποιητικά)· αποσυμπίεση του `.lha` όταν λείπει το LhA, που δεν μπαίνει στο πακέτο· ασφαλής επαναφορά αν κλείσει η Amiga στη μέση της αλλαγής.
 
-## ✅ Zorro στο CaffeineOS (25.12.2026, βγαίνει με την επόμενη έκδοση)
+## ✅ Zorro στο CaffeineOS (25.12.2026, έκδοση 1.7)
 
 Εγκατάσταση με `Install-on-CaffeineOS`, μενού Programs, επιστροφή στο Magellan. Μένει: δοκιμή σε πραγματικό PiStorm.
 

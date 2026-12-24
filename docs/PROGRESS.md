@@ -485,7 +485,7 @@
 - Τα κλικ σε κάθε σημείο δεν καλύπτουν όλο το παράθυρο στην 68020 (όριο χρόνου)
 - Δεν δοκιμάστηκε: πραγματική Amiga
 
-## 25/12/2026 – Το Zorro ως επιφάνεια του CaffeineOS
+## 25/12/2026 – Το Zorro ως επιφάνεια του CaffeineOS, έκδοση 1.7
 Ζητήθηκε: το Zorro στη θέση του Directory Opus Magellan, με τα προγράμματα, τα παιχνίδια, τα demos και τα εργαλεία PiStorm του CaffeineOS όπως είναι.
 - Το CaffeineOS (9317) είναι AmigaOS 3.9 με δική του ROM (intuition 41.0, workbench 45.132, classes 45). Ο έλεγχος έκδοσης δέχεται τώρα και workbench.library 45
 - Διακόπτης επιφάνειας του ίδιου του CaffeineOS: ENVARC:WBENV = dopus ή workbench. `Install-on-CaffeineOS` τον αλλάζει, `Desktop-Magellan` τον επιστρέφει. Κανένα δικό του αρχείο δεν αλλάζει ή σβήνεται
