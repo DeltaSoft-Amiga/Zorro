@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.52 (24.12.2026)
+@$VER: Zorro.guide 1.6 (24.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.52@{ub}
+                    @{b}Zorro 1.6@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -550,11 +550,11 @@ The package must have the size and the checksum (SHA-256) that GitHub gives for 
 @node History "History"
 @{b}History@{ub}
 
-Next version
+1.6 (24.12.2026)
   - ZorroUpdate: looks for a new version of Zorro, installs it, and goes
     back to the old one if you want (Project > Check for New Version...)
   - ARexx: JOB says if files are being copied, NEWVERSION opens ZorroUpdate
-  - faster on a real 68020: unpacking .lha archives (2.5 times as fast),
+  - faster on a slow Amiga (68020): unpacking .lha archives (2.5 times as fast),
     copying many small files, searching inside big files
   - a file dragged or copied out of an archive takes its icon along
   - a click on the toolbar while the panes were being laid out anew (after
