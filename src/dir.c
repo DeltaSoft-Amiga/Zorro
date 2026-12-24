@@ -283,6 +283,32 @@ static void match_icons(ZListing *l)
     }
 }
 
+/* a soft link says nothing about what it leads to: a file (or nothing at
+ * all) is not to be opened as a folder */
+static void follow_link(BPTR dir, struct ExAllData *ed)
+{
+    struct Process *me = (struct Process *)FindTask(NULL);
+    struct FileInfoBlock *fib = AllocDosObject(DOS_FIB, NULL);
+    APTR win = me->pr_WindowPtr;
+    BPTR old = CurrentDir(dir), l;
+    me->pr_WindowPtr = (APTR)-1;                /* no "please insert volume" */
+    if (!(l = Lock(ed->ed_Name, SHARED_LOCK))) {
+        ed->ed_Type = ST_LINKFILE;
+        ed->ed_Size = 0;
+    } else {
+        if (fib && Examine(l, fib) && fib->fib_DirEntryType < 0) {
+            ed->ed_Type = ST_LINKFILE;
+            ed->ed_Size = fib->fib_Size;
+            ed->ed_Prot = fib->fib_Protection;
+        }
+        UnLock(l);
+    }
+    me->pr_WindowPtr = win;
+    CurrentDir(old);
+    if (fib)
+        FreeDosObject(DOS_FIB, fib);
+}
+
 LONG listing_read(ZListing *l, const char *path)
 {
     struct ExAllControl *eac;
@@ -320,10 +346,13 @@ LONG listing_read(ZListing *l, const char *path)
         for (ed = buf; ed; ed = ed->ed_Next) {
             /* the entry and its texts in one piece: faster, and smaller */
             char sz[24], dt[32], *s;
-            BOOL isdir = ed->ed_Type > 0;
+            BOOL isdir;
             ULONG nl = strlen((char *)ed->ed_Name) + 1, sl = 0, dl, cl = 0;
             struct DateStamp ds;
             ZEntry *e;
+            if (ed->ed_Type == ST_SOFTLINK)
+                follow_link(lock, ed);
+            isdir = ed->ed_Type > 0;
             ds.ds_Days = ed->ed_Days;
             ds.ds_Minute = ed->ed_Mins;
             ds.ds_Tick = ed->ed_Ticks;

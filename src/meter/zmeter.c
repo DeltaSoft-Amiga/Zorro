@@ -53,6 +53,7 @@
 #include <proto/wb.h>
 #include <libraries/gadtools.h>
 #include <proto/gadtools.h>
+#include "../visinfo.h"
 #include <clib/alib_protos.h>
 #include <libraries/bsdsocket.h>
 #include <proto/bsdsocket.h>
@@ -2323,7 +2324,7 @@ static void draw(void)
 /* the window                                                          */
 
 /* the menu, made with plain Intuition structures: GadTools'
- * GetVisualInfo() was seen to hang here while the Zorro desktop runs */
+ * GetVisualInfo() was seen to hang here (why: visinfo.h) */
 #define NITEMS 13
 enum { MI_BARS, MI_GAUGES, MI_GRAPHS, MI_RINGS, MI_AUTOHIDE, MI_SETTINGS, MI_ALERTS, MI_NEWW, MI_REMW,
        MI_ONLINE, MI_OFFLINE, MI_ABOUT, MI_QUIT };
@@ -2740,7 +2741,7 @@ static void s_labels(void)
     NewList(&slist);
     for (k = 0; k < NIT; k++) {
         int it = order[k];
-        snprintf(snames[k], sizeof(snames[k]), "%s %s (%s)", shown[it] ? "[x]" : "[  ]", itemname[it],
+        snprintf(snames[k], sizeof(snames[k]), "%s %s (%s)", shown[it] ? "[x]" : "[ ]", itemname[it],
                  look_labels(it)[W->style[it]]);
         snodes[k].ln_Name = snames[k];
         AddTail(&slist, &snodes[k]);
@@ -3040,7 +3041,7 @@ static void open_alerts(void)
         ActivateWindow(alwin);
         return;
     }
-    if (!vi && !(vi = GetVisualInfo(scr, TAG_DONE)))
+    if (!vi && !(vi = visual_info(scr)))
         return;
     memcpy(alback, al, sizeof(alback));
     for (i = 0; i < NAL; i++) {
@@ -3211,7 +3212,7 @@ static void open_settings(void)
         }
         close_settings();       /* it was for another widget */
     }
-    if (!vi && !(vi = GetVisualInfo(scr, TAG_DONE)))
+    if (!vi && !(vi = visual_info(scr)))
         return;
     sW = W;
     sback = *W;

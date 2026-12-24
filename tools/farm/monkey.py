@@ -30,7 +30,7 @@ def scene(a, name):
         a.do("Run >NIL: <NIL: SYS:Utilities/" + prog + arg, "Wait 4", t=40)
         if how:             # its Settings or Alerts window
             w = next(w for w in a.wins() if w["t"].startswith("Meter") or 60 < w["w"] < 130)
-            a.click(w["x"] + 4, w["y"] + 4); a.pick(0, 6 if how == "alerts" else 5); a.do("Wait 2")
+            a.click(w["x"] + w["w"] // 2, w["y"] + w["h"] // 2); a.do("@wait 20"); a.pick(0, 6 if how == "alerts" else 5); a.do("Wait 2")
         return
     a.rx(*[h for h in how if h[0] != "*"])
     front(a)

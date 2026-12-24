@@ -22,6 +22,7 @@
 #include <proto/intuition.h>
 #include <proto/graphics.h>
 #include <proto/gadtools.h>
+#include "visinfo.h"
 #include <proto/keymap.h>
 #include <proto/utility.h>
 #include <proto/window.h>
@@ -975,7 +976,7 @@ BOOL gui_open(BOOL show)
     measure_columns();
     fix_mutex();
     fix_themes();
-    if (!(vi = GetVisualInfo(zscr, TAG_DONE)))
+    if (!(vi = visual_info(zscr)))
         return FALSE;
     {
         int i;
