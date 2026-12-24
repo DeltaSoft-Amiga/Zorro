@@ -35,8 +35,8 @@
 #define DRAG_SIDE    10          /* sideways pixels before a press drags */
 #define DRAG_ANY     5           /* pixels any way: drag the selection, or sweep */
 
-#define Q_MODS (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT | IEQUALIFIER_CONTROL | \
-                IEQUALIFIER_LALT | IEQUALIFIER_RALT)
+#define Q_SHIFT (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)
+#define Q_MODS  (IEQUALIFIER_CONTROL | IEQUALIFIER_LALT | IEQUALIFIER_RALT)
 
 static Class *zlbclass;
 static Object *dragptr;
@@ -47,6 +47,7 @@ struct ZlbInst {
     WORD  x0, y0;
     BOOL  armed;                /* pressed on a row */
     BOOL  wassel;               /* ... that was selected before the press */
+    BOOL  shift;                /* ... with Shift held: a drag that moves */
     BOOL  sweep;                /* selecting rows by dragging up or down */
     LONG  arow, crow;           /* first and current row of the sweep */
 };
@@ -195,7 +196,16 @@ static ULONG zlb_dispatch(register Class *cl __asm("a0"), register Object *o __a
         }
         if (cand && !(r & (GMR_NOREUSE | GMR_REUSE))) {        /* GMR_MEACTIVE is 0 */
             LONG sel = -1;
-            DoSuperMethod(cl, o, OM_GET, LISTBROWSER_Selected, (ULONG)&sel);
+            zi->shift = (ie->ie_Qualifier & Q_SHIFT) != 0;
+            if (zi->shift) {
+                /* Shift may just have deselected the row: count it */
+                LONG fh = in->gpi_GInfo && in->gpi_GInfo->gi_Window ? title_h(in) - 6 : 8, top = 0;
+                DoSuperMethod(cl, o, OM_GET, LISTBROWSER_Top, (ULONG)&top);
+                sel = top + (in->gpi_Mouse.Y - title_h(in)) / ((fh > ZICONH ? fh : ZICONH) + 1);
+                if (!row_entry(zi->pane, sel, NULL))
+                    sel = -1;
+            } else
+                DoSuperMethod(cl, o, OM_GET, LISTBROWSER_Selected, (ULONG)&sel);
             if (sel >= 0) {
                 ZEntry *e = row_entry(zi->pane, sel, NULL);
                 zi->armed = TRUE;
@@ -236,7 +246,7 @@ static ULONG zlb_dispatch(register Class *cl __asm("a0"), register Object *o __a
             if (dy < 0) dy = -dy;
             /* a press on the selection drags it any way; on another row,
              * sideways drags that row and up or down selects rows */
-            if ((zi->wassel && (dx > DRAG_ANY || dy > DRAG_ANY)) ||
+            if (((zi->wassel || zi->shift) && (dx > DRAG_ANY || dy > DRAG_ANY)) ||
                 (dx > DRAG_SIDE && dx > dy) || x < 0 || x >= g->Width) {
                 zi->armed = FALSE;
                 *in->gpi_Termination = ZDRAG_CODE;
@@ -255,7 +265,7 @@ static ULONG zlb_dispatch(register Class *cl __asm("a0"), register Object *o __a
             /* a click on a row that was already selected: the 3.2
              * listbrowser stays active after the release and says
              * nothing; end it here so the window hears the click */
-            *in->gpi_Termination = zi->armed ? ZCLICK_CODE : ZACTIVE_CODE;
+            *in->gpi_Termination = zi->armed && !zi->shift ? ZCLICK_CODE : ZACTIVE_CODE;
             zi->armed = FALSE;
             return GMR_NOREUSE | GMR_VERIFY;
         }

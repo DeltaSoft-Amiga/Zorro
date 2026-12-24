@@ -22,6 +22,8 @@ two = ["CMD VIEWLIST", "CMD SPLITV", "GO RAM:z 0", "GO RAM:z/Drawer 1"]
 CASES = [
     case("folder", ["CMD VIEWLIST", "SELECT readme.txt"], dnd(("readme.txt",), ("Drawer",)), lambda a: True if "readme.txt" in lst(a, "RAM:z/Drawer") and "readme.txt" in lst(a, "RAM:z") else (lst(a, "RAM:z"), lst(a, "RAM:z/Drawer"))),
     case("folder-shift", ["CMD VIEWLIST", "SELECT readme.txt"], dnd(("readme.txt",), ("Drawer",), "SHIFT"), lambda a: True if "readme.txt" in lst(a, "RAM:z/Drawer") and "readme.txt" not in lst(a, "RAM:z") else (lst(a, "RAM:z"), lst(a, "RAM:z/Drawer"))),
+    case("shift-new", ["CMD VIEWLIST", "SELECT empty"], dnd(("pic.png",), ("Drawer",), "SHIFT"), lambda a: True if "pic.png" in lst(a, "RAM:z/Drawer") and "pic.png" not in lst(a, "RAM:z") else (lst(a, "RAM:z"), lst(a, "RAM:z/Drawer"))),
+    case("shift-click", ["CMD VIEWLIST", "SELECT empty"], lambda a: (a.click(*pos(a, "pic.png"), "SHIFT"), a.click(*pos(a, "empty"), "SHIFT")), lambda a: a.rx("STATUS", "SELECTED 1", "SELECTED 2")[-200:]),
     case("pane", two, dnd(("pic.png",), spot(700, 400)), has("RAM:z/Drawer", "pic.png"), True),
     case("place", ["CMD VIEWLIST"], dnd(("pic.jpg",), spot(60, 105)), has("Work:", "pic.jpg")),
     case("desktop", ["CMD VIEWLIST"], dnd(("pic.png",), lambda a: (700, 680)), lambda a: True if "pic.png" in lst(a, "RAM:z") else lst(a, "RAM:z")),
