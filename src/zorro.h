@@ -182,6 +182,7 @@ enum { VIRT_NONE, VIRT_DEVICES, VIRT_DESKTOP, VIRT_SEARCH };
 int  virt_kind(const char *path);
 LONG virt_list(int kind, ZListing *l);
 ZEntry *lst_new_entry(ZListing *l, const char *name, BOOL dir);
+ZEntry *lst_new_found(ZListing *l, const char *name, BOOL dir);       /* a search result: a path is fine */
 BOOL lst_finish_entry(ZListing *l, ZEntry *e);
 void pane_entry_path(Pane *p, ZEntry *e, char *out, ULONG len);
 void entry_icon_path(Pane *p, ZEntry *e, char *out, ULONG len);
@@ -517,7 +518,7 @@ void   gui_message(const char *title, const char *text);
 ULONG  gui_wait(ULONG sig, struct Window *front);
 void   gui_raise(struct Window *front);
 void   gui_wait_done(void);
-LONG   gui_easy(struct Window *ref, struct EasyStruct *es, ...);
+LONG   gui_easy(struct Window *ref, struct EasyStruct *es, ULONG *idcmp, ...);     /* idcmp: NULL */
 void   gui_busy(BOOL on);
 void   gui_flash(const char *msg);          /* short message in the status bar */
 void   gui_flash_tick(void);                /* timer: restore the status */

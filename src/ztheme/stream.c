@@ -637,7 +637,7 @@ static UBYTE *zip_read(ULONG off, ULONG csize, ULONG usize, int method)
         }
         return u;
     }
-    if (method != 8 || !(c = malloc(csize))) {
+    if (method != 8 || csize > srcsize || !(c = malloc(csize))) {       /* a broken length: malloc() would wrap */
         free(u);
         return NULL;
     }

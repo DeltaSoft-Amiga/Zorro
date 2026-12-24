@@ -35,7 +35,7 @@ def rows(name, part, of):
                 if len(a.hits()) > h0:
                     time.sleep(.5); h = brief(a, a.hits()[h0:])
                     if h: a.shot(OUT + "/sw-hit-%s-%d-%d.png" % (name, x, y)); return "HIT at %d,%d" % (x - w["x"], y - w["y"])
-                if now and now[0]["t"].endswith("- Zorro") and now[0]["t"] != home:      # not on among the programs of the system
+                if home.endswith("- Zorro") and now and now[0]["t"].endswith("- Zorro") and now[0]["t"] != home:      # not on among the programs of the system
                     a.rx("GO RAM:z"); a.do("@wait 20"); now = [v for v in a.wins() if "B" not in v["f"] and v["w"] > 100]
                 if now and idn(now[0]) == ident and now[0]["x"] == w["x"]: continue
                 if now:

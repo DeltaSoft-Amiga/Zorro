@@ -294,7 +294,7 @@ static void take_found(Pane *p, ZSearch *s, ULONG ms)
     const ZFindState *st = find_state(s->find);
     ZFound *r;
     while ((r = find_next(s->find))) {
-        ZEntry *e = lst_new_entry(&p->lst, r->rel, r->dir);
+        ZEntry *e = lst_new_found(&p->lst, r->rel, r->dir);
         if (e) {
             e->dtype = r->dir ? ST_USERDIR : ST_FILE;
             e->prot = r->prot;
@@ -348,7 +348,7 @@ static void add_result(Pane *p, ZSearch *s, struct FileInfoBlock *fib)
     else
         xstrlcpy(rel, fib->fib_FileName, sizeof(rel));
     path_join(full, sizeof(full), s->cur, fib->fib_FileName);
-    if (!(e = lst_new_entry(&p->lst, rel, dir)))
+    if (!(e = lst_new_found(&p->lst, rel, dir)))
         return;
     e->dtype = fib->fib_DirEntryType;
     e->prot = fib->fib_Protection;

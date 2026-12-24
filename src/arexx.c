@@ -85,6 +85,7 @@ static void quiet(BOOL on)
 /* most commands need an open window; without one they fail */
 static BOOL need_window(struct ARexxCmd *ac)
 {
+    ac->ac_RC = 0;                      /* (the class keeps that of the last time) */
     if (gui_have_window())
         return TRUE;
     xstrlcpy(zlasterr, "No Zorro window is open.", sizeof(zlasterr));
@@ -189,6 +190,7 @@ RXF(rx_selected)
     ULONG n = pane_selected_entries(p, v, 512);
     ULONG *ix = (ULONG *)ac->ac_ArgList[0];
     rxresult[0] = 0;
+    ac->ac_RC = 0;
     if (!ix)
         snprintf(rxresult, sizeof(rxresult), "%lu", (unsigned long)n);
     else if (*ix >= 1 && *ix <= n)

@@ -7,7 +7,9 @@ def module(a):
     """opened as Workbench does"""
     o = []
     for m in ("Zorro.smb", "Zorro.sftp"):
-        a.do("zopen SYS:Utilities/" + m, "Wait 2"); o.append(m + (" lives" if "ok" in a.do("Echo ok", t=8) else " DOWN"))
+        for k in range(40):         # it went down when the message of Workbench came in time, not always
+            a.do("zopen SYS:Utilities/" + m, "@wait %d" % (k % 5))
+        o.append(m + (" lives" if "ok" in a.do("Echo ok", t=8) else " DOWN"))
     fresh(a); a.rx("GO SYS:Utilities", "SELECT Zorro.smb", "CMD OPEN"); a.do("Wait 2"); a.shot(OUT + "/f18-module.png")
     return ", ".join(o) + ", still " + a.do("Echo ok", t=8).strip()
 def behind(cmd, title, prep=()):
@@ -42,10 +44,32 @@ def backdrop(a):
     a.do("Run >NIL: <NIL: SYS:Utilities/Zorro DESKTOP", "Wait 6"); a.click(*SPOT); a.shot(OUT + "/f18-bd0.png")
     m = {m["t"]: m for m in a.menus()}; pa = [m[t] for t in m if t.startswith("Put Away")]; sa = [m[t] for t in m if t.startswith("Select All") or t.startswith("Select Contents")]
     if not pa or not sa: return "menus: %s" % list(m)
-    a.pick(sa[0]["m"], sa[0]["i"], sa[0]["s"]); a.do("Wait 1"); a.pick(pa[0]["m"], pa[0]["i"], pa[0]["s"]); a.do("Wait 3")
+    r = a.pick(sa[0]["m"], sa[0]["i"], sa[0]["s"]); a.do("Wait 1"); a.shot(OUT + "/f18-bd1-%s.png" % a.name); print(a.name, r, sa, pa)
+    a.pick(pa[0]["m"], pa[0]["i"], pa[0]["s"]); a.do("Wait 3")
     l = open(a.work + "/.backdrop").read().split("\n"); return "%d of 400 other lines left, its own %s" % (len([x for x in l if x in n]), "still there" if ":smp/readme.txt" in l else "gone")
-CASES = {"module": module, "connect": behind("CMD CONNECT", "Zorro - Connect"), "themes": behind("CMD THEMES", "Zorro - Icon Themes"), "rename": behind("CMD RENAME", "Zorro - Rename", ("CMD SELALL",)),
+def about(a):
+    """a message says something: an empty one is 136 x 72"""
+    fresh(a, "SELECT readme.txt"); front(a); o = []
+    for how in ("ABOUT", "DELETE"):
+        a.do("Run >NIL: <NIL: rx \"address ZORRO; 'CMD %s'\"" % how, "Wait 2"); w = extra(a); a.shot(OUT + "/f18-%s.png" % how.lower())
+        o.append("%s %s" % (how, "%dx%d %s" % (w[0]["w"], w[0]["h"], "ok" if w[0]["w"] > 200 else "EMPTY") if w else "no window")); close_extra(a)
+    return ", ".join(o)
+def search(a):
+    """what is found below the first folder too: by name, by words, in an archive (all lost from 1.5 to 1.7)"""
+    d = a.work + "/find"; os.makedirs(d + "/one/two", exist_ok=True)
+    for f in ("needle.txt", "one/needle.txt", "one/two/needle.txt"): open(d + "/" + f, "w").write("some magicword here\n")
+    open(d + "/one/other", "w").write("nothing\n")
+    with zipfile.ZipFile(a.work + "/find.zip", "w") as z:
+        for f in ("needle.txt", "one/needle.txt", "one/two/needle.txt"): z.writestr(f, "x")
+    fresh(a); o = []; want = ["needle.txt", "one/needle.txt", "one/two/needle.txt"]
+    for how, cmd in (("name", "SEARCH needle Work:find"), ("words", 'SEARCH "" Work:find TEXT magicword'), ("zip", "SEARCH needle Work:find.zip")):
+        r = a.rx(cmd, "SLEEP 25", "WAIT", "CMD SELALL", "SELECTED 1", "SELECTED 2", "SELECTED 3", "SELECTED 4", t=60)
+        got = sorted(l.split(None, 4)[4].split("/", 1)[1] if ".zip" in l else l.split(":", 1)[1].split("/", 1)[1] for l in r.splitlines() if l.startswith("SELECTED") and "-> 0 " in l and ":" in l)
+        o.append("%s %s" % (how, "ok" if got == want else "WRONG %s | %s" % (got, r[-300:])))
+    a.rx("SEARCH needle Work:find", "WAIT"); a.shot(OUT + "/f18-search.png")
+    return "; ".join(o)
+CASES = {"search": search, "about": about, "module": module, "connect": behind("CMD CONNECT", "Zorro - Connect"), "themes": behind("CMD THEMES", "Zorro - Icon Themes"), "rename": behind("CMD RENAME", "Zorro - Rename", ("CMD SELALL",)),
          "palette": behind("CMD PALETTE", "Zorro - "), "compare": behind("CMD COMPARE", "Zorro - Compare", ("CMD SPLITV", "GO RAM:z 0", "GO Work:smp 1")), "delete": behind("CMD DELETE", "Zorro", ("SELECT readme.txt",)),
          "lone": lone, "programs": programs, "backdrop": backdrop}
 if __name__ == "__main__":
-    for x, r, h in sorted(run([(c, CASES[c]) for c in sys.argv[1:] or CASES], sample, n=10, network_card="0")): print(x, "=>", r[:600], "\n     " + h[:500] if h else "", flush=True)
+    for x, r, h in sorted(run([(c + "#%d" % k, CASES[c]) for k, c in enumerate(sys.argv[1:] or CASES)] or [(c, CASES[c]) for c in sys.argv[1:] or CASES], sample, n=10, network_card="0")): print(x, "=>", r[:600], "\n     " + h[:500] if h else "", flush=True)
