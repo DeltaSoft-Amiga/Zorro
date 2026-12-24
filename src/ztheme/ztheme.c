@@ -48,7 +48,7 @@
 #include <stdlib.h>
 #include "zt.h"
 
-static const char ver[] __attribute__((used)) = "$VER: ZorroTheme 1.1 (24.12.2026)";
+static const char ver[] __attribute__((used)) = "$VER: ZorroTheme 1.2 (24.12.2026)";
 
 /* ReAction and the decoders need more than the 4 KB of a plain Run */
 extern void __stkinit(void);
@@ -931,9 +931,16 @@ int main(int argc, char **argv)
     }
     {
         /* the archive's name up to its first dot, for a theme at its top */
-        const char *b = FilePart((STRPTR)from);
-        int n = 0;
-        while (b[n] && b[n] != '.' && n < (int)sizeof(fromname) - 1)
+        const char *b;
+        int n = strlen(from);
+        /* "Work:Papirus/" is the drawer; for "Work:" the volume's name */
+        while (n > 1 && from[n - 1] == '/' && from[n - 2] != '/' && from[n - 2] != ':')
+            from[--n] = 0;
+        b = (const char *)FilePart((STRPTR)from);
+        if (!*b)
+            b = from;
+        n = 0;
+        while (b[n] && b[n] != ':' && b[n] != '.' && n < (int)sizeof(fromname) - 1)
             n++;
         memcpy(fromname, b, n);
         fromname[n] = 0;

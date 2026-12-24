@@ -296,7 +296,7 @@ static LONG st_read(UBYTE *buf, LONG n)
             got = n - zs.avail_out;
             if (r == Z_STREAM_END) {
                 /* a gzip file can be several, one after another */
-                if (fill())
+                if (fill() && ibuf[ipos] == 0x1f)
                     inflateReset(&zs);
                 else
                     stend = TRUE;
@@ -317,8 +317,16 @@ static LONG st_read(UBYTE *buf, LONG n)
             r = xz_dec_run(xzd, &xb);
             ipos = xb.in_pos;
             got = xb.out_pos;
-            if (r == XZ_STREAM_END)
-                stend = TRUE;
+            if (r == XZ_STREAM_END) {
+                /* several, one after another (pixz, xz of parts), with
+                 * zeros between them */
+                while (fill() && !ibuf[ipos])
+                    ipos++;
+                if (fill() && ibuf[ipos] == 0xfd)
+                    xz_dec_reset(xzd);
+                else
+                    stend = TRUE;
+            }
             else if (r == XZ_MEM_ERROR || r == XZ_MEMLIMIT_ERROR)
                 sterr = E_MEM;
             else if (r != XZ_OK && r != XZ_UNSUPPORTED_CHECK)
@@ -334,8 +342,16 @@ static LONG st_read(UBYTE *buf, LONG n)
             r = BZ2_bzDecompress(&bzs);
             ipos = ilen - bzs.avail_in;
             got = n - bzs.avail_out;
-            if (r == BZ_STREAM_END)
-                stend = TRUE;
+            if (r == BZ_STREAM_END) {
+                /* pbzip2 writes many, one after another */
+                if (fill() && ibuf[ipos] == 'B') {
+                    BZ2_bzDecompressEnd(&bzs);
+                    memset(&bzs, 0, sizeof(bzs));
+                    if (BZ2_bzDecompressInit(&bzs, 0, 0) != BZ_OK)
+                        sterr = E_MEM;
+                } else
+                    stend = TRUE;
+            }
             else if (r == BZ_MEM_ERROR)
                 sterr = E_MEM;
             else if (r != BZ_OK)
@@ -901,6 +917,7 @@ BOOL src_scan(char *err, int elen)
         budget = 4 * 1024 * 1024;
     if (kind == SRC_DIR) {
         subdirs("", 3);
+        dir_fetch();                    /* the index.theme files, to know the themes */
         return TRUE;
     }
     if (kind == SRC_ZIP) {

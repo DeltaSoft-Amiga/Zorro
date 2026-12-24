@@ -68,6 +68,20 @@ ULONG cmd_from_name(const char *name)
 #define RXF(name) static void name(register struct ARexxCmd *ac __asm("a0"), \
                                    register struct RexxMsg *rm __asm("a1"))
 
+/* a script is not to wait for a click: no messages, and no "Please insert
+ * volume"; it gets RC 10 */
+static void quiet(BOOL on)
+{
+    static APTR oldwin;
+    struct Process *me = (struct Process *)FindTask(NULL);
+    zrexx_quiet = on;
+    if (on) {
+        oldwin = me->pr_WindowPtr;
+        me->pr_WindowPtr = (APTR)-1;
+    } else
+        me->pr_WindowPtr = oldwin;
+}
+
 /* most commands need an open window; without one they fail */
 static BOOL need_window(struct ARexxCmd *ac)
 {
@@ -90,16 +104,16 @@ RXF(rx_go)
     Pane *p;
     if (!gui_have_window()) {       /* desktop only: a window for it */
         zlasterr[0] = 0;
-        zrexx_quiet = TRUE;
-        ac->ac_RC = gui_new_window((STRPTR)ac->ac_ArgList[0], FALSE) ? 0 : 10;
-        zrexx_quiet = FALSE;
+        quiet(TRUE);
+        ac->ac_RC = gui_new_window((STRPTR)ac->ac_ArgList[0], FALSE) && !zlasterr[0] ? 0 : 10;
+        quiet(FALSE);
         return;
     }
     p = arg_pane((ULONG *)ac->ac_ArgList[1]);
     zlasterr[0] = 0;
-    zrexx_quiet = TRUE;
+    quiet(TRUE);
     ac->ac_RC = pane_go(p, (STRPTR)ac->ac_ArgList[0], TRUE) ? 0 : 10;
-    zrexx_quiet = FALSE;
+    quiet(FALSE);
 }
 
 RXF(rx_cmd)
@@ -150,7 +164,10 @@ RXF(rx_search)
     search_url(url, sizeof(url), root, (STRPTR)ac->ac_ArgList[0], (char *)ac->ac_ArgList[2]);
     if (!have) {                        /* desktop only: a window for it */
         ac->ac_RC = 10;
-        if (gui_new_window(url, FALSE)) {
+        quiet(TRUE);
+        have = gui_new_window(url, FALSE);
+        quiet(FALSE);
+        if (have) {
             gui_command(CMD_VIEW_LIST);
             ac->ac_RC = 0;
         }
@@ -158,9 +175,9 @@ RXF(rx_search)
     }
     gui_command(CMD_VIEW_LIST);
     zlasterr[0] = 0;
-    zrexx_quiet = TRUE;
+    quiet(TRUE);
     ac->ac_RC = pane_go(p, url, TRUE) ? 0 : 10;
-    zrexx_quiet = FALSE;
+    quiet(FALSE);
 }
 
 /* SELECTED [INDEX/N] [PANE/N]: how many are selected, or the full path
@@ -255,16 +272,16 @@ RXF(rx_quit)
 
 RXF(rx_wallpaper)
 {
-    zrexx_quiet = TRUE;
+    quiet(TRUE);
     ac->ac_RC = wallpaper_set((char *)ac->ac_ArgList[0]) ? 0 : 10;
-    zrexx_quiet = FALSE;
+    quiet(FALSE);
 }
 
 RXF(rx_installtheme)
 {
-    zrexx_quiet = TRUE;
+    quiet(TRUE);
     ac->ac_RC = gui_install_theme((char *)ac->ac_ArgList[0]) ? 0 : 10;
-    zrexx_quiet = FALSE;
+    quiet(FALSE);
 }
 
 RXF(rx_rename)
@@ -272,10 +289,10 @@ RXF(rx_rename)
     LONG *st = (LONG *)ac->ac_ArgList[3];
     if (!need_window(ac))
         return;
-    zrexx_quiet = TRUE;
+    quiet(TRUE);
     ac->ac_RC = rename_batch(&zpane[zactive], (char *)ac->ac_ArgList[0], (char *)ac->ac_ArgList[1],
                              (char *)ac->ac_ArgList[2], st ? *st : 1) ? 0 : 10;
-    zrexx_quiet = FALSE;
+    quiet(FALSE);
 }
 
 /* SYNC MODE/N/A [NOSUB] [CONTENTS] [RUN]: compare the two panes' folders;
@@ -287,10 +304,10 @@ RXF(rx_sync)
 {
     if (!need_window(ac))
         return;
-    zrexx_quiet = TRUE;
+    quiet(TRUE);
     ac->ac_RC = compare_batch(*(LONG *)ac->ac_ArgList[0], !ac->ac_ArgList[1], ac->ac_ArgList[2] != 0,
                               ac->ac_ArgList[3] != 0, rxresult, sizeof(rxresult)) ? 0 : 10;
-    zrexx_quiet = FALSE;
+    quiet(FALSE);
     ac->ac_Result = rxresult;
 }
 

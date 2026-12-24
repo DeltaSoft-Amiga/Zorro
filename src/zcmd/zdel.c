@@ -12,7 +12,7 @@
 #include <proto/utility.h>
 #include "zcmd.h"
 
-static const char ver[] __attribute__((used)) = "$VER: zdel 1.0 (23.12.2026)";
+static const char ver[] __attribute__((used)) = "$VER: zdel 1.1 (24.12.2026)";
 
 struct Library *IconBase;
 
@@ -88,6 +88,25 @@ static BOOL inside(const char *path, const char *dir)
     return in;
 }
 
+/* a link: path, what the name leads to, is somewhere else. The link
+ * was meant, not that. (A name with a colon can be of an assign with
+ * several drawers: there only the file's own name tells.) */
+static BOOL is_link(const char *name, const char *path)
+{
+    static char dir[ZC_PATH], full[ZC_PATH];
+    const char *fp = (const char *)FilePart((STRPTR)name);
+    if (!*fp)
+        return FALSE;
+    if (Stricmp((STRPTR)fp, FilePart((STRPTR)path)))
+        return TRUE;
+    if (strchr(name, ':') || strlen(name) >= sizeof(dir))
+        return FALSE;
+    strcpy(dir, name);
+    *PathPart((STRPTR)dir) = 0;
+    return full_path(dir, full, sizeof(full)) && AddPart((STRPTR)full, (STRPTR)fp, sizeof(full)) &&
+           Stricmp((STRPTR)full, (STRPTR)path) != 0;
+}
+
 /* move one file or drawer (full path) into its Trashcan */
 static LONG trash_one(const char *path, BOOL all, BOOL quiet)
 {
@@ -116,7 +135,8 @@ static LONG trash_one(const char *path, BOOL all, BOOL quiet)
     strcpy(name, base);
     for (k = 2; ; k++) {
         snprintf(to, sizeof(to), "%s/%s", trash, name);
-        if (!exists(to))
+        snprintf(toinfo, sizeof(toinfo), "%s.info", to);
+        if (!exists(to) && !exists(toinfo))
             break;
         if (k > 999) {
             say_err("zdel", "the Trashcan is too full for", path);
@@ -183,6 +203,13 @@ int main(void)
             for (e = MatchFirst(*files, ap); !e; e = MatchNext(ap)) {
                 if (!full_path((char *)ap->ap_Buf, path, sizeof(path)))
                     continue;
+                if (is_link((char *)ap->ap_Buf, path)) {
+                    say_err("zdel", "is a link (use Delete):", (char *)ap->ap_Buf);
+                    any = TRUE;
+                    if (rc < RETURN_WARN)
+                        rc = RETURN_WARN;
+                    continue;
+                }
                 {
                     const char *fp = (const char *)FilePart((STRPTR)path);
                     int n = strlen(fp);
@@ -214,6 +241,10 @@ int main(void)
         } else if (!full_path((char *)*files, path, sizeof(path))) {
             say_err("zdel", "not found:", (char *)*files);
             rc = RETURN_ERROR;
+        } else if (is_link((char *)*files, path)) {
+            say_err("zdel", "is a link (use Delete):", (char *)*files);
+            if (rc < RETURN_WARN)
+                rc = RETURN_WARN;
         } else if ((h = AllocVec(sizeof(Hit) + strlen(path), MEMF_ANY))) {
             strcpy(h->path, path);
             h->next = NULL;

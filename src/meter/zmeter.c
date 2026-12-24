@@ -68,7 +68,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VERSION "0.91"
+#define VERSION "0.92"
 #ifdef ZDEBUG
 static void tr(const char *m)
 {
@@ -600,10 +600,21 @@ static BOOL local_address(char *out, ULONG len)
 static void read_net(ULONG dt, BOOL slow)
 {
     netmsg[0] = 0;
-    if (!SocketBase && !(SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 3))) {
-        nifs = 0;
-        strcpy(netmsg, "No TCP/IP stack");
-        return;
+    if (!SocketBase) {
+        /* on the disk it is looked for now and then, not every second; and
+         * not at all when only the alert wants it */
+        static ULONG tries;
+        BOOL there;
+        Forbid();
+        there = FindName(&SysBase->LibList, (STRPTR)"bsdsocket.library") != NULL;
+        Permit();
+        if (there || (anyshow(IT_NET) && tries++ % 30 == 0))
+            SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 3);
+        if (!SocketBase) {
+            nifs = 0;
+            strcpy(netmsg, "No TCP/IP stack");
+            return;
+        }
     }
     if (stack.kind == TS_NONE)
         stack_ident(SocketBase, &stack);
@@ -912,7 +923,7 @@ static void weather_entry(void)
 {
     struct Library *SocketBase = OpenLibrary((STRPTR)"bsdsocket.library", 3);
     static char buf[4096];
-    char path[256], q[160];
+    char path[400], q[160];     /* the forecast with all its fields is over 310 */
     struct Weather *w = &wnew;
     w->ok = FALSE;
     w->err[0] = 0;
@@ -2071,7 +2082,7 @@ static WORD render(struct RastPort *rp, BOOL paint)
     int i, k;
 
     if (paint)
-        W->btw = 0;
+        W->btw = W->nety0 = W->nety1 = 0;
     SetFont(rp, font);
     SetDrMd(rp, JAM1);
     tcol = 0;
@@ -3659,6 +3670,9 @@ static void save_pos(void)
     int i, k, n;
     if (!scr)
         return;
+    for (i = 0; cfg.place[i]; i++)      /* the mark between the fields */
+        if (cfg.place[i] == '|' || cfg.place[i] == '\n')
+            cfg.place[i] = ' ';
     n = snprintf(buf, sizeof(buf), "5 %ld %ld %ld %ld %ld %ld %ld %ld %ld |%s|", (long)cfg.fahrenheit,
                  (long)nwg, (long)al[AL_MEM].on, (long)al[AL_MEM].limit, (long)al[AL_DISK].on,
                  (long)al[AL_DISK].limit, (long)al[AL_NET].on, (long)al[AL_RAIN].on, (long)al[AL_RAIN].limit,
@@ -3818,6 +3832,9 @@ int main(int argc, char **argv)
             if (wsig >= 0 && (sig & (1UL << wsig))) {
                 weather_done();
                 check_rain();
+                /* another place or unit was picked while this one came */
+                if (cfg.place[0] && (strcmp(wplace, cfg.place) || wfahr != cfg.fahrenheit))
+                    weather_fetch();
                 for (i = 0; i < nwg; i++) {
                     W = &wgs[i];
                     fit();
@@ -3882,13 +3899,17 @@ int main(int argc, char **argv)
                         if (al[AL_DISK].on)
                             check_disks();
                     }
-                    if (anyshow(IT_NET)) {
+                    if (anyshow(IT_NET) || al[AL_NET].on) {
                         read_net(dt, ticks % 5 == 0);
                         check_net();
                     }
-                    for (i = 0; i < nwg; i++)
+                    for (i = 0; i < nwg; i++) {
+                        /* the button went up over another window */
+                        if (wgs[i].dragging && IntuitionBase->ActiveWindow != wgs[i].w_win)
+                            wgs[i].dragging = FALSE;
                         if (wgs[i].dragging)
                             busy = TRUE;
+                    }
                     /* the Zorro desktop came or went: widgets or windows */
                     if (cfg.mode == 0 && !busy && (zorro_desktop() != NULL) != widget) {
                         close_all();
@@ -3901,7 +3922,7 @@ int main(int argc, char **argv)
                     }
                     for (i = 0; i < nwg; i++) {
                         W = &wgs[i];
-                        if (!win)
+                        if (!win && !open_win())    /* memory was short before */
                             continue;
                         if (widget && hidden_by_desktop())
                             WindowToFront(win);
