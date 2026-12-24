@@ -18,7 +18,7 @@ def rows(name, part, of):
         w = again()
         if not w: return "no window"
         def idn(v): return (v["t"][-7:] if v["t"].endswith("- Zorro") else v["t"], v["w"], v["h"])     # any folder will do
-        ident = idn(w); end = time.time() + 110; clicks = opened = lost = 0
+        ident = idn(w); end = time.time() + (500 if REAL else 110); clicks = opened = lost = 0
         big = w["w"] * w["h"] > 250000      # a file manager window: its buttons are wider apart
         dx, dy = (23, 15) if big else (20, 9)
         ys = list(range(w["y"] + 3, w["y"] + w["h"] - 2, dy))[part::of]
