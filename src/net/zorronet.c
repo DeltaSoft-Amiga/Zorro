@@ -66,7 +66,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static const char ver[] __attribute__((used)) = "$VER: ZorroNet 0.31 (24.12.2026)";
+static const char ver[] __attribute__((used)) = "$VER: ZorroNet 0.32 (24.12.2026)";
 
 /* ReAction and the buffers here need more than the 4 KB of a plain
  * "Run": libnix's swapstack moves us to a bigger stack (without it the
@@ -131,7 +131,9 @@ typedef struct {
     char gw[16], dns[2][16];    /* in its own file: AmiTCP_NG, AmiNetXDuo */
     BOOL wireless, wchecked;
     /* now */
+    BOOL ours;                  /* ZorroNet wrote the file */
     BOOL live;
+    char livename[32];          /* its name in the stack; a new name counts after a restart */
     LONG state;
     char livedev[64];           /* what Roadshow runs it with */
     LONG liveunit;
@@ -144,7 +146,7 @@ typedef struct {
 static Iface ifs[MAXIF];
 static int   nifs, cur = -1;
 static char  gateway[16], dns1[16], dns2[16], livegw[16];
-static char  ssid[40], psk[72];
+static char  ssid[40], psk[72], ssid0[40], psk0[72];   /* ..0: as in the file */
 static char  devnames[MAXDEV][40];
 static int   ndevs;
 
@@ -159,6 +161,7 @@ static int nnets;
 
 static char msg[160], stacktext[80];
 
+#define HEADER  "# set by ZorroNet"
 #define IFDIR   "DEVS:NetInterfaces"
 #define OFFDIR  "SYS:Storage/NetInterfaces"
 #define ROUTES  "DEVS:Internet/routes"
@@ -307,6 +310,8 @@ static void read_iface(Iface *f)
             n = LINE - 1;
         memcpy(line, l, n);
         line[n] = 0;
+        if (!strncmp(line, HEADER, strlen(HEADER)))
+            f->ours = TRUE;
         if (!keyval(line, &k, &v))
             continue;
         if (!Stricmp((STRPTR)k, (STRPTR)"device"))
@@ -345,6 +350,8 @@ static int cmp_iface(const void *a, const void *b)
     return Stricmp((STRPTR)((Iface *)a)->name, (STRPTR)((Iface *)b)->name);
 }
 
+static BOOL is_live(const char *name);
+
 static void scan_dir(const char *dir, BOOL atboot)
 {
     struct FileInfoBlock *fib = AllocDosObject(DOS_FIB, NULL);
@@ -369,18 +376,15 @@ static void scan_dir(const char *dir, BOOL atboot)
             snprintf(f->file, sizeof(f->file), "%s/%s", dir, n);
             f->atboot = atboot;
             read_iface(f);
+            /* the Storage drawer holds Roadshow's examples for every card
+             * there is: only what the user set up shows */
+            if (!atboot && !f->ours && Strnicmp((STRPTR)n, (STRPTR)"Net", 3) && !is_live(n))
+                nifs--;
         }
     if (l)
         UnLock(l);
     if (fib)
         FreeDosObject(DOS_FIB, fib);
-}
-
-/* only the templates of interfaces the user set up: the Storage drawer
- * holds Roadshow's examples for every card there is */
-static BOOL template_only(Iface *f)
-{
-    return !f->atboot && !f->live;
 }
 
 static void read_globals(void)
@@ -458,6 +462,10 @@ static void read_wireless(void)
         memcpy(psk, p + 5, q - (p + 5));
         psk[q - (p + 5)] = 0;
     }
+    trim(ssid);
+    trim(psk);
+    strcpy(ssid0, ssid);
+    strcpy(psk0, psk);
     FreeVec(b);
 }
 
@@ -592,8 +600,6 @@ static BOOL word_line(const char *line, const char *const *keys)
     return FALSE;
 }
 
-#define HEADER "# set by ZorroNet"
-
 static BOOL own_keys(void);             /* AmiTCP_NG: see below */
 
 static BOOL save_iface(Iface *f, char *err, ULONG elen)
@@ -610,8 +616,19 @@ static BOOL save_iface(Iface *f, char *err, ULONG elen)
             copy_file(f->file, old);
     }
     snprintf(path, sizeof(path), "%s/%s", want, f->name);
+    /* a file of this name in that drawer already (an example of the
+     * stack): a copy of it first */
+    if (Stricmp((STRPTR)f->file, (STRPTR)path) && exists(path)) {
+        snprintf(old, sizeof(old), "ENVARC:ZorroNet/%s.replaced", f->name);
+        if (!exists(old) && !copy_file(path, old)) {
+            snprintf(err, elen, "%s is there already, and a copy\nof it could not be made.", path);
+            return FALSE;
+        }
+    }
     /* started at boot or not: the file changes drawer, with its icon */
     if (f->file[0] && Stricmp((STRPTR)f->file, (STRPTR)path)) {
+        if (!f->atboot)
+            ensure_dir("SYS:Storage");      /* not every system has it */
         ensure_dir(want);
         if (!Rename((STRPTR)f->file, (STRPTR)path)) {
             /* another volume or a name taken: copy, then delete */
@@ -619,7 +636,10 @@ static BOOL save_iface(Iface *f, char *err, ULONG elen)
                 snprintf(err, elen, "%s could not be written.", path);
                 return FALSE;
             }
-            DeleteFile((STRPTR)f->file);
+            if (!DeleteFile((STRPTR)f->file)) {
+                snprintf(err, elen, "%s could not be deleted.\nIs it protected?", f->file);
+                return FALSE;
+            }
         }
         {
             char a[170], b[170];
@@ -628,6 +648,11 @@ static BOOL save_iface(Iface *f, char *err, ULONG elen)
             if (exists(a))
                 Rename((STRPTR)a, (STRPTR)b);
         }
+    }
+    if (!f->file[0]) {
+        if (!f->atboot)
+            ensure_dir("SYS:Storage");
+        ensure_dir(want);
     }
     strcpy(f->file, path);
     strcpy(dir, want);
@@ -728,8 +753,14 @@ static BOOL save_wireless(char *err, ULONG elen)
     int i;
     quote_into(s, sizeof(s), ssid);
     quote_into(k, sizeof(k), psk);
-    if (!s[0])
+    /* not touched here: the file may have more than this window shows
+     * (other networks, a password as a key) */
+    if (!s[0] || (!strcmp(ssid, ssid0) && !strcmp(psk, psk0)))
         return TRUE;
+    if (strchr(ssid, '"') || strchr(psk, '"')) {
+        snprintf(err, elen, "The name and the password of a Wi-Fi network\ncannot have a \" in them here.");
+        return FALSE;
+    }
     if (k[0] && (strlen(k) < 8 || strlen(k) > 63)) {
         snprintf(err, elen, "A WPA password has 8 to 63 characters.");
         return FALSE;
@@ -766,6 +797,8 @@ static BOOL save_wireless(char *err, ULONG elen)
             return FALSE;
         }
     }
+    strcpy(ssid0, ssid);
+    strcpy(psk0, psk);
     return TRUE;
 }
 
@@ -834,6 +867,20 @@ static const char *link_speed(Iface *f)
 
 static void read_foreign(void);
 
+/* does the stack run an interface of this name? */
+static BOOL is_live(const char *name)
+{
+    struct List *l;
+    struct Node *n;
+    BOOL yes = FALSE;
+    if (!can_set() || !(l = ObtainInterfaceList()))
+        return FALSE;
+    for (n = l->lh_Head; n->ln_Succ && !yes; n = n->ln_Succ)
+        yes = n->ln_Name && !Stricmp((STRPTR)n->ln_Name, (STRPTR)name);
+    ReleaseInterfaceList(l);
+    return yes;
+}
+
 static void read_live(void)
 {
     struct List *l;
@@ -845,7 +892,7 @@ static void read_live(void)
     }
     for (i = 0; i < nifs; i++) {
         ifs[i].live = FALSE;
-        strcpy(ifs[i].now, "not running");
+        strcpy(ifs[i].now, ifs[i].file[0] ? "not running" : "new, not saved");
     }
     if (!can_set() || !(l = ObtainInterfaceList()))
         return;
@@ -856,8 +903,12 @@ static void read_live(void)
         char as[16], ms[16];
         if (!n->ln_Name)
             continue;
-        for (i = 0; i < nifs && Stricmp((STRPTR)ifs[i].name, (STRPTR)n->ln_Name); i++)
+        /* one given another name still runs under the old one */
+        for (i = 0; i < nifs && Stricmp((STRPTR)ifs[i].livename, (STRPTR)n->ln_Name); i++)
             ;
+        if (i == nifs)
+            for (i = 0; i < nifs && Stricmp((STRPTR)ifs[i].name, (STRPTR)n->ln_Name); i++)
+                ;
         if (i == nifs)
             continue;
         memset(&a, 0, sizeof(a));
@@ -867,6 +918,7 @@ static void read_live(void)
                                IFQ_DeviceName, (ULONG)&dev, IFQ_DeviceUnit, (ULONG)&unit, IFQ_BPS, (ULONG)&bps, TAG_DONE) != 0)
             continue;
         ifs[i].live = TRUE;
+        strncpy(ifs[i].livename, n->ln_Name, sizeof(ifs[i].livename) - 1);
         ifs[i].livedev[0] = 0;
         if (dev)
             strncpy(ifs[i].livedev, (char *)dev, sizeof(ifs[i].livedev) - 1);
@@ -1432,8 +1484,8 @@ static BOOL take(char *err, ULONG elen)
     ULONG d;
     int i;
     get_str(G_NAME, name, sizeof(name));
-    if (!name[0] || strpbrk(name, "/:#?*()|~[]% ")) {
-        snprintf(err, elen, "The name of an interface is one word,\nwithout / : # ? * ( ) and spaces.");
+    if (!name[0] || strpbrk(name, "/:#?*()|~[]% \"';=<>")) {
+        snprintf(err, elen, "The name of an interface is one word,\nwithout spaces and signs such as / : # ? * \".");
         return FALSE;
     }
     for (i = 0; i < nifs; i++)
@@ -1484,16 +1536,47 @@ static BOOL take(char *err, ULONG elen)
     return TRUE;
 }
 
+/* while a question waits for its answer, or work goes on, the window takes
+ * no clicks: they would come later, and mean another interface */
+static struct Requester lockreq;
+static int locks;
+
+static void lock_win(void)
+{
+    if (w && !locks++) {
+        InitRequester(&lockreq);
+        Request(&lockreq, w);
+        SetWindowPointer(w, WA_BusyPointer, TRUE, TAG_DONE);
+    }
+}
+
+static void unlock_win(void)
+{
+    if (w && locks && !--locks) {
+        EndRequest(&lockreq, w);
+        SetWindowPointer(w, WA_BusyPointer, FALSE, TAG_DONE);
+    }
+}
+
+static LONG easy(struct EasyStruct *es, const char *text)
+{
+    LONG r;
+    lock_win();
+    r = EasyRequest(w, es, NULL, (ULONG)text);
+    unlock_win();
+    return r;
+}
+
 static void request(const char *text)
 {
     struct EasyStruct es = { sizeof(es), 0, (STRPTR)"ZorroNet", (STRPTR)"%s", (STRPTR)"OK" };
-    EasyRequest(w, &es, NULL, (ULONG)text);
+    easy(&es, text);
 }
 
 static BOOL ask(const char *text, const char *buttons)
 {
     struct EasyStruct es = { sizeof(es), 0, (STRPTR)"ZorroNet", (STRPTR)"%s", (STRPTR)buttons };
-    return EasyRequest(w, &es, NULL, (ULONG)text) == 1;
+    return easy(&es, text) == 1;
 }
 
 /* another interface started at boot with a fixed address */
@@ -1501,7 +1584,7 @@ static BOOL other_manual(void)
 {
     int i;
     for (i = 0; i < nifs; i++)
-        if (i != cur && ifs[i].atboot && ifs[i].mode == MODE_MANUAL && ifs[i].file[0])
+        if (i != cur && ifs[i].atboot && ifs[i].filemode == MODE_MANUAL && ifs[i].file[0])
             return TRUE;
     return FALSE;
 }
@@ -1547,6 +1630,10 @@ static void do_apply(void)
         request("No TCP/IP stack is running. The settings are saved\nand used when the network starts.");
         return;
     }
+    if (f->live && Stricmp((STRPTR)f->livename, (STRPTR)f->name)) {
+        request("The settings are saved. The new name of a\nrunning interface is used after a restart.");
+        return;
+    }
     if (f->live && (Stricmp((STRPTR)f->livedev, (STRPTR)f->device) || f->liveunit != f->unit)) {
         request("The settings are saved. A new device or unit\nfor a running interface is used after a restart.");
         return;
@@ -1555,7 +1642,7 @@ static void do_apply(void)
         status("Saved. A PPP connection uses it when it connects again.");
         return;
     }
-    SetWindowPointer(w, WA_BusyPointer, TRUE, TAG_DONE);
+    lock_win();
     status(f->mode == MODE_DHCP ? "Asking the DHCP server for an address..." : "Setting the address...");
     if (f->wireless && ssid[0] && exists("C:WirelessManager") && !FindTask((STRPTR)"WirelessManager")) {
         snprintf(cmd, sizeof(cmd), "Run <>NIL: C:WirelessManager DEVICE=%s UNIT=%ld", f->device, (long)f->unit);
@@ -1623,7 +1710,7 @@ static void do_apply(void)
     fill_ifaces();
     show_addr(f);
     RefreshGList((struct Gadget *)gad[G_LIST], w, NULL, -1);
-    SetWindowPointer(w, WA_BusyPointer, FALSE, TAG_DONE);
+    unlock_win();
     if (rc == 0) {
         snprintf(s, sizeof(s), "%s: %s%s%s%s", f->name, f->now, link_speed(f), livegw[0] ? ", gateway " : "", livegw);
         status(s);
@@ -1730,7 +1817,7 @@ static void do_options(void)
     snprintf(text, sizeof(text), "%s%s%s%s", o ? "Settings of the stack:\n" : "", o ? own : "",
              s ? (o ? "\n\nAnother stack:\n" : "Another stack:\n") : "", s ? sel : "");
     es.es_GadgetFormat = (STRPTR)(o && s ? "Settings|Another Stack|Cancel" : o ? "Settings|Cancel" : "Another Stack|Cancel");
-    r = EasyRequest(w, &es, NULL, (ULONG)text);
+    r = easy(&es, text);
     if (!r)
         return;
     if (o && r == 1) {
@@ -2103,11 +2190,17 @@ static void do_remove(void)
         }
     }
     if (f->live) {
-        snprintf(cmd, sizeof(cmd), "ConfigureNetInterface \"%s\" QUIET DOWN", f->name);
+        snprintf(cmd, sizeof(cmd), "ConfigureNetInterface \"%s\" QUIET DOWN", f->livename);
         run(cmd);
     }
     if (f->file[0]) {
-        DeleteFile((STRPTR)f->file);
+        if (!DeleteFile((STRPTR)f->file)) {
+            request("Its file could not be deleted: is it, or\nthe disk, protected? It is still there.");
+            read_live();
+            fill_ifaces();
+            show(cur);
+            return;
+        }
         snprintf(old, sizeof(old), "%s.info", f->file);
         DeleteFile((STRPTR)old);
     }
@@ -2120,7 +2213,7 @@ static void do_remove(void)
 
 static void load_all(void)
 {
-    int i, j;
+    int i;
     nifs = 0;
     if (foreign()) {
         read_foreign();
@@ -2128,12 +2221,6 @@ static void load_all(void)
     }
     scan_dir(IFDIR, TRUE);
     scan_dir(OFFDIR, FALSE);
-    read_live();
-    /* Storage holds templates for every card: only the ones in use show */
-    for (i = j = 0; i < nifs; i++)
-        if (!template_only(&ifs[i]) || !Strnicmp((STRPTR)"Net", (STRPTR)ifs[i].name, 3))
-            ifs[j++] = ifs[i];
-    nifs = j;
     qsort(ifs, nifs, sizeof(Iface), cmp_iface);
     read_live();
     read_livegw();
@@ -2334,6 +2421,10 @@ int main(int argc, char **argv)
         UnlockPubScreen(NULL, scr);
         if (win) DisposeObject(win);
         free_choosers();
+        FreeListBrowserList(&iflist);
+        FreeListBrowserList(&netlist);
+        if (SocketBase)
+            CloseLibrary(SocketBase);
         drop_port();
         return RETURN_FAIL;
     }
@@ -2447,11 +2538,11 @@ int main(int argc, char **argv)
                 case G_SCAN:
                     if (cur >= 0) {
                         int n;
-                        SetWindowPointer(w, WA_BusyPointer, TRUE, TAG_DONE);
+                        lock_win();
                         status("Looking for networks...");
                         n = scan(&ifs[cur]);
                         fill_nets();
-                        SetWindowPointer(w, WA_BusyPointer, FALSE, TAG_DONE);
+                        unlock_win();
                         status(n < 0 ? "This device cannot look for networks: type the name." :
                                n == 0 ? "No network found." : "Pick a network, type its password, then Apply.");
                     }
@@ -2459,7 +2550,7 @@ int main(int argc, char **argv)
                 case G_NEW:    do_new(); break;
                 case G_REMOVE: do_remove(); break;
                 case G_SAVE:   do_save(); fill_ifaces(); break;
-                case G_APPLY:  do_apply(); break;
+                case G_APPLY:  do_apply(); fill_ifaces(); break;
                 case G_TEST:   do_test("TEST", "CON:40/60/560/180/ZorroNet - Test/AUTO/CLOSE/WAIT"); break;
                 case G_SPEED:  do_test("SPEED", "CON:60/80/560/180/ZorroNet - Speed Test/AUTO/CLOSE/WAIT"); break;
                 case G_OPTS:   do_options(); break;
