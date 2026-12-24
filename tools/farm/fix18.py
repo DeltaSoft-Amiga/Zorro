@@ -81,7 +81,26 @@ def closes(a):
         a.do("Wait 1"); n = [w for w in a.wins() if w["t"] == "About Zorro"]; o.append(how + (" STAYS" if n else " ok"))
         if n: a.click(w["x"] + w["w"] // 2, w["y"] + w["h"] - 18); a.do("Wait 1")
     return ", ".join(o)
-CASES = {"closes": closes, "search": search, "about": about, "module": module, "connect": behind("CMD CONNECT", "Zorro - Connect"), "themes": behind("CMD THEMES", "Zorro - Icon Themes"), "rename": behind("CMD RENAME", "Zorro - Rename", ("CMD SELALL",)),
+def control(a):
+    """no Zorro at all: does the machine itself stop answering?"""
+    if "Utilities/Zorro" in a.do("Status"): return "Zorro is running"
+    e = time.time() + 60; n = 0
+    while time.time() < e: a.do("@move %d %d" % (300 + n % 500, 200 + n % 300)); a.wins(); n += 1; n % 9 or a.do("Status")
+    return "%d rounds without Zorro" % n
+def trashsub(a):
+    """Del in a folder of the Trashcan asks and deletes; it does not throw away once more"""
+    a.do("MakeDir Work:Trashcan Work:Trashcan/old", "Copy SYS:Trashcan.info Work:Trashcan.info", "Echo >Work:Trashcan/old/junk x", "Echo >Work:top x")
+    fresh(a, "GO Work:Trashcan/old", "SELECT junk"); front(a); a.do("Run >NIL: <NIL: rx \"address ZORRO; 'CMD TRASH'\"", "Wait 2"); w = a.wins()[0]
+    if w["t"] != "Zorro - Delete": return "no question: %s, %s" % (w["t"], a.do("List Work:Trashcan ALL LFORMAT %p%n").split())
+    a.click(w["x"] + 45, w["y"] + w["h"] - 13); a.do("Wait 2"); r = a.do("List Work:Trashcan ALL LFORMAT %p%n").split()
+    a.rx("GO Work:", "SELECT top", "CMD TRASH"); a.do("Wait 2"); return "asked; after it %s; top went to %s" % (r, a.do("List Work:Trashcan ALL LFORMAT %p%n").split())
+def clipkeep(a):
+    """what was cut while a paste runs stays in the clipboard"""
+    a.do("MakeDir RAM:big RAM:to", "Copy SYS:Libs RAM:big ALL >NIL:", "Protect RAM:big/#? rwed ALL >NIL:", t=60)
+    fresh(a); r = a.rx("GO RAM:", "SELECT big", "CMD CUT", "GO Work:", "CMD PASTE", "GO RAM:z", "SELECT empty", "CMD CUT", "JOB", t=30); time.sleep(12); a.shot(OUT + "/clipkeep.png"); q = [w["t"] for w in a.wins()]
+    if not q[0].endswith("- Zorro"): return "question: %s; left in big: %s" % (q, a.do("List RAM:big ALL LFORMAT %p%n").split())
+    s = a.rx("JOB", "GO RAM:to", "CMD PASTE", "SLEEP 100"); return "%s ... %s -> %s" % (r[-30:].split(), s[:20].split(), a.do("List RAM:to LFORMAT %n").split())
+CASES = {"trashsub": trashsub, "clipkeep": clipkeep, "control": control, "closes": closes, "search": search, "about": about, "module": module, "connect": behind("CMD CONNECT", "Zorro - Connect"), "themes": behind("CMD THEMES", "Zorro - Icon Themes"), "rename": behind("CMD RENAME", "Zorro - Rename", ("CMD SELALL",)),
          "palette": behind("CMD PALETTE", "Zorro - "), "compare": behind("CMD COMPARE", "Zorro - Compare", ("CMD SPLITV", "GO RAM:z 0", "GO Work:smp 1")), "delete": behind("CMD DELETE", "Zorro", ("SELECT readme.txt",)),
          "lone": lone, "programs": programs, "backdrop": backdrop}
 if __name__ == "__main__":

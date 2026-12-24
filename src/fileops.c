@@ -40,6 +40,8 @@
 #define COPYBUF_BIG   (256 * 1024)
 #define COPYBUF_SMALL (16 * 1024)
 
+ZJob *zjob;                     /* the running job, or NULL */
+
 /* ------------------------------------------------------------------ */
 /* clipboard                                                           */
 
@@ -112,6 +114,8 @@ void clip_set(Pane *p, BOOL cut)
     clip_clear();
     clip = collect_selected(p, &nclip);
     clipcut = cut;
+    if (zjob)
+        zjob->fromclip = FALSE;         /* it will not empty this one at its end */
     if (nclip) {
         snprintf(msg, sizeof(msg), "%u item%s %s to the clipboard",
                  nclip, nclip == 1 ? "" : "s", cut ? "cut" : "copied");
@@ -122,7 +126,6 @@ void clip_set(Pane *p, BOOL cut)
 /* ------------------------------------------------------------------ */
 /* the job                                                             */
 
-ZJob *zjob;                     /* the running job, or NULL */
 static struct Task *mainTask;
 static BYTE donesig = -1;
 
@@ -471,7 +474,10 @@ static BOOL upload(ZJob *j, ZRemote *f, char *src, char *rdir, struct FileInfoBl
     }
     if (fib->fib_DirEntryType > 0) {
         LONG e;
-        rem_mkdir(f, rdir);                     /* fine if it exists */
+        if (!rem_mkdir(f, rdir) && !rem_isdir(f, rdir)) {       /* fine if it exists */
+            ok = report_text(j, "Cannot create folder", rdir, f->error);
+            goto out;
+        }
         j->files_done++;
         while (ok && !j->abort) {
             if (!ExNext(l, fib)) {
@@ -1651,16 +1657,9 @@ void fileops_trash(Pane *p)
         fileops_delete(p);              /* asks first */
         return;
     }
-    {
-        /* already in the Trashcan: Delete empties it */
-        BPTR a = Lock((STRPTR)p->path, SHARED_LOCK), b = Lock((STRPTR)trash, SHARED_LOCK);
-        BOOL inside = a && b && SameLock(a, b) == LOCK_SAME;
-        if (a) UnLock(a);
-        if (b) UnLock(b);
-        if (inside) {
-            fileops_delete(p);
-            return;
-        }
+    if (inside_of(p->path, trash)) {    /* already thrown away */
+        fileops_delete(p);
+        return;
     }
     if (!(v = collect_selected(p, &n)) || !n) {
         free_paths(v, 0);

@@ -588,6 +588,11 @@ Next version
     in SYS:WBStartup; a drawer in the Programs menu opens in Zorro
   - ARexx: SELECTED, SELECT and KEY returned the error of an earlier call
   - icon themes: a damaged .zip could overwrite memory
+  - moving a folder to a server that refused it: an empty one was lost
+  - lists: a drag that starts with Shift held moves, as in the icon view;
+    after a Shift+click the status line counts right
+  - Delete in a folder inside the Trashcan deletes (it asks first)
+  - what is cut while files are being pasted stays in the clipboard
   - SMB: after the connection was cut every file that followed failed too;
     now Zorro connects again
 

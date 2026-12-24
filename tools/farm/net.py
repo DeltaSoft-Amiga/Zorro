@@ -73,6 +73,25 @@ def copies(proto):
         cmd("CMD RELOAD", 2); a.shot(OUT + "/net-%s-end.png" % proto)
         return "; ".join(o) + " " + quit_zorro(a)
     return ("copies." + proto, fn)
+def refused(proto):
+    """moving to a folder of the server that cannot be written: nothing may get lost here"""
+    def fn(a):
+        d = fill(a); shutil.rmtree(d); os.makedirs(d); os.chmod(d, 0o555)
+        try:
+            a.do("Delete >NIL: ENVARC:Zorro/known_hosts ENV:Zorro/known_hosts"); fresh(a, "CMD SPLITV")
+            if not online(a): return "no network"
+            a.do("Delete >NIL: RAM:q ALL FORCE", "MakeDir RAM:q RAM:q/hollow", "Echo >RAM:q/file text"); a.rx("GO RAM:q 1")
+            if not go(a, proto): return "did not open: " + repr(a.wins()[:2])
+            def cmd(c, w=1): a.do("Run >NIL: <NIL: rx \"address ZORRO; '%s'\"" % c); time.sleep(w)
+            a.key("TAB"); time.sleep(1); cmd("CMD SELALL"); cmd("CMD MOVEOTHER", 5); n = 0
+            while n < 8:
+                w = a.wins()[0]
+                if w["t"].endswith("- Zorro") or not w["t"].startswith("Zorro"): break
+                a.shot(OUT + "/net-%s-refused%d.png" % (proto, n)); a.click(w["x"] + 45, w["y"] + w["h"] - 13); time.sleep(3); n += 1
+            left = sorted(a.do("List RAM:q LFORMAT %n").split())
+            return "%s, %d questions, %s" % ("ok" if left == ["file", "hollow"] else "LOST: only %s left" % left, n, quit_zorro(a))
+        finally: os.chmod(d, 0o755)
+    return ("refused." + proto, fn)
 def search(proto):
     """names and words found below the first folder too"""
     def fn(a):
@@ -99,7 +118,7 @@ def item(proto, it):
         return "%s new=%s %s" % (r.strip(), [w["t"] for w in a.wins() if (w["t"], w["w"]) not in w0], quit_zorro(a))
     return ("%s|%d.%d.%d|%s" % (proto, it["m"], it["i"], it["s"], it["t"].split("  ")[0]), fn)
 if __name__ == "__main__":
-    servers(); jobs = [copies(p) for p in URL] + [search(p) for p in URL]
+    servers(); jobs = [copies(p) for p in URL] + [search(p) for p in URL] + [refused(p) for p in ("ftp", "sftp", "samba")]
     if len(sys.argv) > 2 and sys.argv[2] != "walk": jobs = [j for j in jobs if j[0] in sys.argv[2:]]
     elif len(sys.argv) > 2: jobs = [item(p, i) for p in ("ftp", "sftp", "samba") for i in json.load(open(FARM + "/items.json"))]
     t = time.time(); res = run(jobs, sample, n=int(sys.argv[1]))

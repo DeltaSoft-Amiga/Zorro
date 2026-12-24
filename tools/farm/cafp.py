@@ -18,7 +18,7 @@ def zorro_only(a):
 class CafZ(Caf):
     """for the tests made for AmigaOS 3.2: Zorro installed, not started; the programs' drawers in Stuff:"""
     stuffdir = CAF + "/stuff"
-    def mmu(self): self.conf["jit_compiler"] = int(os.environ.get("CAF_JIT", 0))     # with it FS-UAE loses an answer of its host disks now and then
+    def mmu(self): self.conf["jit_compiler"] = int(os.environ.get("CAF_JIT", 1))     # with it FS-UAE loses an answer of its host disks now and then; without it CaffeineOS does not start
     def prep(self):
         zorro_only(self); shutil.rmtree(self.work + "/Z")
         for f in ("Zorro", "Zorro.info"): os.remove(self.sys + "/WBStartup/" + f)

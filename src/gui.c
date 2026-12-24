@@ -3148,6 +3148,7 @@ BOOL gui_handle(ULONG result, UWORD code)
         case GID_LB1:
             if (code == ZACTIVE_CODE) {
                 gui_set_active(id - GID_LB0);
+                gui_update_status();
                 break;
             }
             if (code == ZCLICK_CODE) {
