@@ -68,6 +68,7 @@ def quit_zorro(a):
             time.sleep(.25)
             if not zorro_runs(a): return note
         close_extra(a)
+    a.shot(OUT + "/noquit-%s.png" % a.name); a.seg(); print("WOULD NOT QUIT", a.name, a.wins(), a.tasks(["zorro"])[:3000], flush=True)
     a.do("Break `Status COMMAND SYS:Utilities/Zorro` C"); time.sleep(1.5)
     return note + ("had to break it" if not zorro_runs(a) else "WOULD NOT QUIT")
 

@@ -233,7 +233,8 @@ class Amiga:
 
     def install(self):
         for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate"):
-            shutil.copy(ZORRO + "/" + f, self.sys + "/Utilities/" + f)
+            b = os.environ.get("ZORRO_BIN", ZORRO)      # another build of them
+            shutil.copy((b if os.path.exists(b + "/" + f) else ZORRO) + "/" + f, self.sys + "/Utilities/" + f)
         for f in os.listdir(ZORRO + "/C"):
             shutil.copy(ZORRO + "/C/" + f, self.sys + "/C/" + f)
 
@@ -400,6 +401,7 @@ def run(tests, setup, n=16, **conf):
                     except Exception as x: print("no task list:", x)
                     try: a.shot(OUT + "/dead-%s-%s.png" % (name.replace("/", "_"), a.name))
                     except Exception: pass
+                    print("DEAD", name, a.name, e, "trace:", a.trace[-14:], flush=True)
                     with lock: res.append((name, "DEAD %s (last: %s)" % (e, a.trace[-3:]), brief(None, a.hits()[-6000:])))
                     up = False; break
                 except Exception:
