@@ -1376,8 +1376,12 @@ void pane_open_wb(Pane *p)
 {
     ZEntry *e = pane_cursor(p);
     char full[ZPATH_MAX];
-    if (!e || p->arc || search_foreign(p))
+    if (!e)
         return;
+    if (p->arc || p->rem || search_foreign(p)) {
+        gui_flash("Workbench opens only files on a disk");
+        return;
+    }
     pane_entry_path(p, e, full, sizeof(full));
     OpenWorkbenchObjectA(full, NULL);
 }

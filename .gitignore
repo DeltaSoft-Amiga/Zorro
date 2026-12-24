@@ -9,3 +9,6 @@ __pycache__/
 C/
 ZorroNet
 ZorroTheme
+tools/farm/zagent
+tools/farm/zwatch
+__pycache__/

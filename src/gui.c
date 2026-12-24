@@ -611,7 +611,8 @@ static Object *make_panegroup(int i)
     End;
 }
 
-static Object *make_panes(void)
+/* the panes' gadgets are gone, or soon will be: nobody is to talk to them */
+static void forget_gadgets(void)
 {
     int i;
     for (i = 0; i < ZPANES; i++) {
@@ -624,6 +625,11 @@ static Object *make_panes(void)
         zpane[i].fstr = NULL;
         zpane[i].ftext = NULL;
     }
+}
+
+static Object *make_panes(void)
+{
+    forget_gadgets();
     if (zsplit == SPLIT_NONE)
         return G->panesgrp = VLayoutObject,
             GA_ID, GID_PANES,
@@ -848,6 +854,24 @@ void gui_set_active(int i)
     gui_update_status();
 }
 
+/* clicks still waiting in the window's port name their gadget, and
+ * window.class looks into it: not when the gadget is gone (the ID says enough) */
+static void forget_clicks(void)
+{
+    struct Node *n;
+    if (!zwin->UserPort)
+        return;
+    Forbid();
+    for (n = zwin->UserPort->mp_MsgList.lh_Head; n->ln_Succ; n = n->ln_Succ) {
+        struct IntuiMessage *im = (struct IntuiMessage *)n;
+        struct TagItem *t;
+        if (im->Class == IDCMP_IDCMPUPDATE && im->IAddress
+            && (t = FindTagItem(LAYOUT_RelAddress, (struct TagItem *)im->IAddress)))
+            t->ti_Data = 0;
+    }
+    Permit();
+}
+
 static void rebuild_panes(void)
 {
     Object *np;
@@ -865,6 +889,7 @@ static void rebuild_panes(void)
     /* SetAttrs, not SetGadgetAttrs: nothing may render before WM_RETHINK
      * has laid the new gadgets out */
     SetAttrs(G->holder, LAYOUT_RemoveChild, (ULONG)G->panesgrp, TAG_DONE);
+    forget_clicks();
     np = make_panes();
     SetAttrs(G->holder, LAYOUT_AddChild, (ULONG)np, TAG_DONE);
     /* the new listbrowsers were created with their lists attached */
@@ -1034,6 +1059,14 @@ BOOL gui_new_window(const char *path, BOOL split)
     h = zscr->Height * 3 / 4;
     if (w < 560) w = zscr->Width;
     if (h < 300) h = zscr->Height - zscr->BarHeight - 1;
+    if (!zprefs.w) {
+        /* the first start: in the middle. Not WPOS_CENTERSCREEN, which reckons
+         * with the smallest size and leaves the window in the corner */
+        zprefs.w = w;
+        zprefs.h = h;
+        zprefs.x = (zscr->Width - w) / 2;
+        zprefs.y = zscr->BarHeight + 1 + (zscr->Height - zscr->BarHeight - 1 - h) / 2;
+    }
     if (zprefs.w) {
         /* the saved box, kept on this screen */
         if (zprefs.w > zscr->Width) zprefs.w = zscr->Width;
@@ -1226,6 +1259,7 @@ void gui_close_window(ZWinCtx *c)
     if (zwinobj)
         DisposeObject(zwinobj);
     zwinobj = NULL;
+    forget_gadgets();
     if (G->appport) {
         struct Message *m;
         while ((m = GetMsg(G->appport)))

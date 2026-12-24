@@ -1080,13 +1080,21 @@ static BOOL add_quoted(char *cmd, ULONG *len, const char *name)
     return TRUE;
 }
 
+/* a soft link? (LhA gives up at the first one, and all after it are left out) */
+static BOOL is_softlink(BPTR dir, const char *name)
+{
+    char to[300];
+    return ReadLink(((struct FileLock *)BADDR(dir))->fl_Task, dir, (STRPTR)name, (STRPTR)to, sizeof(to)) > 0;
+}
+
 /* the archiver, run in the folder of the files; again and again if there
  * are more names than one command can take (both add to what is there) */
 static void pack(ZJob *j)
 {
     char *cmd = AllocVec(PACK_CMD, MEMF_ANY);
     BPTR dir, old, nil;
-    ULONG k = 0, len;
+    ULONG k = 0, len, links = 0;
+    BOOL zip = str_endsi(j->dest, ".zip");
     if (!cmd) {
         report(j, ERROR_NO_FREE_STORE, "Cannot create", j->dest);
         return;
@@ -1097,15 +1105,24 @@ static void pack(ZJob *j)
     if ((dir = Lock((STRPTR)j->sbuf, SHARED_LOCK))) {
         old = CurrentDir(dir);
         while (k < j->nsrc && !j->rc && !j->abort) {
-            ULONG first = k;
-            strcpy(cmd, str_endsi(j->dest, ".zip") ? "C:Zip -r -q" : "C:LhA -r -q a");
+            ULONG first = k, names = 0;
+            strcpy(cmd, zip ? "C:Zip -r -q" : "C:LhA -r -q a");
             len = strlen(cmd);
             add_quoted(cmd, &len, j->dest);
             xstrlcpy(j->current, path_file(j->dest), sizeof(j->current));
-            while (k < j->nsrc && k - first < PACK_FILES && add_quoted(cmd, &len, path_file(j->src[k])))
-                k++;
+            for (; k < j->nsrc && k - first < PACK_FILES; k++) {
+                if (!zip && is_softlink(dir, path_file(j->src[k]))) {
+                    links++;
+                    continue;
+                }
+                if (!add_quoted(cmd, &len, path_file(j->src[k])))
+                    break;
+                names++;
+            }
             if (k == first)
                 break;
+            if (!names)
+                continue;
             nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
             j->rc = SystemTags((STRPTR)cmd, SYS_Input, (ULONG)nil, SYS_Output, 0, TAG_DONE);
             if (nil) Close(nil);
@@ -1114,7 +1131,11 @@ static void pack(ZJob *j)
         CurrentDir(old);
         UnLock(dir);
         if (j->rc)
-            ask(j, "Zorro", "OK", "The archiver reported an error (return code %d).", (int)j->rc);
+            ask(j, "Zorro - Compress", "OK", "%s could not pack everything (return code %d):\n"
+                "files may be missing from \"%s\".", zip ? "Zip" : "LhA", (int)j->rc, path_file(j->dest));
+        else if (links && !j->abort)
+            ask(j, "Zorro - Compress", "OK", "LhA cannot pack links: %d left out.\n"
+                "(A .zip archive takes them.)", (int)links);
     } else
         report(j, IoErr(), "Cannot read", j->sbuf);
     FreeVec(cmd);
@@ -1240,7 +1261,6 @@ static void worker(void)
                 *dot = 0;
             else        /* the archive itself has that name */
                 xstrlcpy(dir + strlen(dir), "_files", sizeof(dir) - strlen(dir));
-            if ((l = CreateDir((STRPTR)dir))) UnLock(l);
             set_current(j, j->src[i]);
             if (!(a = arc_open(j->src[i], &err))) {
                 if (ask(j, "Zorro", "Skip|Cancel", "Cannot open archive\n\"%s\"\n\n%s",
@@ -1248,6 +1268,7 @@ static void worker(void)
                     j->abort = TRUE;
                 break;
             }
+            if ((l = CreateDir((STRPTR)dir))) UnLock(l);    /* it is an archive */
             if (j->arc) arc_close(j->arc);
             j->arc = a;
             {

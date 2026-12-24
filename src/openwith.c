@@ -655,8 +655,14 @@ BOOL openwith_pick(Pane *p)
     char prog[ZPATH_MAX];
     BOOL ok = FALSE, picked = FALSE;
 
-    if (!usable(p) || !(n = pane_selected_entries(p, v, OW_ARGS)))
+    if (!usable(p)) {
+        gui_flash("Open With works on files on a disk");
         return FALSE;
+    }
+    if (!(n = pane_selected_entries(p, v, OW_ARGS))) {
+        gui_flash("Nothing selected");
+        return FALSE;
+    }
     if (!(AslBase = OpenLibrary((STRPTR)"asl.library", 39)))
         return FALSE;
     if ((fr = AllocAslRequestTags(ASL_FileRequest,
