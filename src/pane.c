@@ -1366,6 +1366,10 @@ static void open_entry(Pane *p, ZEntry *e)
         gui_install_theme(full);
         return;
     }
+    if (is_module(full)) {
+        gui_flash("This is a part of the system that programs use: it cannot be started");
+        return;
+    }
     /* exactly what a double-click on Workbench would do */
     if (!OpenWorkbenchObjectA(full, NULL)) {
         char msg[ZPATH_MAX + 64];
@@ -1386,6 +1390,10 @@ void pane_open_wb(Pane *p)
         return;
     }
     pane_entry_path(p, e, full, sizeof(full));
+    if (is_module(full)) {
+        gui_flash("This is a part of the system that programs use: it cannot be started");
+        return;
+    }
     OpenWorkbenchObjectA(full, NULL);
 }
 

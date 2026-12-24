@@ -31,7 +31,7 @@ static void take(struct Task *t)
 
 /* read from outside, through the emulator's memory (farm.py: frozen()): the
  * last interrupts, with the supervisor stack that says where they came in */
-static struct { char magic[12]; ULONG self, base, at; ULONG r[64][48]; } W;
+static struct { char magic[12]; ULONG self, base, at; ULONG r[64][48]; ULONG alert, task, sp; } W;
 static struct Interrupt vb;
 ULONG tick(void)
 {
@@ -45,6 +45,17 @@ ULONG tick(void)
 extern void tick0(void);
 __asm(".globl _tick0\n_tick0:\ntick0: movem.l d2-d7/a2-a4,-(sp)\n jsr _tick\n movem.l (sp)+,d2-d7/a2-a4\n moveq #0,d0\n rts");
 
+/* a Software Failure: held here, for the farm to read who and where */
+void alerted(ULONG *sp)
+{
+    if (W.alert) for (;;) ;
+    W.sp = (ULONG)sp; W.task = (ULONG)SysBase->ThisTask; W.alert = sp[7];
+    Forbid();
+    for (;;) ;
+}
+extern void alert0(void);
+__asm(".globl _alert0\n_alert0: movem.l d0-d7/a0-a6,-(sp)\n pea (sp)\n jsr _alerted");
+
 int main(int argc, char **argv)
 {
     static char p[100], o[100], l[200];
@@ -57,6 +68,7 @@ int main(int argc, char **argv)
     W.self = (ULONG)&W; W.base = (ULONG)SysBase;
     vb.is_Node.ln_Type = NT_INTERRUPT; vb.is_Node.ln_Name = (char *)"zwatch"; vb.is_Code = (APTR)tick0;
     AddIntServer(5, &vb);
+    SetFunction((struct Library *)SysBase, -108, (APTR)alert0); CacheClearU();
     while (!(SetSignal(0, 0) & SIGBREAKF_CTRL_C)) {
         BPTR f = Lock((STRPTR)p, SHARED_LOCK);
         struct Node *t;

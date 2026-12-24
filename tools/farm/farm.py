@@ -194,6 +194,10 @@ class Amiga:
         for k in range(12):
             r = L(me + 24 + 192 * ((n1 - 1 - k) & 63), 48)
             out.append("INT " + (" ".join(self.where(" ".join("%08x" % x for x in r[8:30]))) if getattr(self, "segs", {}).get("Zorro") else "") + " " + " ".join("%08x" % x for x in r[8:24]))
+        al, at, asp = L(me + 24 + 192 * 64, 3)
+        if al:
+            b = rd(asp, 4000); v = " ".join("%08x" % struct.unpack(">I", b[i:i + 4]) for i in range(0, len(b) - 3, 2))
+            out.append("ALERT %08x task %08x %s, regs %s\n   in %s\n   stack %s" % (al, at, name(L(at + 10)), " ".join("%08x" % x for x in L(asp, 15)), " ".join(self.where(v)[:60]) if getattr(self, "segs", {}).get("Zorro") else "", b[60:900].hex(" ", 4)))
         def task(t, st):
             sp, up = L(t + 54), L(t + 62); n = max(0, min(200, (up - sp) // 4))
             s = " ".join("%08x" % x for x in L(sp, n)) if n > 1 else ""
@@ -201,8 +205,23 @@ class Amiga:
             if rd(t + 8, 1) == b"\x0d" and L(t + 172):
                 c = L(L(t + 172) * 4 + 16) * 4
                 if c: q = rd(c, 60); nm = q[1:1 + q[0]].decode("latin-1")
-            w = self.where(s) if getattr(self, "segs", {}).get("Zorro") else []
-            out.append("%s %08x pri %d wait %08x has %08x | %s\n      %s" % (st, t, struct.unpack("b", rd(t + 9, 1))[0], L(t + 22), L(t + 26), nm, " ".join(w[:30]) or s[:420]))
+            if L(t + 22) & 0x10 and up > sp:        # which semaphore it waits for, and who has that
+                lib = {}
+                for q in range(sp, min(up, sp + 400), 2):
+                    if L(q + 8) == t and 0x1000 < L(q) < 0x60000000:
+                        v = q
+                        for _ in range(20):
+                            x = L(v)
+                            if not 0x1000 < x < 0x60000000: break
+                            if L(x) == 0:
+                                sem = x - 20; ow = L(sem + 40); nm += "\n      semaphore %08x of %08x %s, nest %d; the longs before it %s" % (sem, ow, name(L(ow + 10)) if ow else "-", struct.unpack(">h", rd(sem + 14, 2))[0], " ".join("%08x" % y for y in L(sem - 72, 18))); break
+                            v = x
+                        else: continue
+                        break
+            w = []
+            if n > 1 and "Zorro" in nm and getattr(self, "segs", {}).get("Zorro"):      # longs may lie on odd words
+                b = rd(sp, min(6000, up - sp)); w = self.where(" ".join("%08x" % struct.unpack(">I", b[i:i + 4]) for i in range(0, len(b) - 3, 2)))
+            out.append("%s %08x pri %d wait %08x has %08x | %s\n      %s" % (st, t, struct.unpack("b", rd(t + 9, 1))[0], L(t + 22), L(t + 26), nm, " ".join(w[:60]) + "\n      " + s[:900]))
         task(this, "THIS")
         for off, st in ((406, "READY"), (420, "WAITS")):
             t = L(sb + off)

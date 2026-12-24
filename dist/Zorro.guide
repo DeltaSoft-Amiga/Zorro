@@ -557,6 +557,10 @@ Next version
   - faster on a real 68020: unpacking .lha archives (2.5 times as fast),
     copying many small files, searching inside big files
   - a file dragged or copied out of an archive takes its icon along
+  - a click on the toolbar while the panes were being laid out anew (after
+    Split or Preview, on a slow Amiga) could freeze everything
+  - a double click on a library, device or handler no longer starts it as a
+    program: with some of them the Amiga went down
   - ZorroMeter is 0.94: takes less of the processor before a 68040
 
 1.52 (24.12.2026)
