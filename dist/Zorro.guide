@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.5 (24.12.2026)
+@$VER: Zorro.guide 1.51 (24.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.5@{ub}
+                    @{b}Zorro 1.51@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -518,7 +518,7 @@ ZorroNet changes only the lines it sets (device, unit, address, netmask, configu
 @node History "History"
 @{b}History@{ub}
 
-Next version (not released yet)
+1.51 (24.12.2026)
   - ARexx: GO and SEARCH answer RC 10 when the volume is not there; they
     waited for a disk, or said that all was well
   - ZorroMeter 0.92: with Fahrenheit the weather showed Celsius numbers;
