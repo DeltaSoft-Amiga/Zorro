@@ -518,6 +518,24 @@ ZorroNet changes only the lines it sets (device, unit, address, netmask, configu
 @node History "History"
 @{b}History@{ub}
 
+Next version (not released yet)
+  - faster: the desktop is there in under 2 seconds on an A1200 (6 before),
+    the wallpaper follows when it is loaded; windows and folders open
+    faster, most of all the list view of drawers with programs
+  - smaller: about 500 KB less memory. SFTP and SMB are in files of their
+    own, Zorro.sftp and Zorro.smb, loaded when you open such a server; a
+    window now also opens on an A1200 with 1 MB of Fast RAM
+  - fixed: moving to another drive and choosing Skip could delete files
+    that had not been copied
+  - fixed: deleting or copying links to drawers. Only the link is deleted
+    now, never what is in the drawer it leads to, on FTP and SFTP too
+  - fixed: archives made with LhA held only the first files when there were
+    more than about 120
+  - fixed: Delete on SMB servers said it was done when it was not
+  - fixed: paths longer than AmigaDOS takes are reported, not cut short; the
+    same for long names from servers in Rename
+  - fixed: files stored in an archive as "/name" were listed, not extracted
+
 1.4 (24.12.2026)
   - copies to and from SFTP and SMB servers keep the date of the file, and
     Compare and Sync compares dates there too
