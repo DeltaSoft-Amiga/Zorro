@@ -2884,7 +2884,7 @@ static void drag_drop(void)
             return;
         }
         if (zdesk && w == zdesk)
-            desktop_drop((const char **)v, n, sx, sy, move && !src->arc && !src->virt);
+            desktop_drop((const char **)v, n, sx, sy, move, !src->arc && !src->virt);
         else if ((s = wbp_appwindow(w)))
             wbp_send(s, 0, n, (const char **)v, sx - w->LeftEdge, sy - w->TopEdge);
         else

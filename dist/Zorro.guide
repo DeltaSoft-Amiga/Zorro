@@ -78,7 +78,7 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 
 @{b}Selecting by dragging@{ub}: press on a row that is not selected and drag up or down to select the rows in between; above or below the list it scrolls.
 
-@{b}Drag and drop@{ub}: press on the selection and drag it (or drag any row sideways) out of the list (or any way in the icon view) and let them go over the other pane, a folder in either pane, a drive, folder or bookmark in Places, another Zorro window, a disk or drawer on the desktop, or a program's AppWindow. They are copied; hold Shift when you let go to move them. The right mouse button cancels.
+@{b}Drag and drop@{ub}: press on the selection and drag it (or drag any row sideways) out of the list (or any way in the icon view) and let them go over the other pane, a folder in either pane, a drive, folder or bookmark in Places, another Zorro window, a disk or drawer on the desktop, or a program's AppWindow. They are copied; hold Shift when you let go to move them. On a Trashcan they are always moved. The right mouse button cancels.
 
 @{b}Preview@{ub} (Ctrl+P) shows the details of the file under the cursor, pictures (through datatypes, scaled) and the start of text files.
 
@@ -142,7 +142,7 @@ Started with DESKTOP (Shell argument or tool type), Zorro takes over the Workben
 
 Disks and drawers open in file manager windows, one for each, as on Workbench (a drawer that is open already comes to the front); programs and projects open as on Workbench. Amiga+N on the desktop opens a window, and starting Zorro again (from its icon or a Shell) opens a folder in the running Zorro.
 
-@{b}Mouse@{ub}: click and Shift+click select, drag on the empty desktop draws a lasso, drag icons to move them. Let icons go over a disk or drawer to copy them there, over the file manager window to copy them into its folder, over an AppIcon or a program's window to hand them to it, over a program's icon to start it with them.
+@{b}Mouse@{ub}: click and Shift+click select, drag on the empty desktop draws a lasso, drag icons to move them. Let icons go over a disk or drawer to copy them there (over a Trashcan they are moved), over the file manager window to copy them into its folder, over an AppIcon or a program's window to hand them to it, over a program's icon to start it with them.
 
 @{b}Menus@{ub}: Desktop (File Manager, Execute Command, Redraw, Update, Quit Desktop), Window (Select Contents, Clean Up, Snapshot All), Icons (Open, Information, Snapshot, Put Away, Format Disk, Empty Trash) and Tools.
 
@@ -517,6 +517,22 @@ ZorroNet changes only the lines it sets (device, unit, address, netmask, configu
 
 @node History "History"
 @{b}History@{ub}
+
+Next version
+  - closing a window or quitting could freeze the Amiga: Zorro still spoke
+    to gadgets that were already gone; the same for clicks that waited while
+    the view changed (split, tabs, list or icons)
+  - gadtools.library 47.16 (AmigaOS 3.2) reads its settings from a wrong
+    place: ZorroMeter could hang opening Settings or Alerts, and Zorro at
+    the start. Both keep clear of that now
+  - a link to a file opens the file; it was taken for a folder
+  - Compress to .lha with a link among the files packed only the first ones;
+    the link is left out now, and you are told
+  - files let go on the Trashcan are moved there; they were copied
+  - the first window opens in the middle of the screen, and New Window next
+    to the old one, not right over it
+  - Extract Here on a file that is no archive leaves no empty folder; Open
+    With and Open with Workbench say why when they can do nothing
 
 1.51 (24.12.2026)
   - ARexx: GO and SEARCH answer RC 10 when the volume is not there; they
