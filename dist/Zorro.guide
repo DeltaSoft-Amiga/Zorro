@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.51 (24.12.2026)
+@$VER: Zorro.guide 1.52 (24.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.51@{ub}
+                    @{b}Zorro 1.52@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -518,7 +518,7 @@ ZorroNet changes only the lines it sets (device, unit, address, netmask, configu
 @node History "History"
 @{b}History@{ub}
 
-Next version
+1.52 (24.12.2026)
   - closing a window or quitting could freeze the Amiga: Zorro still spoke
     to gadgets that were already gone; the same for clicks that waited while
     the view changed (split, tabs, list or icons)
@@ -535,6 +535,7 @@ Next version
     to the old one, not right over it
   - Extract Here on a file that is no archive leaves no empty folder; Open
     With and Open with Workbench say why when they can do nothing
+  - ZorroMeter is 0.93
 
 1.51 (24.12.2026)
   - ARexx: GO and SEARCH answer RC 10 when the volume is not there; they
