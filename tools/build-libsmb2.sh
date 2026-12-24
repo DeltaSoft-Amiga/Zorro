@@ -22,6 +22,8 @@ SRCS="aes aes128ccm alloc errors init hmac hmac-md5 libsmb2 md4c md5 ntlmssp pdu
 # Zorro's fixes to libsmb2 (third_party/libsmb2/*.patch), applied once
 grep -q "Zorro: a guest" $SMB/lib/libsmb2.c ||
   patch -d $SMB -p1 < third_party/libsmb2/guest-nosign.patch || exit 1
+grep -q "Zorro: nor its tree" $SMB/lib/libsmb2.c ||
+  patch -d $SMB -p1 < third_party/libsmb2/guest-tree.patch || exit 1
 grep -q "smb2_set_write_time" $SMB/lib/sync.c ||
   patch -d $SMB -p1 < third_party/libsmb2/write-time.patch || exit 1
 

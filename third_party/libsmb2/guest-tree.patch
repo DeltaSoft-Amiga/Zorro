@@ -1,0 +1,14 @@
+--- a/lib/libsmb2.c	2026-12-24 11:21:26.024231085 +0200
++++ b/lib/libsmb2.c	2026-12-24 11:21:26.040527888 +0200
+@@ -1112,6 +1112,11 @@
+                         free_c_data(smb2, c_data);
+                         return;
+                 }
++                /* Zorro: nor its tree connect, which SMB 3.1.1 signs otherwise:
++                 * Samba refuses the share to a user it took in as a guest */
++                if (rep->session_flags & (SMB2_SESSION_FLAG_IS_GUEST |
++                                          SMB2_SESSION_FLAG_IS_NULL))
++                        pdu->never_sign = 1;
+                 smb2_queue_pdu(smb2, pdu);
+                 if (smb2->queue_rejected) {
+                         smb2_close_context(smb2);
