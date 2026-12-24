@@ -331,7 +331,7 @@
 - Zorro: Desktop > Network... και στο δεξί κλικ της επιφάνειας. ZorroMeter: διπλό κλικ στο δίκτυο. Και τα δύο τρέχουν την πλήρη διαδρομή του PROGDIR:ZorroNet (το PROGDIR: δεν ισχύει στη νέα διεργασία: "Please insert volume PROGDIR").
 - Σφάλματα που βρέθηκαν στη δοκιμή: (1) το checkbox δεν ζωγραφιζόταν μετά από SetGadgetAttrs (τώρα RefreshGList όταν το ζητά η κλάση)· (2) μετά από Save όλα έδειχναν "not running": υπερχείλιση της στοίβας των 4 KB του Run (εξαφανιζόταν με debug κώδικα)· τώρα swapstack με 32 KB όπως Zorro/ZorroMeter· (3) η μετονομασία γινόταν στον δίσκο πριν από τον έλεγχο των πεδίων (το PPPoE έγινε MyNet ενώ το Save απέτυχε)· τώρα μόνο στο save_iface.
 - Δοκιμάστηκαν στο Zorro-Test (A2065, slirp): Manual→Manual (10.0.2.16), DHCP→Manual (10.0.2.20 με gateway), Manual→DHCP (10.0.2.15, lease, gateway 10.0.2.2), DHCP→DHCP, Test (ping aminet.net 0% απώλειες), New+μετονομασία+Save (με εικονίδιο), Remove (στο .removed), PPP, Network... από το Zorro και διπλό κλικ στο ZorroMeter, δεύτερη εκκίνηση. **Δεν** δοκιμάστηκαν: Wi-Fi (Scan, Wireless.prefs, WirelessManager) σε πραγματικό υλικό, αποτυχία DHCP με επιστροφή της παλιάς διεύθυνσης, Link-local.
-- Ανοιχτό: ο WirelessManager (Neil Cafferkey, στο AROS: template `DEVICE/A,UNIT/K/N,CONFIG/K,VERBOSE/S,NOGUI/S`, διαβάζει ENV:Sys/Wireless.prefs) δεν βρέθηκε ως 68k εκτελέσιμο στο Aminet· στο wifipi.device η σύνδεση γίνεται με `S2_SETOPTIONS` (S2INFO_SSID, S2INFO_WPAInfo) και `S2_SETKEY` από τον client. Αν δεν υπάρχει WirelessManager για 3.x, το ZorroNet θα χρειαστεί να κάνει μόνο του τη σύνδεση (και το WPA2 handshake).
+- Ανοιχτό: ο WirelessManager (Neil Cafferkey, στο AROS: template `DEVICE/A,UNIT/K/N,CONFIG/K,VERBOSE/S,NOGUI/S`, διαβάζει ENV:Sys/Wireless.prefs) δεν βρέθηκε ως 68k εκτελέσιμο στο Aminet (διόρθωση 25/12/2026: υπάρχει, WirelessManager 1.5 στο driver/net/prism2v2.lha)· στο wifipi.device η σύνδεση γίνεται με `S2_SETOPTIONS` (S2INFO_SSID, S2INFO_WPAInfo) και `S2_SETKEY` από τον client. Αν δεν υπάρχει WirelessManager για 3.x, το ZorroNet θα χρειαστεί να κάνει μόνο του τη σύνδεση (και το WPA2 handshake).
 
 ## ZorroTheme 1.0: μετατροπή θεμάτων εικονιδίων Linux πάνω στην Amiga (23.12.2026)
 
@@ -484,3 +484,14 @@
 - Του AmigaOS 3.2, όχι δικό μας: Esc στο MultiView όσο στήνει ένα .guide παγώνει την Amiga, και χωρίς Zorro
 - Τα κλικ σε κάθε σημείο δεν καλύπτουν όλο το παράθυρο στην 68020 (όριο χρόνου)
 - Δεν δοκιμάστηκε: πραγματική Amiga
+
+## 25/12/2026 – Το Zorro ως επιφάνεια του CaffeineOS
+Ζητήθηκε: το Zorro στη θέση του Directory Opus Magellan, με τα προγράμματα, τα παιχνίδια, τα demos και τα εργαλεία PiStorm του CaffeineOS όπως είναι.
+- Το CaffeineOS (9317) είναι AmigaOS 3.9 με δική του ROM (intuition 41.0, workbench 45.132, classes 45). Ο έλεγχος έκδοσης δέχεται τώρα και workbench.library 45
+- Διακόπτης επιφάνειας του ίδιου του CaffeineOS: ENVARC:WBENV = dopus ή workbench. `Install-on-CaffeineOS` τον αλλάζει, `Desktop-Magellan` τον επιστρέφει. Κανένα δικό του αρχείο δεν αλλάζει ή σβήνεται
+- Μενού Programs (`src/programs.c`, ENVARC:Zorro/Programs), και σε σκέτο 3.2. Για το CaffeineOS έτοιμο αρχείο με 112 καταχωρίσεις (`dist/caffeine/Programs`), με τα δικά του script Start_/Run_ όπου υπάρχουν
+- Σφάλμα που βρέθηκε έτσι, και στην 1.6: το OpenWorkbenchObject δίνει στο νέο πρόγραμμα τον τρέχοντα φάκελο όποιου το καλεί (SYS:WBStartup) και στο 3.9 ολόκληρη τη διαδρομή ως όνομα. Τώρα `wb_open()` στο util.c: από τον φάκελό του και με σκέτο όνομα. Ίδια WBArgs με του Workbench (tools/farm/wbargs.py, cafw.py)
+- Το MuForce μαζί με το FS-UAE παγώνει ολόκληρη την εξομοίωση όταν γράφεται νέο αρχείο σε φάκελο του host που παρακολουθεί το Zorro, και με σκέτο Echo ή C:Copy (tools/farm/hang2.py). Χωρίς MuForce δεν γίνεται: η σκηνή sync του monkey.py τρέχει με FARM_NOMMU=1
+- Δοκιμές σε αντίγραφα στο FS-UAE (caf.py, cafi.py, cafp.py): εγκατάσταση, επανεκκίνηση, επιστροφή στο Magellan, εκκίνηση κάθε προγράμματος του μενού
+- Δεν δοκιμάστηκε: πραγματικό PiStorm (τα εργαλεία Emu68 ανοίγουν αλλά δεν βρίσκουν Emu68), δίκτυο μέσα στο CaffeineOS, το ίδιο το παιχνίδι μετά την οθόνη εκκίνησης του WHDLoad
+- Εικονίδιο χωρίς ομώνυμο αρχείο (πολλά παιχνίδια WHDLoad) δεν φαινόταν στα παράθυρα και δεν άνοιγε: τώρα ZEF_LONEICON στο dir.c. Turrican: μενού, παράθυρο και zopen φτάνουν στην οθόνη του WHDLoad (tools/farm/cafg.py)

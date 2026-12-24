@@ -1,0 +1,58 @@
+.KEY quiet/S
+.BRA {
+.KET }
+; Install-on-CaffeineOS - Zorro as the desktop of CaffeineOS, in the place of
+; Directory Opus Magellan. Nothing of CaffeineOS is deleted or changed but
+; the choice of the desktop (WBENV); Desktop-Magellan brings it back.
+FailAt 21
+If NOT EXISTS S:CaffeineOSVersion
+  Echo "This is not CaffeineOS: use Install-Zorro."
+  Quit 20
+EndIf
+If NOT EXISTS Zorro
+  Echo "Start this script from its own drawer."
+  Quit 20
+EndIf
+If "{quiet}" EQ ""
+  RequestChoice >ENV:ZorroAsk "Zorro on CaffeineOS" "Zorro takes the place of Magellan as the desktop.*N*NAll programs, games and settings stay as they are.*NMagellan stays too: Programs > Back to Magellan*N(or the script Desktop-Magellan) brings it back." "Install" "Cancel"
+  If $ZorroAsk EQ 0
+    Echo "Nothing was changed."
+    UnSetEnv ZorroAsk
+    Quit 0
+  EndIf
+  UnSetEnv ZorroAsk
+EndIf
+
+Echo "Copying Zorro..."
+FailAt 10
+Copy Zorro Zorro.info Zorro.sftp Zorro.smb Zorro.guide Zorro.guide.info SYS:Utilities CLONE QUIET
+Copy ZorroMeter ZorroMeter.info ZorroNet ZorroNet.info ZorroTheme ZorroTheme.info ZorroUpdate ZorroUpdate.info SYS:Utilities CLONE QUIET
+If NOT EXISTS SYS:Utilities/Themes
+  MakeDir SYS:Utilities/Themes
+EndIf
+Copy Themes SYS:Utilities/Themes ALL CLONE QUIET
+Copy C C: CLONE QUIET
+If NOT EXISTS SYS:Utilities/Zorro-CaffeineOS
+  MakeDir SYS:Utilities/Zorro-CaffeineOS
+EndIf
+Copy CaffeineOS SYS:Utilities/Zorro-CaffeineOS ALL CLONE QUIET
+
+If NOT EXISTS ENVARC:Zorro
+  MakeDir ENVARC:Zorro
+EndIf
+; a Programs menu that is there already is yours: it stays
+If NOT EXISTS ENVARC:Zorro/Programs
+  Copy CaffeineOS/Programs ENVARC:Zorro/Programs QUIET
+EndIf
+
+FailAt 21
+Execute SYS:Utilities/Zorro-CaffeineOS/Desktop-Zorro quiet
+If "{quiet}" EQ ""
+  RequestChoice >ENV:ZorroAsk "Zorro on CaffeineOS" "Zorro is installed.*N*NIt is the desktop after the next restart." "Restart Now" "Later"
+  If $ZorroAsk EQ 1
+    UnSetEnv ZorroAsk
+    Execute S:AskReboot/AskReboot
+    Quit 0
+  EndIf
+  UnSetEnv ZorroAsk
+EndIf

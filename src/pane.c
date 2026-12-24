@@ -106,7 +106,7 @@ static struct Node *make_node(ZEntry *e)
 /* shown: not an icon file (unless they are wanted), and through the filter */
 static BOOL entry_shown(Pane *p, ZEntry *e)
 {
-    if (e->kind == KIND_INFO && !p->showinfo)
+    if (e->kind == KIND_INFO && !p->showinfo && !(e->flags & ZEF_LONEICON))
         return FALSE;
     return filter_match(p, e->name);
 }
@@ -822,6 +822,8 @@ void entry_icon_path(Pane *p, ZEntry *e, char *out, ULONG len)
     pane_entry_path(p, e, out, len);
     if (e->kind == KIND_VOLUME)
         xstrlcpy(out + strlen(out), "Disk", len - strlen(out));
+    else if ((e->flags & ZEF_LONEICON) && strlen(out) > 5)
+        out[strlen(out) - 5] = 0;
 }
 
 BOOL pane_go(Pane *p, const char *path, BOOL addhist)
@@ -1370,8 +1372,10 @@ static void open_entry(Pane *p, ZEntry *e)
         gui_flash("This is a part of the system that programs use: it cannot be started");
         return;
     }
+    if (e->flags & ZEF_LONEICON)
+        full[strlen(full) - 5] = 0;             /* it opens by the name without .info */
     /* exactly what a double-click on Workbench would do */
-    if (!OpenWorkbenchObjectA(full, NULL)) {
+    if (!wb_open((const char *)full, NULL)) {
         char msg[ZPATH_MAX + 64];
         snprintf(msg, sizeof(msg), "Workbench could not open\n\"%s\".", e->name);
         gui_message("Zorro", msg);
@@ -1394,7 +1398,9 @@ void pane_open_wb(Pane *p)
         gui_flash("This is a part of the system that programs use: it cannot be started");
         return;
     }
-    OpenWorkbenchObjectA(full, NULL);
+    if (e->flags & ZEF_LONEICON)
+        full[strlen(full) - 5] = 0;
+    wb_open((const char *)full, NULL);
 }
 
 void pane_open_selected(Pane *p)

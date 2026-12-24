@@ -22,6 +22,7 @@
    @{" ZorroMeter         " link ZorroMeter}
    @{" ZorroNet           " link ZorroNet}
    @{" ZorroUpdate        " link ZorroUpdate}
+  @{" Zorro on CaffeineOS " link CaffeineOS}
    @{" History            " link History}
 @endnode
 
@@ -40,6 +41,7 @@ Copying, moving and deleting run in the background: the window stays usable, and
 
   - AmigaOS 3.2 or newer, 68020 or better (PiStorm, accelerators, UAE)
   - ReAction classes of AmigaOS 3.2
+  - or CaffeineOS, which is an AmigaOS 3.9: see @{"Zorro on CaffeineOS" link CaffeineOS}
   - 4 MB of Fast memory; with 1 MB there is room for the desktop and a
       window, without Fast memory Zorro does not load
 
@@ -146,6 +148,17 @@ Disks and drawers open in file manager windows, one for each, as on Workbench (a
 @{b}Mouse@{ub}: click and Shift+click select, drag on the empty desktop draws a lasso, drag icons to move them. Let icons go over a disk or drawer to copy them there (over a Trashcan they are moved), over the file manager window to copy them into its folder, over an AppIcon or a program's window to hand them to it, over a program's icon to start it with them.
 
 @{b}Menus@{ub}: Desktop (File Manager, Execute Command, Redraw, Update, Quit Desktop), Window (Select Contents, Clean Up, Snapshot All), Icons (Open, Information, Snapshot, Put Away, Format Disk, Empty Trash) and Tools.
+
+@{b}The Programs menu@{ub} has the programs, drawers and commands you choose. It appears after Desktop > Edit Programs Menu..., which opens its text file, ENVARC:Zorro/Programs, with an example in it. Save the file and click on the desktop: the menu is the new one.
+
+  [Tools]                                   a sub-menu
+  Calculator = WB SYS:Tools/Calculator      as a double click on its icon
+  --                                        a line
+  All Tools = OPEN SYS:Tools                a window of Zorro
+  [-]                                       from here on: no sub-menu
+  Shell = NewShell                          anything else: a Shell command
+
+There is room for 63 lines in the menu and 31 in each sub-menu. An empty file, or none, and the menu is gone.
 
 @{b}Format Disk@{ub} starts SYS:System/Format with the selected disk. @{b}Empty Trash@{ub} deletes what is in a selected trashcan (a left-out Trashcan drawer); BenchTrash empties itself from its own menu.
 
@@ -547,8 +560,28 @@ The package must have the size and the checksum (SHA-256) that GitHub gives for 
   ZorroUpdate RESTORE        goes back to the version before
 @endnode
 
+@node CaffeineOS "Zorro on CaffeineOS"
+@{b}Zorro on CaffeineOS@{ub}
+
+Zorro can be the desktop of CaffeineOS, in the place of Directory Opus Magellan. Everything else stays: programs, games, demos, the PiStorm (Emu68) tools and the network.
+
+Double-click "Install-on-CaffeineOS" (not Install-Zorro) and restart. The Programs menu of the desktop has the programs of CaffeineOS in it: Games, Demos, Emulators, Internet, Music and Video, Graphics, Office, Developer, Tools, PiStorm, Network, Settings. It is yours to change: Desktop > Edit Programs Menu...
+
+@{b}Back to Magellan@{ub}: Programs > Back to Magellan..., or the script Desktop-Magellan in SYS:Utilities/Zorro-CaffeineOS, and restart. Desktop-Zorro there makes Zorro the desktop again.
+
+What the installer changes: it copies Zorro and its programs to SYS:Utilities (about 2 MB), the Shell commands to C:, writes ENVARC:Zorro/Programs and SYS:WBStartup/Zorro, and sets the variable WBENV to "workbench", the switch CaffeineOS has for this itself (S:WorkbenchEnv). It deletes nothing, and your partitions Stuff and Storage are not touched.
+@endnode
+
 @node History "History"
 @{b}History@{ub}
+
+Next version
+  - a Programs menu on the desktop, with what you put in it
+  - Zorro runs on CaffeineOS and can be its desktop (Install-on-CaffeineOS)
+  - programs started from Zorro have their own drawer as the current one, as
+    from Workbench: some did not find their files (AMOS, VirtualCD)
+  - an icon with no file of its name, as many WHDLoad games have, is shown in
+    the file manager and opens, also when the .info files are hidden
 
 1.6 (24.12.2026)
   - ZorroUpdate: looks for a new version of Zorro, installs it, and goes

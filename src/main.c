@@ -289,14 +289,17 @@ static void start_path(char *buf, ULONG len, BOOL *split, BOOL *desk)
     }
 }
 
+extern struct Library *WorkbenchBase;
+
 int main(void)
 {
     char path[ZPATH_MAX];
     BOOL split, desk, run = TRUE, busy;
     int rc = 0;
 
-    if (((struct Library *)IntuitionBase)->lib_Version < 47) {
-        Printf((STRPTR)"Zorro needs AmigaOS 3.2 or newer.\n");
+    /* made for 3.2; AmigaOS 3.9 with new classes, as in CaffeineOS, does too */
+    if (((struct Library *)IntuitionBase)->lib_Version < 47 && (!WorkbenchBase || WorkbenchBase->lib_Version < 45)) {
+        Printf((STRPTR)"Zorro needs AmigaOS 3.2 or newer, or CaffeineOS.\n");
         return 20;
     }
     DBG("--- start");

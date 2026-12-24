@@ -42,6 +42,7 @@ enum {
 #define ZEF_LINK      0x04
 #define ZEF_HIDDEN    0x08      /* hidden by the current filter */
 #define ZEF_ICONTRIED 0x10      /* icon view tried to load its .info */
+#define ZEF_LONEICON  0x40      /* a .info with no file of its name: games often have that */
 #define ZEF_PRESEL    0x20      /* was selected when a drag began (list view) */
 
 /* GADGETUP code of a pane gadget whose items start being dragged */
@@ -279,6 +280,8 @@ const char *path_file(const char *path);
 BOOL   is_module(const char *path);
 BOOL   str_endsi(const char *s, const char *suffix);
 LONG   xstrlcpy(char *d, const char *s, LONG n);
+struct TagItem;
+BOOL   wb_open(const char *path, struct TagItem *tags);           /* as a double click on its icon */
 BOOL   safe_write(const char *file, const char *data, LONG len);   /* never leaves half a file */
 BOOL   plain_write(const char *file, const char *data, LONG len);   
 BPTR   safe_read(const char *file);
@@ -432,6 +435,17 @@ const char *openwith_menu(int i, int *rule);      /* the Commands menu's items *
 BOOL   openwith_changed(void);
 BOOL   openwith_menu_run(Pane *p, int rule);
 void   openwith_free(void);
+void   text_edit(const char *file);                 /* in the editor the system has */
+
+/* programs.c: the Programs menu of the desktop */
+#define PROGRAMS_MAX 240
+struct NewMenu;
+BOOL   programs_changed(void);
+LONG   programs_load(void);
+LONG   programs_menu(struct NewMenu *nm, ULONG base);
+void   programs_run(LONG i);
+void   programs_edit(void);
+void   programs_free(void);
 ULONG  pane_selected_entries(Pane *p, ZEntry **v, ULONG max);
 
 /* tabs.c */

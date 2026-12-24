@@ -280,6 +280,9 @@ static void match_icons(ZListing *l)
             }
             h = (h + 1) & (nb - 1);
         }
+        /* Workbench shows these too, and opens them by their tool */
+        if (!tab[h] && Stricmp(e->name, (STRPTR)"Disk.info"))
+            e->flags |= ZEF_LONEICON | ZEF_HASINFO;
     }
 }
 

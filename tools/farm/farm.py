@@ -239,7 +239,7 @@ class Amiga:
             shutil.copy(ZORRO + "/C/" + f, self.sys + "/C/" + f)
 
     def start(self, wait=60):
-        c = dict(self.conf, title=self.name, hard_drive_0=self.sys, hard_drive_0_label="WorkBenchP32",
+        c = dict(self.conf, title=self.name, hard_drive_0=self.sys, hard_drive_0_label=self.conf.get("hard_drive_0_label", "WorkBenchP32"),
                  hard_drive_1=self.work, hard_drive_1_label="Work", fullscreen=0, window_width=1280,
                  window_height=720, initial_input_grab=0, automatic_input_grab=0, joystick_port_0="mouse",
                  joystick_port_1="none", base_dir=self.dir + "/fs", volume=0, floppy_drive_volume=0)

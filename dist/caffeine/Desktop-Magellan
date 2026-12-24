@@ -1,0 +1,16 @@
+.KEY quiet/S
+.BRA {
+.KET }
+; Desktop-Magellan - the desktop CaffeineOS had before Zorro, from the next
+; start on. Zorro stays installed as a file manager
+FailAt 21
+If EXISTS ENVARC:Zorro/Desktop-before
+  SetEnv SAVE WBENV `Type ENVARC:Zorro/Desktop-before`
+Else
+  SetEnv SAVE WBENV dopus
+EndIf
+Delete >NIL: SYS:WBStartup/Zorro SYS:WBStartup/Zorro.info FORCE QUIET
+Delete >NIL: ENVARC:Zorro/Desktop-before FORCE QUIET
+If "{quiet}" EQ ""
+  RequestChoice >NIL: "Zorro" "Magellan is the desktop after the next restart.*NZorro stays in SYS:Utilities; Desktop-Zorro in*NSYS:Utilities/Zorro-CaffeineOS makes it the desktop again." "OK"
+EndIf
