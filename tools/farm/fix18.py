@@ -100,7 +100,26 @@ def clipkeep(a):
     fresh(a); r = a.rx("GO RAM:", "SELECT big", "CMD CUT", "GO Work:", "CMD PASTE", "GO RAM:z", "SELECT empty", "CMD CUT", "JOB", t=30); time.sleep(12); a.shot(OUT + "/clipkeep.png"); q = [w["t"] for w in a.wins()]
     if not q[0].endswith("- Zorro"): return "question: %s; left in big: %s" % (q, a.do("List RAM:big ALL LFORMAT %p%n").split())
     s = a.rx("JOB", "GO RAM:to", "CMD PASTE", "SLEEP 100"); return "%s ... %s -> %s" % (r[-30:].split(), s[:20].split(), a.do("List RAM:to LFORMAT %n").split())
-CASES = {"trashsub": trashsub, "clipkeep": clipkeep, "control": control, "closes": closes, "search": search, "about": about, "module": module, "connect": behind("CMD CONNECT", "Zorro - Connect"), "themes": behind("CMD THEMES", "Zorro - Icon Themes"), "rename": behind("CMD RENAME", "Zorro - Rename", ("CMD SELALL",)),
+def packstop(a):
+    """Esc while LhA or Zip packs a lot"""
+    a.do("MakeDir RAM:big", *["Copy SYS:Libs RAM:big/%d ALL >NIL:" % k for k in range(8)], t=90); o = []
+    for name in ("one.lha", "two.zip"):
+        fresh(a, "GO RAM:", "SELECT big"); front(a); a.do("Run >NIL: <NIL: rx \"address ZORRO; 'CMD COMPRESS'\"", "Wait 2", "@key 32 80", "@text %s" % name, "@key 44"); time.sleep(3)
+        st = a.do("Status").count("C:LhA") + a.do("Status").count("C:Zip"); front(a); t = time.time(); a.key("ESC")
+        while time.time() < t + 40 and not a.rx("JOB").strip().endswith("0"): time.sleep(.2)
+        o.append("%s: packing %d, stopped after %.1f s, in front %s, files %s" % (name, st, time.time() - t, a.wins()[0]["t"], a.do("List RAM: LFORMAT %n:%l").split())); a.shot(OUT + "/packstop-%s.png" % name)
+    return "; ".join(o)
+def quitask(a):
+    """a copy asks something: QUIT and Esc end it"""
+    o = []
+    for how in ("esc", "quit"):
+        fresh(a, "CMD SPLITV", "GO RAM:z 0", "GO RAM:z/Drawer 1"); a.do("Copy RAM:z/readme.txt RAM:z/Drawer"); front(a)
+        a.rx("GO RAM:z 0", "SELECT readme.txt"); a.do("Run >NIL: <NIL: rx \"address ZORRO; 'CMD COPYOTHER'\"", "Wait 2"); ws = [w["t"] for w in a.wins()]; w = zwin(a)
+        if not ws[0].startswith("Zorro - File"): o.append("no question %s" % ws); continue
+        if how == "esc": a.click(w["x"] + 300, w["y"] + 420); a.key("ESC"); time.sleep(1); o.append("esc: %s job %s" % ([w["t"] for w in a.wins() if "File" in w["t"]] or "gone", a.rx("JOB").strip()))
+        else: a.do("Run >NIL: <NIL: rx \"address ZORRO; QUIT\""); time.sleep(2); o.append("quit: " + ("STILL THERE" if zorro_runs(a) else "gone"))
+    return ", ".join(o)
+CASES = {"quitask": quitask, "packstop": packstop, "trashsub": trashsub, "clipkeep": clipkeep, "control": control, "closes": closes, "search": search, "about": about, "module": module, "connect": behind("CMD CONNECT", "Zorro - Connect"), "themes": behind("CMD THEMES", "Zorro - Icon Themes"), "rename": behind("CMD RENAME", "Zorro - Rename", ("CMD SELALL",)),
          "palette": behind("CMD PALETTE", "Zorro - "), "compare": behind("CMD COMPARE", "Zorro - Compare", ("CMD SPLITV", "GO RAM:z 0", "GO Work:smp 1")), "delete": behind("CMD DELETE", "Zorro", ("SELECT readme.txt",)),
          "lone": lone, "programs": programs, "backdrop": backdrop}
 if __name__ == "__main__":

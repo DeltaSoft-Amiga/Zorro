@@ -813,7 +813,12 @@ LONG gui_easy(struct Window *ref, struct EasyStruct *es, ULONG *idcmp, ...)
     if ((ULONG)w <= 1)
         return (LONG)w;
     while ((r = SysReqHandler(w, NULL, FALSE)) == -2)
-        gui_wait(1UL << w->UserPort->mp_SigBit, w);
+        if (FindTask(NULL) == guitask)
+            gui_wait(1UL << w->UserPort->mp_SigBit, w);
+        else if (Wait(1UL << w->UserPort->mp_SigBit | SIGBREAKF_CTRL_E) & SIGBREAKF_CTRL_E) {
+            r = 0;              /* the job is stopped: nobody needs to answer */
+            break;
+        }
     FreeSysRequest(w);
     gui_wait_done();
     return r;
