@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.4 (24.12.2026)
+@$VER: Zorro.guide 1.5 (24.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.4@{ub}
+                    @{b}Zorro 1.5@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -39,8 +39,8 @@ Copying, moving and deleting run in the background: the window stays usable, and
 
   - AmigaOS 3.2 or newer, 68020 or better (PiStorm, accelerators, UAE)
   - ReAction classes of AmigaOS 3.2
-  - 4 MB of Fast memory; with 1 MB the desktop starts, but there is no
-    room for a window
+  - 4 MB of Fast memory; with 1 MB there is room for the desktop and a
+      window, without Fast memory Zorro does not load
 
 Optional (a plain AmigaOS 3.2 has only DAControl of these):
   - a TCP/IP stack with bsdsocket.library : FTP, SFTP and SMB
@@ -518,7 +518,7 @@ ZorroNet changes only the lines it sets (device, unit, address, netmask, configu
 @node History "History"
 @{b}History@{ub}
 
-Next version (not released yet)
+1.5 (24.12.2026)
   - faster: the desktop is there in under 2 seconds on an A1200 (6 before),
     the wallpaper follows when it is loaded; windows and folders open
     faster, most of all the list view of drawers with programs
@@ -535,6 +535,9 @@ Next version (not released yet)
   - fixed: paths longer than AmigaDOS takes are reported, not cut short; the
     same for long names from servers in Rename
   - fixed: files stored in an archive as "/name" were listed, not extracted
+  - ZorroNet 0.31: keeps a copy of files before it changes or removes them,
+    and says so when a disk is full; ZorroMeter 0.91, ZorroTheme 1.1, zdu 1.1:
+    small fixes
 
 1.4 (24.12.2026)
   - copies to and from SFTP and SMB servers keep the date of the file, and
