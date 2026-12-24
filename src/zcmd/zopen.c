@@ -10,7 +10,7 @@
 #include <proto/wb.h>
 #include "zcmd.h"
 
-static const char ver[] __attribute__((used)) = "$VER: zopen 1.0 (23.12.2026)";
+static const char ver[] __attribute__((used)) = "$VER: zopen 1.1 (25.12.2026)";
 
 struct Library *WorkbenchBase;
 
