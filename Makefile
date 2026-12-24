@@ -67,7 +67,7 @@ build/libssh2.a:
 build/libsmb2.a:
 	CPU=$(CPU) tools/build-libsmb2.sh $(CPU)
 
-ZorroMeter: src/meter/zmeter.c src/net/stack.h | build
+ZorroMeter: src/meter/zmeter.c src/net/stack.h src/visinfo.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
 	@ls -l $@ | awk '{print "ZorroMeter:", $$5, "bytes"}'
 

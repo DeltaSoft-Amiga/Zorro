@@ -38,6 +38,7 @@
 #include <proto/graphics.h>
 #include <proto/layers.h>
 #include <proto/gadtools.h>
+#include "visinfo.h"
 #include <proto/datatypes.h>
 #include <proto/diskfont.h>
 #include <proto/icon.h>
@@ -1969,7 +1970,7 @@ BOOL desktop_open(void)
         TAG_DONE);
     if (!zdesk)
         return FALSE;
-    if ((dvi = GetVisualInfo(zscr, TAG_DONE)))
+    if ((dvi = visual_info(zscr)))
         build_menus();
     prefs_changed(0);                   /* remember the dates */
     prefs_changed(1);

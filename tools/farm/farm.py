@@ -330,7 +330,9 @@ def brief(a, h):
 
 def run(tests, setup, n=16, **conf):
     """tests: functions of an Amiga; each worker has one, setup(a) after its start"""
-    import queue, threading, traceback
+    import fcntl, queue, threading, traceback
+    global LOCK
+    LOCK = open(FARM + "/lock", "w"); fcntl.flock(LOCK, fcntl.LOCK_EX)     # one round at a time: they share the machines
     q, res, lock = queue.Queue(), [], threading.Lock()
     for t in tests: q.put(t)
 
