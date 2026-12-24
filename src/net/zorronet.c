@@ -66,7 +66,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static const char ver[] __attribute__((used)) = "$VER: ZorroNet 0.3 (23.12.2026)";
+static const char ver[] __attribute__((used)) = "$VER: ZorroNet 0.31 (24.12.2026)";
 
 /* ReAction and the buffers here need more than the 4 KB of a plain
  * "Run": libnix's swapstack moves us to a bigger stack (without it the

@@ -9,7 +9,7 @@
 #include <proto/utility.h>
 #include "zcmd.h"
 
-static const char ver[] __attribute__((used)) = "$VER: zdu 1.0 (23.12.2026)";
+static const char ver[] __attribute__((used)) = "$VER: zdu 1.1 (24.12.2026)";
 
 typedef struct {
     ULONG hi, lo;                       /* bytes, 64 bits */

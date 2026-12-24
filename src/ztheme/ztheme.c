@@ -48,7 +48,7 @@
 #include <stdlib.h>
 #include "zt.h"
 
-static const char ver[] __attribute__((used)) = "$VER: ZorroTheme 1.0 (23.12.2026)";
+static const char ver[] __attribute__((used)) = "$VER: ZorroTheme 1.1 (24.12.2026)";
 
 /* ReAction and the decoders need more than the 4 KB of a plain Run */
 extern void __stkinit(void);

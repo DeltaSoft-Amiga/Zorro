@@ -68,7 +68,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define VERSION "0.9"
+#define VERSION "0.91"
 #ifdef ZDEBUG
 static void tr(const char *m)
 {
@@ -79,7 +79,7 @@ static void tr(const char *m)
 #else
 #define TR(x) ((void)0)
 #endif
-const char zm_version[] = "$VER: ZorroMeter " VERSION " (23.12.2026)";
+const char zm_version[] = "$VER: ZorroMeter " VERSION " (24.12.2026)";
 
 /* __stack alone does nothing with libnix: its swapstack module must be
  * linked too, or we run on the 4 KB of a plain "Run" and overflow it
