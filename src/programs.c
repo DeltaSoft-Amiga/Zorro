@@ -176,6 +176,16 @@ LONG programs_menu(struct NewMenu *nm, ULONG base)
     return n > 1 ? n : 0;
 }
 
+static BOOL is_drawer(const char *path)
+{
+    struct FileInfoBlock *fib = AllocDosObject(DOS_FIB, NULL);
+    BPTR l = Lock((STRPTR)path, SHARED_LOCK);
+    BOOL dir = l && fib && Examine(l, fib) && fib->fib_DirEntryType > 0;
+    if (l) UnLock(l);
+    if (fib) FreeDosObject(DOS_FIB, fib);
+    return dir;
+}
+
 void programs_run(LONG i)
 {
     char name[ZPATH_MAX], msg[ZPATH_MAX + 64];
@@ -193,22 +203,18 @@ void programs_run(LONG i)
         xstrlcpy(name, *c == '"' ? c + 1 : c, sizeof(name));
         if (*c == '"' && (q = strchr(name, '"')))
             *q = 0;
-        if (wb)
-            ok = wb_open(name, NULL);
-        else {
-            BPTR l = Lock((STRPTR)name, SHARED_LOCK);   /* its own answer is a window on SYS: */
-            if ((ok = l != 0)) {
-                UnLock(l);
-                gui_show(name);
-            }
-        }
+        if (is_drawer(name))            /* Workbench's own window would open behind the desktop */
+            gui_show(name), ok = TRUE;
+        else
+            ok = wb && wb_open(name, NULL);
     } else {
-        BPTR in = Open((STRPTR)"NIL:", MODE_OLDFILE), out;
+        BPTR in = Open((STRPTR)"NIL:", MODE_OLDFILE), out, old = cd_sys();
         xstrlcpy(name, c, sizeof(name));
         snprintf(msg, sizeof(msg), "CON:40/40/640/200/Zorro: %.40s/AUTO/CLOSE/WAIT", prog[i].label);
         out = Open((STRPTR)msg, MODE_NEWFILE);
         ok = in && out && SystemTags((STRPTR)c, SYS_Input, (ULONG)in, SYS_Output, (ULONG)out, SYS_Asynch, TRUE,
                                      SYS_UserShell, TRUE, NP_StackSize, 32768, TAG_DONE) != -1;
+        cd_back(old);
         if (!ok) {
             if (in) Close(in);
             if (out) Close(out);

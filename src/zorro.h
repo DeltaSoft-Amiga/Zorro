@@ -282,6 +282,9 @@ BOOL   str_endsi(const char *s, const char *suffix);
 LONG   xstrlcpy(char *d, const char *s, LONG n);
 struct TagItem;
 BOOL   wb_open(const char *path, struct TagItem *tags);           /* as a double click on its icon */
+BPTR   cd_sys(void);
+void   cd_back(BPTR old);
+void   lone_icon(char *path);
 BOOL   safe_write(const char *file, const char *data, LONG len);   /* never leaves half a file */
 BOOL   plain_write(const char *file, const char *data, LONG len);   
 BPTR   safe_read(const char *file);
@@ -510,6 +513,11 @@ BOOL   gui_rawkey(UWORD code, UWORD qual);       /* FALSE = quit */
 extern BOOL zrexx_quiet;
 extern char zlasterr[256];
 void   gui_message(const char *title, const char *text);
+/* waiting for an answer: a click on another window of Zorro brings the question back to the front */
+ULONG  gui_wait(ULONG sig, struct Window *front);
+void   gui_raise(struct Window *front);
+void   gui_wait_done(void);
+LONG   gui_easy(struct Window *ref, struct EasyStruct *es, ...);
 void   gui_busy(BOOL on);
 void   gui_flash(const char *msg);          /* short message in the status bar */
 void   gui_flash_tick(void);                /* timer: restore the status */

@@ -147,7 +147,7 @@ static LONG ask(ZJob *j, const char *title, const char *gadgets, const char *fmt
     va_start(ap, fmt);
     vsnprintf(text, sizeof(text), fmt, ap);
     va_end(ap);
-    return EasyRequest(j->win, &es, NULL, (ULONG)text);
+    return gui_easy(j->win, &es, NULL, (ULONG)text);
 }
 
 /* one of the things to do was left out: a move keeps its original then */
@@ -1579,7 +1579,7 @@ void fileops_delete(Pane *p)
         snprintf(q, sizeof(q), "Permanently delete \"%s\"?", path_file(v[0]));
     else
         snprintf(q, sizeof(q), "Permanently delete these %u items?", n);
-    if (EasyRequest(zwin, &es, NULL, (ULONG)q) != 1) {
+    if (gui_easy(zwin, &es, NULL, (ULONG)q) != 1) {
         free_paths(v, n);
         return;
     }

@@ -677,10 +677,11 @@ BOOL rename_window(Pane *p)
             if (enter && usable)
                 ok = done = TRUE;
             else
-                Delay(5);
+                Delay(5), gui_raise(w);
         }
     }
     DisposeObject(wo);
+    gui_wait_done();
     FreeListBrowserList(&l);
     gui_busy(FALSE);
     if (ok)

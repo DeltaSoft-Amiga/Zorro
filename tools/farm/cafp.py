@@ -15,6 +15,13 @@ def zorro_only(a):
     for f in ("Zorro", "ZorroNet", "ZorroMeter"): shutil.copy(ZORRO + "/" + f, a.sys + "/Utilities/")
     os.makedirs(a.sys + "/Prefs/Env-Archive/Zorro", exist_ok=True); shutil.copy(ZORRO + "/dist/caffeine/Programs", a.sys + "/Prefs/Env-Archive/Zorro/")
     shutil.copy(ZORRO + "/dist/caffeine/Startup", a.sys + "/WBStartup/Zorro"); shutil.copy(ZORRO + "/dist/caffeine/Startup.info", a.sys + "/WBStartup/Zorro.info")
+class CafZ(Caf):
+    """for the tests made for AmigaOS 3.2: Zorro installed, not started; the programs' drawers in Stuff:"""
+    stuffdir = CAF + "/stuff"
+    def prep(self):
+        zorro_only(self); shutil.rmtree(self.work + "/Z")
+        for f in ("Zorro", "Zorro.info"): os.remove(self.sys + "/WBStartup/" + f)
+        self.install()
 def each(todo):
     def f(a):
         while todo:

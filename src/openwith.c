@@ -708,7 +708,7 @@ BOOL openwith_pick(Pane *p)
             struct EasyStruct es = { sizeof(struct EasyStruct), 0, (UBYTE *)"Open With",
                                      (UBYTE *)"Offer %s in the menu\nof all .%s files?",
                                      (UBYTE *)"Add to Menu|Not Now" };
-            if (EasyRequest(zwin, &es, NULL, (ULONG)path_file(prog), (ULONG)ext) == 1) {
+            if (gui_easy(zwin, &es, NULL, (ULONG)path_file(prog), (ULONG)ext) == 1) {
                 remember(ext, prog);
                 gui_flash("Added to ENVARC:Zorro/OpenWith");
             }
@@ -717,7 +717,6 @@ BOOL openwith_pick(Pane *p)
     return ok;
 }
 
-/* the rules file in an editor */
 /* a text file in the editor the system has */
 void text_edit(const char *file)
 {
@@ -742,6 +741,7 @@ void text_edit(const char *file)
     }
 }
 
+/* the rules file in an editor */
 void openwith_edit(void)
 {
     BPTR l;

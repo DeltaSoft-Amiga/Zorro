@@ -1369,7 +1369,7 @@ static void open_entry(Pane *p, ZEntry *e)
         return;
     }
     if (is_module(full)) {
-        gui_flash("This is a part of the system that programs use: it cannot be started");
+        gui_flash("This is a part that programs use: it cannot be started");
         return;
     }
     if (e->flags & ZEF_LONEICON)
@@ -1395,7 +1395,7 @@ void pane_open_wb(Pane *p)
     }
     pane_entry_path(p, e, full, sizeof(full));
     if (is_module(full)) {
-        gui_flash("This is a part of the system that programs use: it cannot be started");
+        gui_flash("This is a part that programs use: it cannot be started");
         return;
     }
     if (e->flags & ZEF_LONEICON)

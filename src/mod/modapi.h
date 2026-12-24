@@ -18,7 +18,7 @@ struct ZModImp {
 };
 
 struct ZModHead {
-    UWORD  code[2];                     /* moveq #20,d0; rts: started as a command */
+    UWORD  code[2];                     /* a jump: started as a program */
     ULONG  magic, api;
     char   build[12];                   /* ZORRO_VERSION */
     APTR  *(*init)(const struct ZModImp *);     /* its functions, NULL: not this Zorro */

@@ -888,6 +888,10 @@ static void open_icon(DIcon *d)
         gui_show(d->path);
         return;
     }
+    if (is_module(d->path)) {
+        gui_message("Zorro", "This is a part that programs use: it cannot be started.");
+        return;
+    }
     if (!wb_open(d->path, NULL)) {
         char msg[ZPATH_MAX + 64];
         snprintf(msg, sizeof(msg), "Workbench could not open\n\"%s\".", d->label);
@@ -944,7 +948,7 @@ static void put_away(DIcon *d)
     const char *colon = strchr(d->path, ':');
     BPTR in;
     UBYTE *keep;
-    LONG kl = 0, cap = 8192;
+    LONG kl = 0, cap = 8192, size;
 
     if (d->vol || !colon || colon - d->path >= (LONG)sizeof(vol) - 1)
         return;
@@ -952,9 +956,16 @@ static void put_away(DIcon *d)
     vol[colon - d->path] = 0;
     snprintf(bd, sizeof(bd), "%s:.backdrop", vol);
     snprintf(rel, sizeof(rel), ":%s", colon + 1);
-    if (!(keep = AllocVec(cap, MEMF_ANY)))
+    if (!(in = Open((STRPTR)bd, MODE_OLDFILE)))
         return;
-    if ((in = Open((STRPTR)bd, MODE_OLDFILE))) {
+    Seek(in, 0, OFFSET_END);
+    if ((size = Seek(in, 0, OFFSET_BEGINNING)) > 0)
+        cap = size + 2;                 /* all of it: what does not fit would be lost */
+    if (!(keep = AllocVec(cap, MEMF_ANY))) {
+        Close(in);
+        return;
+    }
+    {
         while (FGets(in, line, sizeof(line))) {
             LONG n = strlen(line);
             while (n && (line[n - 1] == '\n' || line[n - 1] == '\r'))
@@ -990,6 +1001,7 @@ void desktop_leave_out(const char **paths, ULONG n)
             continue;
         }
         UnLock(lk);
+        lone_icon(real);
         if (!(colon = strchr(real, ':')) || !colon[1] || colon - real > 30)
             continue;               /* a disk is on the desktop already */
         snprintf(bd, sizeof(bd), "%.*s:.backdrop", (int)(colon - real), real);
@@ -1086,7 +1098,7 @@ static void empty_trash(DIcon *d)
         gui_message("Zorro", "The trash is empty.");
     else {
         snprintf(q, sizeof(q), "Permanently delete the %lu items in \"%s\"?", (unsigned long)n, d->label);
-        if (EasyRequest(zdesk, &es, NULL, (ULONG)q) == 1)
+        if (gui_easy(zdesk, &es, NULL, (ULONG)q) == 1)
             fileops_delete_paths((const char **)v, n);
     }
     for (i = 0; i < n; i++)
@@ -1256,14 +1268,16 @@ static void execute_command(void)
     if (!gui_ask("Execute Command", "Command:", cmd, sizeof(cmd)) || !cmd[0])
         return;
     {
-        BPTR con = Open((STRPTR)"CON:0/40/640/200/Zorro Output/AUTO/CLOSE/WAIT", MODE_NEWFILE);
+        BPTR con = Open((STRPTR)"CON:0/40/640/200/Zorro Output/AUTO/CLOSE/WAIT", MODE_NEWFILE), old;
         if (!con) {
             gui_message("Zorro", "The command could not be started.");
             return;
         }
+        old = cd_sys();
         if (SystemTags((STRPTR)cmd, SYS_Input, (ULONG)con, SYS_Output, 0,
-                       SYS_Asynch, TRUE, NP_StackSize, 16384, TAG_DONE) != 0 && con)
+                       SYS_Asynch, TRUE, NP_StackSize, 16384, TAG_DONE) == -1)
             Close(con);
+        cd_back(old);
     }
 }
 
@@ -1360,7 +1374,7 @@ static BOOL menu_pick(ULONG id)
         struct EasyStruct es = { sizeof(es), 0, (UBYTE *)"Zorro",
                                  (UBYTE *)"Close the Zorro desktop?\nWorkbench's own icons come back.",
                                  (UBYTE *)"Close|Cancel" };
-        if (EasyRequest(zdesk, &es, NULL) == 1)
+        if (gui_easy(zdesk, &es, NULL) == 1)
             return FALSE;
         break;
     }
@@ -1411,11 +1425,12 @@ static BOOL desk_menu(void)
     cmd = ctxmenu_run(zdesk, zscr->MouseX, zscr->MouseY, it, n);
     handle_refresh();                   /* where the menu was, before any requester */
     if (cmd == DM_SHELL) {
-        BPTR nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+        BPTR nil = Open((STRPTR)"NIL:", MODE_NEWFILE), old = cd_sys();
         if (SystemTags((STRPTR)"NewShell WINDOW \"CON:40/40/640/200/Zorro Shell/AUTO/CLOSE\"",
                        SYS_Input, (ULONG)nil, SYS_Output, 0, SYS_Asynch, TRUE,
                        NP_StackSize, 16384, TAG_DONE) == -1 && nil)
             Close(nil);
+        cd_back(old);
         return TRUE;
     }
     return cmd ? menu_pick(cmd) : TRUE;
@@ -1995,6 +2010,7 @@ void desktop_close(void)
     if (dynmenu) FreeVec(dynmenu);
     dynmenu = NULL;
     dmenus = NULL;
+    programs_free();
     dvi = NULL;
     for (i = 0; i < nic; i++)
         free_icon(&ic[i]);
