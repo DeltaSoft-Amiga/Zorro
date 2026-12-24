@@ -21,6 +21,7 @@
    @{" Settings           " link Settings}
    @{" ZorroMeter         " link ZorroMeter}
    @{" ZorroNet           " link ZorroNet}
+   @{" ZorroUpdate        " link ZorroUpdate}
    @{" History            " link History}
 @endnode
 
@@ -64,7 +65,7 @@ Double-click "Install-Zorro" and choose a drawer (SYS:Utilities by default). The
 
 The start choice is a small script, SYS:WBStartup/Zorro; delete it (and its icon) to undo it.
 
-To install by hand, copy Zorro, Zorro.sftp, Zorro.smb, Zorro.info and Zorro.guide to one drawer, anywhere. Zorro.sftp and Zorro.smb are the parts for those servers: Zorro loads them when you first open one, and does without them (and their memory) until then.
+To install by hand, copy Zorro, Zorro.sftp, Zorro.smb, ZorroUpdate, Zorro.info and Zorro.guide to one drawer, anywhere. Zorro.sftp and Zorro.smb are the parts for those servers: Zorro loads them when you first open one, and does without them (and their memory) until then.
 @endnode
 
 @node Using "Using Zorro"
@@ -299,6 +300,7 @@ Port: ZORRO
   SELECT NAME/A       moves the cursor to a name (quote it: 'SELECT x')
   ERROR               returns the last error of GO
   BUSY PANE/N         returns 1 while file types and icons still load
+  JOB                 returns 1 while files are copied, moved or deleted
   ACTIVATE            brings the window to front
   FILTER TEXT,PANE/N  shows only the names that match (no text: all)
   SEARCH NAME/A,FOLDER,TEXT/K
@@ -515,8 +517,43 @@ A new device or unit for a running interface is used after a restart.
 ZorroNet changes only the lines it sets (device, unit, address, netmask, configure in the interface; the default route in DEVS:Internet/routes; the nameservers in DEVS:Internet/name_resolution; for AmiTCP_NG, which does not read those two, also gateway and nameserver in the interface) and leaves the rest as it was. Each file as it was before ZorroNet first changed it is kept in ENVARC:ZorroNet, with the name and .old; a removed interface is kept there as .removed.
 @endnode
 
+@node ZorroUpdate "ZorroUpdate"
+@{b}ZorroUpdate: new versions of Zorro@{ub}
+
+ZorroUpdate looks on GitHub for a newer Zorro, shows what is new in it, and installs it. Open it from Zorro (Project > Check for New Version..., the same in the menu of the desktop) or with its own icon. It must be in the drawer of Zorro.
+
+  Check Now      asks for the latest version. Nothing is asked before
+                 that, unless you switch on the weekly look
+  Update...      fetches the package and installs it, after your yes
+  From File...   installs a package (Zorro-....lha) that you have
+                 already, without the Internet
+  Go Back...     brings back the version that was there before the last
+                 update
+  Look for a new version every week   when Zorro starts; you hear of it
+                 only when there is one. It is off until you want it
+
+@{b}What it needs@{ub}
+AmiSSL 5 and a connection to the Internet, and the right date in the Amiga: with a wrong one the certificate of the server looks invalid. The package is unpacked by ZorroUpdate itself, so LhA is not needed. A 68020 at 14 MHz needs about three minutes for all of it, most of them for the encrypted connection.
+
+@{b}What it changes@{ub}
+Only the files of Zorro: Zorro, Zorro.sftp, Zorro.smb, ZorroMeter, ZorroNet, ZorroTheme, ZorroUpdate, the manual, and the shell commands where they are installed. Settings, bookmarks, themes and icons stay as they are. Zorro and ZorroMeter are closed for the change and started again after it; not while files are being copied.
+
+The package must have the size and the checksum (SHA-256) that GitHub gives for it, and every file is read back from the disk before an old one is touched. The old files go to the drawer Zorro-old, next to Zorro. If the Amiga goes off in the middle of the change, start ZorroUpdate again: it finishes it first.
+
+@{b}From a Shell@{ub}
+  ZorroUpdate CHECK          says if there is a newer version
+  ZorroUpdate UPDATE         and installs it, without asking
+  ZorroUpdate FILE name.lha  installs a package
+  ZorroUpdate RESTORE        goes back to the version before
+@endnode
+
 @node History "History"
 @{b}History@{ub}
+
+Next version
+  - ZorroUpdate: looks for a new version of Zorro, installs it, and goes
+    back to the old one if you want (Project > Check for New Version...)
+  - ARexx: JOB says if files are being copied, NEWVERSION opens ZorroUpdate
 
 1.52 (24.12.2026)
   - closing a window or quitting could freeze the Amiga: Zorro still spoke

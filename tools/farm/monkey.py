@@ -40,7 +40,7 @@ def scene(a, name):
 def one(rnd, a, wins, menus):
     """a random thing a user might do, as agent lines"""
     ws = [w for w in wins if w["w"] > 40 and w["h"] > 12]
-    top = ws[:3] or [dict(x=0, y=0, w=1280, h=720)]
+    top = ws[:3] or [dict(x=0, y=0, w=SW, h=SH)]
     w = top[0] if rnd.random() < .75 else rnd.choice(top)
     def pt(w=w):
         if rnd.random() < .3:       # near an edge: toolbars, buttons, scrollers
@@ -52,7 +52,7 @@ def one(rnd, a, wins, menus):
     if r < .44: return ["@click %d %d DOUBLE%s" % (*pt(), q)]
     if r < .52:                     # the right-click menu and something in it
         x, y = pt()
-        return ["@click %d %d RIGHT" % (x, y), "@wait 8", "@click %d %d" % (min(1279, x + rnd.randrange(8, 120)), min(719, y + rnd.randrange(-120, 170)))]
+        return ["@click %d %d RIGHT" % (x, y), "@wait 8", "@click %d %d" % (min(SW - 1, x + rnd.randrange(8, 120)), min(SH - 1, y + rnd.randrange(-120, 170)))]
     if r < .62:
         x, y = pt(); x2, y2 = pt(rnd.choice(wins) if wins else w)
         n = rnd.randrange(2, 7)

@@ -9,7 +9,9 @@
 #include <dos/dos.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
+#include <dos/dostags.h>
 #include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 
 #include "zorro.h"
@@ -123,4 +125,66 @@ void deps_report(void)
                  "features named need them." :
                  "\nEverything is installed.");
     gui_message("Zorro - Requirements", msg);
+}
+
+/* ------------------------------------------------------------------ */
+/* Zorro's own small programs, installed next to it                    */
+
+static BOOL start_tool(const char *prog, const char *args)
+{
+    char cmd[320];
+    ULONG n;
+    BPTR nil, l;
+    snprintf(cmd, sizeof(cmd), "PROGDIR:%s", prog);
+    if (!(l = Lock((STRPTR)cmd, SHARED_LOCK)))
+        return FALSE;
+    /* the full path: PROGDIR: is ours, not the new process's */
+    cmd[0] = '"';
+    if (!NameFromLock(l, (STRPTR)cmd + 1, sizeof(cmd) - 32)) {
+        UnLock(l);
+        return FALSE;
+    }
+    UnLock(l);
+    n = strlen(cmd);
+    snprintf(cmd + n, sizeof(cmd) - n, args ? "\" %s" : "\"", args);
+    nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+    if (SystemTags((STRPTR)cmd, SYS_Input, (ULONG)nil, SYS_Output, 0, SYS_Asynch, TRUE,
+                   NP_StackSize, 16384, TAG_DONE) == -1) {
+        if (nil)
+            Close(nil);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+void tool_run(const char *prog, const char *args)
+{
+    if (!start_tool(prog, args)) {
+        char msg[120];
+        snprintf(msg, sizeof(msg), "%s was not found next to Zorro.\nInstall-Zorro puts it there.", prog);
+        gui_message("Zorro", msg);
+    }
+}
+
+/* once a week, if the user asked for it: is there a new version?
+ * ZorroUpdate wrote the file; it shows itself only if there is one */
+void update_check(void)
+{
+    char line[64];
+    struct DateStamp ds;
+    BOOL on = FALSE;
+    LONG last = 0;
+    BPTR fh = Open((STRPTR)"ENVARC:Zorro/Update.prefs", MODE_OLDFILE);
+    if (!fh)
+        return;
+    while (FGets(fh, (STRPTR)line, sizeof(line) - 1)) {
+        if (!strncmp(line, "auto=", 5))
+            on = line[5] == '1';
+        else if (!strncmp(line, "last=", 5))
+            last = atol(line + 5);
+    }
+    Close(fh);
+    DateStamp(&ds);
+    if (on && (ds.ds_Days - last >= 7 || ds.ds_Days < last))
+        start_tool("ZorroUpdate", "AUTO");
 }

@@ -7,6 +7,10 @@
  * Here that thread never waits longer than MAX_MS while a wait for longer
  * was asked for. Other threads are left alone.
  *
+ * And FS-UAE does not ignore SIGPIPE: when the Amiga still sends to a server
+ * that has closed the connection (common with HTTPS), all of FS-UAE ends,
+ * without a message. Here the signal is ignored, as it should be.
+ *
  *   gcc -O2 -shared -fPIC -o fsuae-netfix.so fsuae-netfix.c -ldl
  *   LD_PRELOAD=/path/fsuae-netfix.so fs-uae ...
  */
@@ -18,7 +22,16 @@
 #include <time.h>
 #include <unistd.h>
 #include <errno.h>
+#include <signal.h>
 #define MAX_MS 2
+__attribute__((constructor)) static void no_sigpipe(void)
+{
+    struct sigaction a;
+    char n[17] = "";
+    prctl(PR_GET_NAME, n, 0, 0, 0);
+    if (!strcmp(n, "fs-uae") && sigaction(SIGPIPE, NULL, &a) == 0 && a.sa_handler == SIG_DFL)
+        signal(SIGPIPE, SIG_IGN);
+}
 static __thread int mine = -1;
 static int slirp(void)
 {

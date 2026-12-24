@@ -28,7 +28,7 @@ TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
 
 ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu)
 
-all: Zorro Zorro.sftp Zorro.smb ZorroMeter ZorroNet ZorroTheme $(ZCMDS)
+all: Zorro Zorro.sftp Zorro.smb ZorroMeter ZorroNet ZorroTheme ZorroUpdate $(ZCMDS)
 
 # the z-commands: small Shell commands that work with Zorro
 C/%: src/zcmd/%.c src/zcmd/zcmd.h
@@ -75,6 +75,11 @@ ZorroNet: src/net/zorronet.c src/net/stack.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
 	@ls -l $@ | awk '{print "ZorroNet:", $$5, "bytes"}'
 
+# ZorroUpdate: new versions from GitHub, over AmiSSL
+ZorroUpdate: src/update/zupdate.c src/update/unlha.c src/update/release.c src/update/unlha.h src/update/release.h src/zcmd/zcmd.h | build
+	$(CC) $(CFLAGS) $(SSLFLAGS) -o $@ $(filter %.c,$^) $(LDFLAGS) $(LIBS)
+	@ls -l $@ | awk '{print "ZorroUpdate:", $$5, "bytes"}'
+
 # ZorroTheme: Linux icon themes converted on the Amiga (zlib, xz-embedded,
 # bzip2 and nanosvg in src/ztheme/ext, each with its licence)
 ZT_EXT := src/ztheme/ext
@@ -110,6 +115,6 @@ test: Zorro
 	cp Zorro Zorro.sftp Zorro.smb $(TESTDIR)/
 
 clean:
-	rm -rf build Zorro ZorroMeter ZorroNet ZorroTheme C
+	rm -rf build Zorro Zorro.sftp Zorro.smb ZorroMeter ZorroNet ZorroTheme ZorroUpdate C
 
 .PHONY: all test clean

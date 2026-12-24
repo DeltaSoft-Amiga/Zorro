@@ -209,6 +209,22 @@ static void front(const char *t)
 }
 
 /* the first hunk of each CLI program whose name ends so */
+/* CTRL C to the programs of that name */
+static void brk(const char *name)
+{
+    int n, k = strlen(name);
+    for (n = 1; n < 40; n++) {
+        struct Process *p;
+        struct CommandLineInterface *cli;
+        Forbid();
+        if ((p = FindCliProc(n)) && (cli = BADDR(p->pr_CLI)) && cli->cli_CommandName && cli->cli_Module) {
+            UBYTE *b = BADDR(cli->cli_CommandName);
+            if (b[0] >= k && !strncmp((char *)b + 1 + b[0] - k, name, k)) Signal((struct Task *)p, SIGBREAKF_CTRL_C);
+        }
+        Permit();
+    }
+}
+
 static void segs(const char *name)
 {
     int n, k = strlen(name);
@@ -246,6 +262,7 @@ static void builtin(char *l)
         sscanf(l + 5, "%d %d %d", &x, &y, &s); pick(x, y, s); return;
     }
     if (!strncmp(l, "wait ", 5)) { Delay(atoi(l + 5)); return; }
+    if (!strncmp(l, "break ", 6)) { brk(l + 6); return; }
     if (!strncmp(l, "seg ", 4)) { segs(l + 4); return; }
     if (!strcmp(l, "wins")) { windows(); return; }
     if (!strcmp(l, "menus")) { menus(); return; }

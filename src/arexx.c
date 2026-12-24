@@ -53,7 +53,7 @@ static const char *cmd_names[CMD_COUNT] = {
     "NEWTAB", "CLOSETAB", "NEXTTAB", "PREVTAB",
     "FIND", "OPENWITH", "EDITOPENWITH",
     "REOPENWINDOWS", "WALLPAPER", "THEMES",
-    "LARGERICONS", "SMALLERICONS", "NORMALICONS", "COMPARE", "PALETTE"
+    "LARGERICONS", "SMALLERICONS", "NORMALICONS", "COMPARE", "PALETTE", "NEWVERSION"
 };
 
 ULONG cmd_from_name(const char *name)
@@ -121,7 +121,7 @@ RXF(rx_cmd)
     ULONG c = cmd_from_name((STRPTR)ac->ac_ArgList[0]);
     if (!c) { ac->ac_RC = 10; return; }
     switch (c) {                        /* these do without a window */
-    case CMD_NEWWINDOW: case CMD_QUIT: case CMD_ABOUT: case CMD_HELP: case CMD_REQS:
+    case CMD_NEWWINDOW: case CMD_QUIT: case CMD_ABOUT: case CMD_HELP: case CMD_REQS: case CMD_NEWVERSION:
     case CMD_EDITOPENWITH: case CMD_WALLPAPER: case CMD_THEMES: case CMD_INSTALLTHEME: case CMD_ABORT:
         break;
     default:
@@ -265,6 +265,12 @@ RXF(rx_activate)
     }
 }
 
+/* 1 while files are copied, moved, deleted or packed: ZorroUpdate asks */
+RXF(rx_job)
+{
+    ac->ac_Result = (STRPTR)(zjob ? "1" : "0");
+}
+
 RXF(rx_quit)
 {
     zquit_request = TRUE;
@@ -363,6 +369,7 @@ static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"USETHEME", 18, (APTR)rx_usetheme, (STRPTR)"NAME/A/F", 0, NULL, 0, 0, NULL },
     { (STRPTR)"REMOVETHEME", 19, (APTR)rx_removetheme, (STRPTR)"NAME/A/F", 0, NULL, 0, 0, NULL },
     { (STRPTR)"SYNC", 21, (APTR)rx_sync, (STRPTR)"MODE/N/A,NOSUB/S,CONTENTS/S,RUN/S", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"JOB", 22, (APTR)rx_job, NULL, 0, NULL, 0, 0, NULL },
     { (STRPTR)"THEMES", 20, (APTR)rx_themes, NULL, 0, NULL, 0, 0, NULL },
     { NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL }
 };
