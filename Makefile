@@ -94,7 +94,7 @@ build/zt/ext/%.o: src/ztheme/ext/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(ZT_FLAGS) -w -c -o $@ $<
 
-build/zt/%.o: src/ztheme/%.c src/ztheme/zt.h
+build/zt/%.o: src/ztheme/%.c src/ztheme/zt.h $(wildcard $(ZT_EXT)/nanosvg/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(ZT_FLAGS) -c -o $@ $<
 
