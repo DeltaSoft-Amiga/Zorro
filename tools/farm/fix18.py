@@ -102,7 +102,7 @@ def clipkeep(a):
     s = a.rx("JOB", "GO RAM:to", "CMD PASTE", "SLEEP 100"); return "%s ... %s -> %s" % (r[-30:].split(), s[:20].split(), a.do("List RAM:to LFORMAT %n").split())
 def packstop(a):
     """Esc while LhA or Zip packs a lot"""
-    a.do("MakeDir RAM:big", *["Copy SYS:Libs RAM:big/%d ALL >NIL:" % k for k in range(8)], t=90); o = []
+    a.do("MakeDir RAM:big", *["Copy SYS:Libs RAM:big/%d ALL >NIL:" % k for k in range(2 if os.environ.get("FARM_CAF") else 8)], t=90); o = [a.do("@mem").strip()]
     for name in ("one.lha", "two.zip"):
         fresh(a, "GO RAM:", "SELECT big"); front(a); a.do("Run >NIL: <NIL: rx \"address ZORRO; 'CMD COMPRESS'\"", "Wait 2", "@key 32 80", "@text %s" % name, "@key 44"); time.sleep(3)
         st = a.do("Status").count("C:LhA") + a.do("Status").count("C:Zip"); front(a); t = time.time(); a.key("ESC")
