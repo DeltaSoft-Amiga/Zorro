@@ -24,7 +24,7 @@ CASES = [
     case("folder", ["CMD VIEWLIST", "SELECT readme.txt"], dnd(("readme.txt",), ("Drawer",)), lambda a: True if "readme.txt" in lst(a, "RAM:z/Drawer") and "readme.txt" in lst(a, "RAM:z") else (lst(a, "RAM:z"), lst(a, "RAM:z/Drawer"))),
     case("folder-shift", ["CMD VIEWLIST", "SELECT readme.txt"], dnd(("readme.txt",), ("Drawer",), "SHIFT"), lambda a: True if "readme.txt" in lst(a, "RAM:z/Drawer") and "readme.txt" not in lst(a, "RAM:z") else (lst(a, "RAM:z"), lst(a, "RAM:z/Drawer"))),
     case("shift-new", ["CMD VIEWLIST", "SELECT empty"], dnd(("pic.png",), ("Drawer",), "SHIFT"), lambda a: True if "pic.png" in lst(a, "RAM:z/Drawer") and "pic.png" not in lst(a, "RAM:z") else (lst(a, "RAM:z"), lst(a, "RAM:z/Drawer"))),
-    case("shift-click", ["CMD VIEWLIST", "SELECT empty"], lambda a: (a.click(*pos(a, "pic.png"), "SHIFT"), a.click(*pos(a, "empty"), "SHIFT")), lambda a: a.rx("STATUS", "SELECTED 1", "SELECTED 2")[-200:]),
+    case("shift-click", ["CMD VIEWLIST", "SELECT empty"], lambda a: (a.click(*pos(a, "pic.png"), "SHIFT"), a.click(*pos(a, "empty"), "SHIFT")), lambda a: (lambda t: True if "1 selected" in t and "pic.png" in t else t[-200:])(a.rx("STATUS", "SELECTED 1", "SELECTED 2"))),
     case("pane", two, dnd(("pic.png",), spot(700, 400)), has("RAM:z/Drawer", "pic.png"), True),
     case("place", ["CMD VIEWLIST"], dnd(("pic.jpg",), spot(60, 105)), has("Work:", "pic.jpg")),
     case("desktop", ["CMD VIEWLIST"], dnd(("pic.png",), lambda a: (700, 680)), lambda a: True if "pic.png" in lst(a, "RAM:z") else lst(a, "RAM:z")),
@@ -38,7 +38,8 @@ CASES = [
     case("splitter", two, lambda a: a.drag(zwin(a)["x"] + 577, zwin(a)["y"] + 270, zwin(a)["x"] + 400, zwin(a)["y"] + 270), lambda a: True, True),
     case("title", ["CMD VIEWLIST"], lambda a: a.drag(zwin(a)["x"] + 300, zwin(a)["y"] + 4, zwin(a)["x"] + 380, zwin(a)["y"] + 60), lambda a: True if zwin(a)["x"] == 240 else zwin(a)),
     case("size", ["CMD VIEWLIST"], lambda a: a.drag(zwin(a)["x"] + zwin(a)["w"] - 6, zwin(a)["y"] + zwin(a)["h"] - 4, zwin(a)["x"] + 420, zwin(a)["y"] + 300), lambda a: True if zwin(a)["w"] < 700 else zwin(a)),
-    case("bookmark", ["CMD VIEWLIST"], dnd(("Drawer",), spot(60, 330)), lambda a: a.do("Type ENV:Zorro/Bookmarks", "Type ENVARC:Zorro/Bookmarks")[-300:] if "Drawer" not in a.do("Type ENV:Zorro/Bookmarks") else True),
+    case("bookmark", ["CMD VIEWLIST", "SELECT Drawer"], dnd(("Drawer",), spot(60, 330)), lambda a: a.do("Type ENV:Zorro/Bookmarks", "Type ENVARC:Zorro/Bookmarks")[-300:] if "Drawer" not in a.do("Type ENV:Zorro/Bookmarks") else True),
+    case("bookmark-head", ["CMD VIEWLIST"], dnd(("Drawer",), spot(60, 216)), lambda a: a.do("Type ENV:Zorro/Bookmarks", "Type ENVARC:Zorro/Bookmarks")[-300:] if "Drawer" not in a.do("Type ENV:Zorro/Bookmarks") else True),
     case("desk-icon", ["CMD VIEWLIST"], lambda a: a.drag(48, 180, 600, 60), lambda a: True),
     case("desk-to-win", ["CMD VIEWLIST"], lambda a: a.drag(215, 40, 700, 500), lambda a: True if "Font" in lst(a, "RAM:z") else lst(a, "RAM:z")),
 ]
