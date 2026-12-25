@@ -593,7 +593,7 @@ Next version
     after a Shift+click the status line counts right
   - Delete in a folder inside the Trashcan deletes (it asks first)
   - what is cut while files are being pasted stays in the clipboard
-  - Esc stops LhA and Zip at work (Compress)
+  - Esc stops LhA and Zip at work (Compress); with a big file they take a while
   - quitting while a copy asked something behind a window waited for ever
   - SMB: after the connection was cut every file that followed failed too;
     now Zorro connects again
