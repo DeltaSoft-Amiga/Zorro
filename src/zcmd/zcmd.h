@@ -25,10 +25,10 @@
 
 struct RxsLib *RexxSysBase;
 
-/* Send one ARexx command to Zorro. Returns the RC (-1: Zorro is not
- * running, -2: no memory or no rexxsyslib); the result string, if any,
- * goes to res. */
-static __attribute__((unused)) LONG zrexx(const char *cmd, char *res, ULONG rlen)
+/* Send one ARexx command to the program with that port. Returns the RC (-1:
+ * it is not running, -2: no memory or no rexxsyslib); the result string, if
+ * any, goes to res. */
+static __attribute__((unused)) LONG rexx_to(const char *to, const char *cmd, char *res, ULONG rlen)
 {
     struct MsgPort *reply, *port;
     struct RexxMsg *rm;
@@ -40,12 +40,12 @@ static __attribute__((unused)) LONG zrexx(const char *cmd, char *res, ULONG rlen
         return -2;
     if (!(reply = CreateMsgPort()))
         return -2;
-    if ((rm = CreateRexxMsg(reply, NULL, (STRPTR)"ZORRO"))) {
+    if ((rm = CreateRexxMsg(reply, NULL, (STRPTR)to))) {
         rm->rm_Action = RXCOMM | RXFF_RESULT;
         if ((rm->rm_Args[0] = (STRPTR)CreateArgstring((STRPTR)cmd, strlen(cmd)))) {
             rc = -1;
             Forbid();
-            if ((port = FindPort((STRPTR)"ZORRO"))) {
+            if ((port = FindPort((STRPTR)to))) {
                 PutMsg(port, (struct Message *)rm);
                 rc = 0;
             }
@@ -68,6 +68,11 @@ static __attribute__((unused)) LONG zrexx(const char *cmd, char *res, ULONG rlen
     }
     DeleteMsgPort(reply);
     return rc;
+}
+
+static __attribute__((unused)) LONG zrexx(const char *cmd, char *res, ULONG rlen)
+{
+    return rexx_to("ZORRO", cmd, res, rlen);
 }
 
 static __attribute__((unused)) void zc_close(void)
