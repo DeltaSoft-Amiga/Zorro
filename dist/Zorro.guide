@@ -468,6 +468,18 @@ Small commands for the Shell and for scripts. The installer puts them in C: if y
   biggest first, then the files right in it and the total. TREE shows
   the drawers as a tree down to DEPTH levels. Ctrl+C stops.
     zdu Work: DEPTH 2 TREE
+
+@{b}zweb@{ub} ADDRESS/M,BROWSER/K
+  Opens web pages, HTML files and .url files (Internet shortcuts) in the
+  Tachyon browser: in a new tab when it is running, and it starts it when
+  it is not. No ADDRESS: Tachyon comes to the front. It looks for Tachyon
+  in Tachyon:, SYS:Internet/Tachyon and a few more places; if yours is
+  elsewhere, or you prefer another browser, put its full path in the file
+  ENVARC:Zorro/Browser (and in ENV:). Without a browser, addresses go to
+  C:OpenURL and files to MultiView. As the default tool of an icon it
+  opens HTML files with a double click.
+    zweb http://aminet.net
+    zweb Work:Docs/index.html
 @endnode
 
 @node ZorroNet "ZorroNet"
@@ -574,6 +586,11 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 
 @node History "History"
 @{b}History@{ub}
+
+Next version
+  - Shell command zweb: opens web pages, HTML files and .url files in the
+    Tachyon browser (see Shell commands), also from the right-click menu
+    (new OpenWith files have the rule)
 
 1.72 (25.12.2026)
   - AppIcons, Tools menu items and AppWindows of programs that started before

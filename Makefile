@@ -26,7 +26,7 @@ endif
 
 TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
 
-ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu)
+ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu zweb)
 
 all: Zorro Zorro.sftp Zorro.smb ZorroMeter ZorroNet ZorroTheme ZorroUpdate $(ZCMDS)
 
