@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.7 (25.12.2026)
+@$VER: Zorro.guide 1.71 (25.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.7@{ub}
+                    @{b}Zorro 1.71@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -575,7 +575,7 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 @node History "History"
 @{b}History@{ub}
 
-Next version
+1.71 (25.12.2026)
   - searching sub-folders shows what it finds in them again: since 1.5 only
     what lay in the first folder was listed (by name, by words, in archives
     and on servers)
