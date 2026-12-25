@@ -2002,6 +2002,7 @@ void desktop_close(void)
     if (!zdesk)
         return;
     ClearMenuStrip(zdesk);
+    wbp_adopt_end();                    /* it is one of its probes */
     CloseWindow(zdesk);
     zdesk = NULL;
     wb_restore();

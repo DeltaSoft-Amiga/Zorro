@@ -23,6 +23,9 @@ typedef struct ZApp {
 
 BOOL  wbp_install(void);
 void  wbp_remove(void);
+void  wbp_adopt(struct Window *w);  /* look for what was made before */
+void  wbp_adopt_tick(void);
+void  wbp_adopt_end(void);
 ULONG wbp_sigmask(void);
 BOOL  wbp_handle(void);         /* TRUE: the lists changed */
 void  wbp_lock(void);

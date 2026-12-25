@@ -19,3 +19,5 @@ Zorro's changes, all in nanosvg/nanosvg.h and nanosvg/nanosvgrast.h, marked
   mask (GNOME Adwaita);
 - the contents of `mask`, `filter`, `symbol`, `pattern` and `marker` are not
   drawn as shapes.
+- a dashed line of more than 10,000 dashes is drawn solid (a damaged file kept
+  the rasterizer busy for ever).

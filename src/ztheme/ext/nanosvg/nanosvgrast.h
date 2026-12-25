@@ -745,6 +745,21 @@ static void nsvg__prepareStroke(NSVGrasterizer* r, float miterLimit, int lineJoi
 	}
 }
 
+// Zorro: can the flattened path be cut into dashes? A coordinate of 1e19 in a
+// damaged file would give dashes without end (each too short to move a float).
+static int nsvg__dashable(NSVGrasterizer* r, NSVGshape* shape, float scale)
+{
+	float len = 0, all = 0;
+	int i;
+	for (i = 1; i < r->npoints; i++) {
+		float dx = r->points[i].x - r->points[i-1].x, dy = r->points[i].y - r->points[i-1].y;
+		len += sqrtf(dx*dx + dy*dy);
+	}
+	for (i = 0; i < shape->strokeDashCount; i++)
+		all += shape->strokeDashArray[i] * scale;
+	return all > 0 && len * shape->strokeDashCount < all * 10000.0f;	// not for NaN
+}
+
 static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float scale)
 {
 	int i, j, closed;
@@ -777,7 +792,7 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float 
 			closed = 1;
 		}
 
-		if (shape->strokeDashCount > 0) {
+		if (shape->strokeDashCount > 0 && nsvg__dashable(r, shape, scale)) {
 			int idash = 0, dashState = 1;
 			float totalDist = 0, dashLen, allDashLen, dashOffset;
 			NSVGpoint cur;

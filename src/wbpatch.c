@@ -13,8 +13,12 @@
  *
  * The patches stay in place when Zorro ends: each vector points at a
  * small stub in public memory (found again through the public semaphore
- * "Zorro.WBPatch") that calls Zorro's handler while Zorro runs and goes
+ * "Zorro.WBPatch2") that calls Zorro's handler while Zorro runs and goes
  * straight to the original function after that.
+ *
+ * What programs made before that (they started first, or Zorro was ended
+ * and started again) is looked up in Workbench's own lists: see "what was
+ * there before" below.
  */
 #include <exec/memory.h>
 #include <exec/semaphores.h>
@@ -53,14 +57,29 @@ __asm__(
 extern ULONG zcall7(APTR fn, APTR base, ULONG d0, ULONG d1, APTR a0, APTR a1,
                     APTR a2, APTR a3, APTR a4);
 
-/* the stub: move.l hnd(pc),-(sp) / bne.s go / addq.l #4,sp /
- * move.l org(pc),-(sp) / go: rts / hnd: dc.l 0 / org: dc.l 0 */
-static const UWORD stubcode[7] = {
-    0x2f3a, 0x000c, 0x6606, 0x588f, 0x2f3a, 0x0008, 0x4e75
+/* the stub, in memory that is never freed. It counts who is in Zorro's
+ * handlers, so Zorro is not unloaded under a program that is still in one:
+ *      addq.l  #1,inside
+ *      pea     back(pc)
+ *      move.l  hnd(pc),-(sp)
+ *      beq.s   none
+ *      rts                     ; to the handler, which returns to back
+ * back subq.l  #1,inside
+ *      rts
+ * none addq.l  #8,sp
+ *      subq.l  #1,inside
+ *      move.l  org(pc),-(sp)
+ *      rts */
+#define ST_CODE 22
+static const UWORD stubcode[ST_CODE] = {
+    0x52b9, 0, 0, 0x487a, 0x000a, 0x2f3a, 0x0020, 0x670a, 0x4e75,
+    0x53b9, 0, 0, 0x4e75,
+    0x508f, 0x53b9, 0, 0, 0x2f3a, 0x000c, 0x4e75, 0x4e71, 0x4e71
 };
+static const UBYTE stubinside[3] = { 1, 10, 15 };       /* where its address goes */
 
 typedef struct Stub {
-    UWORD code[7];
+    UWORD code[ST_CODE];
     APTR  hnd;                  /* Zorro's handler, NULL when Zorro is gone */
     APTR  org;                  /* the function it replaced */
 } __attribute__((packed)) Stub;
@@ -68,13 +87,16 @@ typedef struct Stub {
 enum { P_ADDICON, P_REMICON, P_ADDMENU, P_REMMENU, P_ADDWIN, P_REMWIN, P_COUNT };
 static const WORD lvo[P_COUNT] = { -60, -66, -72, -78, -48, -54 };
 
-#define PATCH_NAME "Zorro.WBPatch"
-#define PATCH_MAGIC 0x5A574231      /* "ZWB1" */
+/* "Zorro.WBPatch" was that of Zorro up to 1.71, with stubs that do not
+ * count: if it is there, ours go on top and its stubs just pass on */
+#define PATCH_NAME "Zorro.WBPatch2"
+#define PATCH_MAGIC 0x5A574232      /* "ZWB2" */
 
 typedef struct ZPatch {
     struct SignalSemaphore ss;  /* guards the list while Zorro runs */
     ULONG magic;
     char  name[16];
+    volatile ULONG inside;      /* tasks in a handler of Zorro */
     Stub  stub[P_COUNT];
 } ZPatch;
 
@@ -221,6 +243,191 @@ static const APTR handlers[P_COUNT] = {
 };
 
 /* ------------------------------------------------------------------ */
+/* what was there before the patches                                   */
+
+/* Workbench keeps its AppIcons, AppMenuItems and AppWindows in a list
+ * each, and what the Add... functions return is the object in the list.
+ * This is how an object looks in Workbench 3.9 (V45) and 3.2 (V47); it is
+ * not documented, so nothing is believed: Zorro adds one object of its own
+ * per list, and only if everything it said is found in its place are the
+ * others of that list read (each checked too). They are only read. */
+#define AO_LINK   0x18          /* struct MinNode: the list */
+#define AO_WINDOW 0x26          /* AppWindow: its window */
+#define AO_PORT   0x2a
+#define AO_UD     0x2e
+#define AO_ID     0x32
+#define AO_MAGIC  0x36          /* 0x05081999 */
+#define AO_IMAGE  0x3a          /* AppIcon: Workbench's own DiskObject */
+#define AO_KEY    0x3a          /* AppMenuItem: its command key */
+#define AO_ITEXT  0x48          /* AppIcon: its name, in place */
+#define AO_USEKEY 0x54          /* AppMenuItem: the title it is under */
+#define AO_SUBS   0x60          /* AppMenuItem: set if it is such a title */
+#define AO_MTEXT  0x68          /* AppMenuItem: its name, in place */
+#define AO_L(o, off) (*(ULONG *)((UBYTE *)(o) + (off)))
+#define AO_MAGICVAL 0x05081999UL
+#define PROBE_ID  0x5A6F7272UL  /* "Zorr" */
+#define PROBE_UD  0x6F2E5742UL
+#define PROBE_NAME "Zorro"
+#define MAX_ADOPT 256           /* of a list: more means it is not one */
+
+static APTR probe[3];           /* by ZAPP_ type */
+static struct Window *probewin;
+static struct MsgPort *probeport;
+static struct DiskObject *probedob;
+static WORD probeleft;          /* looks to go; 0 = done */
+
+static BOOL readable(ULONG p, ULONG len)
+{
+    return p && !(p & 1) && TypeOfMem((APTR)p) && TypeOfMem((APTR)(p + len - 1));
+}
+
+static BOOL app_object(APTR o)
+{
+    return readable((ULONG)o, AO_MTEXT + 2) && AO_L(o, AO_MAGIC) == AO_MAGICVAL;
+}
+
+/* the probe as Workbench keeps it: is everything where it should be? */
+static BOOL probe_good(int type)
+{
+    APTR o = probe[type];
+    if (!app_object(o) || AO_L(o, AO_PORT) != (ULONG)probeport ||
+        AO_L(o, AO_ID) != PROBE_ID || AO_L(o, AO_UD) != PROBE_UD)
+        return FALSE;
+    if (type == ZAPP_WINDOW)
+        return AO_L(o, AO_WINDOW) == (ULONG)probewin;
+    if (type == ZAPP_MENU)
+        return !strcmp((char *)o + AO_MTEXT, PROBE_NAME);
+    return !strcmp((char *)o + AO_ITEXT, PROBE_NAME) && readable(AO_L(o, AO_IMAGE), sizeof(struct DiskObject)) &&
+           ((struct DiskObject *)AO_L(o, AO_IMAGE))->do_Magic == WB_DISKMAGIC;
+}
+
+/* Workbench links a new object a little later, on its own task */
+static BOOL probe_linked(int type)
+{
+    struct MinNode *n = (struct MinNode *)((UBYTE *)probe[type] + AO_LINK);
+    return readable((ULONG)n->mln_Succ, sizeof(*n)) && readable((ULONG)n->mln_Pred, sizeof(*n)) &&
+           n->mln_Succ->mln_Pred == n && n->mln_Pred->mln_Succ == n;
+}
+
+/* the others in the probe's list. The caller holds the semaphore, so no
+ * object goes away under it, and Forbid(), so the list stands still */
+static BOOL adopt(int type)
+{
+    struct MinNode *n = (struct MinNode *)((UBYTE *)probe[type] + AO_LINK), *first;
+    LONG i;
+    BOOL any = FALSE;
+
+    for (i = 0; n->mln_Pred; i++, n = n->mln_Pred)      /* to the head */
+        if (i > MAX_ADOPT || !readable((ULONG)n->mln_Pred, sizeof(*n)) || n->mln_Pred->mln_Succ != n)
+            return FALSE;
+    first = n->mln_Succ;
+    for (i = 0, n = first; n->mln_Succ; i++, n = n->mln_Succ)
+        if (i > MAX_ADOPT || !app_object((UBYTE *)n - AO_LINK) ||
+            !readable((ULONG)n->mln_Succ, sizeof(*n)) || n->mln_Succ->mln_Pred != n)
+            return FALSE;
+    for (n = first; n->mln_Succ; n = n->mln_Succ) {
+        UBYTE *o = (UBYTE *)n - AO_LINK;
+        struct MsgPort *port = (struct MsgPort *)AO_L(o, AO_PORT);
+        ZApp *a;
+        if (o == probe[type] || find_handle(o, type))
+            continue;
+        if (port && (!readable((ULONG)port, sizeof(*port)) || port->mp_Node.ln_Type != NT_MSGPORT))
+            continue;
+        if (!(a = new_app(type, o, AO_L(o, AO_ID), AO_L(o, AO_UD), port)))
+            break;
+        if (type == ZAPP_WINDOW)
+            a->win = (struct Window *)AO_L(o, AO_WINDOW);
+        else if (type == ZAPP_ICON) {
+            struct DiskObject *d = (struct DiskObject *)AO_L(o, AO_IMAGE);
+            xstrlcpy(a->text, (char *)o + AO_ITEXT, sizeof(a->text));
+            if (readable((ULONG)d, sizeof(*d)) && d->do_Magic == WB_DISKMAGIC)
+                a->dob = d;
+        } else {
+            const char *k = (const char *)AO_L(o, AO_KEY);
+            xstrlcpy(a->text, (char *)o + AO_MTEXT, sizeof(a->text));
+            if (k && TypeOfMem((APTR)k))
+                xstrlcpy(a->key, k, sizeof(a->key));
+            a->usekey = AO_L(o, AO_USEKEY);
+            if (AO_L(o, AO_SUBS))
+                a->getkey = (ULONG)o;       /* the key is the title itself */
+        }
+        any = TRUE;
+    }
+    return any;
+}
+
+/* the probes go away: when done, and before the desktop's window closes */
+void wbp_adopt_end(void)
+{
+    static const UBYTE rem[3] = { P_REMICON, P_REMMENU, P_REMWIN };
+    int t;
+    if (!probeport)
+        return;
+    for (t = 0; t < 3; t++) {
+        if (probe[t])
+            zcall7(zp->stub[rem[t]].org, WorkbenchBase, 0, 0, probe[t], 0, 0, 0, 0);
+        probe[t] = NULL;
+    }
+    if (probeport) {
+        struct Message *m;
+        while ((m = GetMsg(probeport)))     /* somebody clicked the icon */
+            ReplyMsg(m);
+        DeleteMsgPort(probeport);
+    }
+    if (probedob)
+        FreeDiskObject(probedob);
+    probeport = NULL;
+    probedob = NULL;
+    probewin = NULL;
+    probeleft = 0;
+}
+
+/* put one object of our own in each list; w is any window of ours. They do
+ * not go through the handlers, so the desktop does not show them */
+void wbp_adopt(struct Window *w)
+{
+    if (!zp || !w || probeleft || !(probeport = CreateMsgPort()))
+        return;
+    probewin = w;
+    probeleft = 300;            /* ticks of 0.1 s: Workbench may be starting */
+    if ((probedob = GetDefDiskObject(WBTOOL))) {
+        probedob->do_Type = 0;
+        probe[ZAPP_ICON] = (APTR)zcall7(zp->stub[P_ADDICON].org, WorkbenchBase, PROBE_ID, PROBE_UD,
+                                        (APTR)PROBE_NAME, probeport, NULL, probedob, NULL);
+    }
+    probe[ZAPP_MENU] = (APTR)zcall7(zp->stub[P_ADDMENU].org, WorkbenchBase, PROBE_ID, PROBE_UD,
+                                    (APTR)PROBE_NAME, probeport, NULL, 0, 0);
+    probe[ZAPP_WINDOW] = (APTR)zcall7(zp->stub[P_ADDWIN].org, WorkbenchBase, PROBE_ID, PROBE_UD,
+                                      w, probeport, NULL, 0, 0);
+}
+
+/* every tick: has Workbench taken them in? */
+void wbp_adopt_tick(void)
+{
+    int t;
+    BOOL wait = FALSE, any = FALSE;
+    if (!probeleft)
+        return;
+    ObtainSemaphore(&zp->ss);
+    Forbid();
+    for (t = 0; t < 3; t++)
+        if (probe[t] && probe_good(t) && !probe_linked(t))
+            wait = TRUE;
+    if (!wait || probeleft == 1)
+        for (t = 0; t < 3; t++)
+            if (probe[t] && probe_good(t) && probe_linked(t) && adopt(t))
+                any = TRUE;
+    Permit();
+    ReleaseSemaphore(&zp->ss);
+    if (wait && --probeleft)
+        return;
+    wbp_adopt_end();
+    DBG("wbpatch adopt %ld", (long)any);
+    if (any)
+        note_change();
+}
+
+/* ------------------------------------------------------------------ */
 /* main task side                                                      */
 
 BOOL wbp_install(void)
@@ -245,8 +452,13 @@ BOOL wbp_install(void)
         strcpy(zp->name, PATCH_NAME);
         zp->ss.ss_Link.ln_Name = zp->name;
         zp->ss.ss_Link.ln_Pri = 0;
-        for (i = 0; i < P_COUNT; i++)
+        for (i = 0; i < P_COUNT; i++) {
+            ULONG at = (ULONG)&zp->inside;
+            int k;
             memcpy(zp->stub[i].code, stubcode, sizeof(stubcode));
+            for (k = 0; k < 3; k++)
+                memcpy(&zp->stub[i].code[stubinside[k]], &at, 4);
+        }
         CacheClearU();
         for (i = 0; i < P_COUNT; i++)
             zp->stub[i].org = SetFunction(WorkbenchBase, lvo[i], (ULONG (*)())zp->stub[i].code);
@@ -278,13 +490,15 @@ void wbp_remove(void)
     int i;
     struct MinNode *n;
     if (zp) {
+        wbp_adopt_end();
         Forbid();
         for (i = 0; i < P_COUNT; i++)
             zp->stub[i].hnd = NULL;     /* the stubs go straight on from now */
         Permit();
-        /* wait for handlers still running */
-        ObtainSemaphore(&zp->ss);
-        ReleaseSemaphore(&zp->ss);
+        /* wait for the programs that are in a handler: after the semaphore
+         * they still have some of our code to run */
+        while (zp->inside)
+            Delay(1);
         zp = NULL;
     }
     if (apps.mlh_Head)
