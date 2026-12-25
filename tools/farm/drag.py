@@ -3,6 +3,7 @@ from desk import *
 def pos(a, name, pane=0, grid=False):
     """where an entry is drawn: found by asking with clicks is slow, so by its row"""
     w = zwin(a); names = ["Drawer", "a.zip", "b.lha", "empty", "link", "man.guide", "pic.jpg", "pic.png", "readme.txt", "script"]
+    if os.environ.get("FARM_68020"): return w["x"] + 185, w["y"] + 47 + 9 * names.index(name)       # 640 x 256
     return w["x"] + (250 if pane == 0 else 640), w["y"] + (68 if a.split else 54) + 17 * names.index(name) + (0)
 def lst(a, d): return sorted(a.do("List %s LFORMAT %%n" % d).split())
 def case(name, rx, act, check, split=False):
@@ -42,4 +43,4 @@ CASES = [
     case("desk-to-win", ["CMD VIEWLIST"], lambda a: a.drag(215, 40, 700, 500), lambda a: True if "Font" in lst(a, "RAM:z") else lst(a, "RAM:z")),
 ]
 if __name__ == "__main__":
-    for x, r, h in sorted(run(CASES, sample, n=int(sys.argv[1]), network_card="0")): print(x, "=>", r[:400], "\n     " + h[:500] if h else "")
+    for x, r, h in sorted(run([c for c in CASES if not sys.argv[2:] or c[0][5:] in sys.argv[2:]], sample, n=int(sys.argv[1]), network_card="0")): print(x, "=>", r[:400], "\n     " + h[:500] if h else "")
