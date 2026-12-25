@@ -164,7 +164,7 @@ There is room for 63 lines in the menu and 31 in each sub-menu. An empty file, o
 
 Workbench keeps running behind the desktop, so all programs work as before. Quit the desktop from its menu to see Workbench's own icons again.
 
-Zorro has to start before the programs that make AppIcons; the installer's WBStartup script takes care of that. AppIcons made while the desktop was not running appear when their programs are started again.
+AppIcons, Tools menu items and windows that take icons are found also when their programs started before Zorro. This needs Workbench 3.9 or 3.2; with another Workbench (or a replacement of it) those appear when their programs are started again.
 @endnode
 
 @node Themes "Icon themes"
@@ -574,6 +574,16 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 
 @node History "History"
 @{b}History@{ub}
+
+Next version
+  - AppIcons, Tools menu items and AppWindows of programs that started before
+    the desktop are there too, also after Zorro was ended and started again
+    (Workbench 3.2 and 3.9)
+  - a program that added or removed its icon in the very moment Zorro ended
+    could crash
+  - an empty drawer in a narrow list (split view) showed only the title of the
+    last column
+  - ZorroTheme: a damaged SVG picture could keep it busy for ever
 
 1.71 (25.12.2026)
   - searching sub-folders shows what it finds in them again: since 1.5 only

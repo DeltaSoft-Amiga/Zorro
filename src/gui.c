@@ -427,6 +427,31 @@ static Object *tool(int idx, ULONG id, int icon)
 
 }
 
+/* a 3.2 listbrowser wider than its place that is made with an empty list
+ * shows no titles but the last, whatever comes later: it starts with a list
+ * of one empty row, and blank_off() gives it the real one when laid out */
+static struct List blanks;
+
+static struct List *start_list(Pane *p)
+{
+    struct Node *n;
+    if (p->lbnodes.lh_Head->ln_Succ)
+        return &p->lbnodes;
+    if (!blanks.lh_Head)
+        NewList(&blanks);
+    if (!blanks.lh_Head->ln_Succ && (n = AllocListBrowserNode(5, TAG_DONE)))
+        AddTail(&blanks, n);
+    return &blanks;
+}
+
+static void blank_off(void)
+{
+    int i;
+    for (i = 0; i < ZPANES; i++)
+        if (zpane[i].lb && !zpane[i].lbnodes.lh_Head->ln_Succ)
+            pane_attach(&zpane[i]);
+}
+
 static Object *make_lb(int i)
 {
     Pane *p = &zpane[i];
@@ -448,7 +473,7 @@ static Object *make_lb(int i)
         LISTBROWSER_ColumnTitles, TRUE,
         LISTBROWSER_TitleClickable, TRUE,
         LISTBROWSER_SortColumn, p->sortby + 1,
-        LISTBROWSER_Labels, (ULONG)&p->lbnodes,
+        LISTBROWSER_Labels, (ULONG)start_list(p),
         LISTBROWSER_MultiSelect, TRUE,
         LISTBROWSER_ShowSelected, TRUE,
         LISTBROWSER_Striping, LBS_ROWS,
@@ -1012,6 +1037,7 @@ static void rebuild_panes2(void)
     SetAttrs(G->holder, LAYOUT_AddChild, (ULONG)np, TAG_DONE);
     /* the new listbrowsers were created with their lists attached */
     DoMethod(zwinobj, WM_RETHINK);
+    blank_off();
     for (i = 0; i < ZPANES; i++)
         if (zpane[i].grid)
             grid_show(&zpane[i], zpane[i].cursor);
@@ -1314,6 +1340,7 @@ BOOL gui_new_window(const char *path, BOOL split)
         gui_close_window(c);
         return no_window();
     }
+    blank_off();
     /* window.class opens it some lines higher than asked (9 on 3.2), so it
      * would grow each time it is opened where it was: put it right, and ask
      * for that much less from now on */
@@ -1468,6 +1495,8 @@ void gui_close(void)
     if (vi) FreeVisualInfo(vi);
     vi = NULL;
     icons_free();
+    if (blanks.lh_Head)
+        FreeListBrowserList(&blanks);
     if (zdri) FreeScreenDrawInfo(zscr, zdri);
     if (zscr) UnlockPubScreen(NULL, zscr);
     zscr = NULL;

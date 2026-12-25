@@ -122,6 +122,7 @@ static void tick(void)
     ZWinCtx *cur = zcur, *c;
 
     zticks++;
+    wbp_adopt_tick();
     find_reap(FALSE);
     FOR_WINDOWS(c) {
     zcur = c;
@@ -342,6 +343,7 @@ int main(void)
             rc = 20;
             goto out;
         }
+        wbp_adopt(zdesk);
     }
     DBG("gui open");
     arexx_init();
