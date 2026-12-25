@@ -16,11 +16,11 @@ static struct Interrupt vb;
 static ULONG usp(void) { register ULONG r __asm("a0"); __asm volatile("move.l usp,%0" : "=a"(r)); return r; }
 ULONG tick(void)
 {
-    register UWORD *sp __asm("sp");
-    UWORD *p = sp;
+    UWORD *p;
     int i;
     Sample *v = V + at;
     struct Task *t = SysBase->ThisTask;
+    __asm volatile("move.l sp,%0" : "=a"(p));   /* a copy: see zwatch.c */
     if (at >= MAX) return 0;
     for (i = 0; i < 80; i++)            /* SR, PC, $006C: the frame of a level 3 interrupt */
         if (p[i + 3] == 0x006c && !(p[i] & 0x18e0)) break;

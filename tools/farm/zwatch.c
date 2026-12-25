@@ -35,9 +35,11 @@ static struct { char magic[12]; ULONG self, base, at; ULONG r[64][48]; ULONG ale
 static struct Interrupt vb;
 ULONG tick(void)
 {
-    register ULONG *sp __asm("sp");
-    ULONG *r = W.r[W.at++ & 63], *p = sp;
+    ULONG *r = W.r[W.at++ & 63], *p;
     int i;
+    /* a copy: with a variable that IS sp gcc read with (sp)+, and a sound
+     * interrupt in that loop wrote over the stack: random crashes */
+    __asm volatile("move.l sp,%0" : "=a"(p));
     for (i = 0; i < 47; i++) r[i] = p[i];
     r[47] = (ULONG)SysBase->ThisTask;
     return 0;
