@@ -106,7 +106,13 @@ ok:
                         *d = *s;
                     d++;
                 }
-            if (d != s)
+            /* "a/" is a folder, also when XAD does not say so (the -lhd-
+             * entries of LhA for Unix, level 2) */
+            if (d != (char *)fi->xfi_FileName && d[-1] == '/') {
+                d--;
+                fi->xfi_Flags |= XADFIF_DIRECTORY;
+                *d = 0;
+            } else if (d != s)
                 *d = 0;
         }
     }

@@ -527,3 +527,7 @@
 - Κανόνας «Open in Browser» για HTML και .url σε νέα αρχεία OpenWith
 - Χωρίς `def_html.info` το AmigaOS 3.2 δεν ανοίγει HTML με διπλό κλικ (το DefIcons βρίσκει τον τύπο, εικονίδιο δεν υπάρχει). Μπήκε στο WorkBenchP32, όχι ακόμη στο πακέτο
 - Δοκιμάστηκε μόνο σε εικονικές Amiga με OS 3.2: Shell, εικονίδια, ανοιχτός και κλειστός Tachyon, ονόματα με κενά
+
+## 26/12/2026 – Φάκελοι σε .lha από Unix
+- Το «Extract Here» και η αντιγραφή μέσα από το αρχείο σταματούσαν σε κάθε φάκελο με «Cannot extract ... opening file failed» (iGame-v2.6.1-20260503.lha). Το XAD δίνει τις εγγραφές -lhd- του LhA για Unix (level 2) ως «a/», χωρίς `XADFIF_DIRECTORY`. Τώρα το `arc_open()` θεωρεί φάκελο ό,τι τελειώνει σε «/»
+- Δοκιμάστηκε σε αντίγραφο του WorkBenchP32 (FS-UAE): iGame (34 αρχεία, ίδια με του lha στο Linux), αντιγραφή φακέλου από μέσα, .lha από Amiga LhA με άδειο φάκελο, ένα .zip
