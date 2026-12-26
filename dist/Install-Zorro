@@ -184,7 +184,7 @@
 (makedir "ENVARC:Zorro/ssh" (safe))
 
 ; ---- the software of others that some features use ------------------------
-; AmiSSL and Zip come with the full package, in Extras; XAD and LhA may not
+; Tachyon, AmiSSL and Zip come with the full package, in Extras; XAD and LhA may not
 ; be passed on with Zorro, so the user shows where they are.
 
 (set #notes "")
@@ -192,14 +192,69 @@
              (exists "AmiTCP:" (noreq)) (exists "Miami:" (noreq))))
     (set #notes (cat #notes "\n- a TCP/IP stack (Roadshow...): FTP, SFTP, SMB")))
 
+; Tachyon, the web browser: before AmiSSL, which its https needs. Not without
+; an FPU: it would stop the machine
+(set #web 0)
+(set #webdir "SYS:Internet")
+(if (exists "Work:Internet/Tachyon/Tachyon" (noreq)) (set #webdir "Work:Internet"))
+(if (exists "SYS:Tachyon/Tachyon" (noreq)) (set #webdir "SYS:"))
+(if (exists "SYS:Internet/Tachyon/Tachyon" (noreq)) (set #webdir "SYS:Internet"))
+(if (and (exists "Extras/Tachyon/Tachyon" (noreq)) (<> (database "fpu") "NOFPU"))
+    (set #web
+        (askbool
+            (prompt "Install the web browser Tachyon too?\n\nZorro opens web pages and HTML files with it.\nIt takes about 10 MB and needs MUI.")
+            (help "Tachyon is a web browser by FreeMEM (MIT licence, see its drawer Licencias), here in the version of Zorro's makers: github.com/DeltaSoft-Amiga/tachyon-zorro. It is still a beta. It wants a fast processor with an FPU (PiStorm, 68060, UAE with JIT), some tens of MB of Fast memory and a graphics card.\n\nMUI is not in this package: get it from muidev.de. For https, nearly every site, it needs AmiSSL 5, and a TCP/IP stack as everything on the net.\n\nWithout it everything else in Zorro works.")
+            (choices "Yes" "No")
+            (default 1))))
+(if (= #web 1)
+    (
+        (set #webdir
+            (askdir
+                (prompt "Where should Tachyon be installed?\n(a drawer named \"Tachyon\" is created there,\nor brought up to date)")
+                (help @askdir-help)
+                (newpath)
+                (default #webdir)))
+        (if (not (exists #webdir (noreq)))
+            (makedir #webdir (infos)))
+        (set #webdrawer (tackon #webdir "Tachyon"))
+        ; the program that is there stays as Tachyon.old
+        (if (= 1 (exists (tackon #webdrawer "Tachyon") (noreq)))
+            (copyfiles
+                (source (tackon #webdrawer "Tachyon"))
+                (dest #webdrawer)
+                (newname "Tachyon.old")))
+        (copyfiles
+            (prompt "Copying Tachyon")
+            (help @copyfiles-help)
+            (source "Extras/Tachyon")
+            (dest #webdrawer)
+            (all))
+        (if (not (exists (cat #webdrawer ".info") (noreq)))
+            (copyfiles
+                (source "Extras/Tachyon.info")
+                (dest #webdir)))
+        ; the command that opens it, also when the others were not wanted
+        (copyfiles
+            (source "C/zweb")
+            (dest "C:"))
+        ; where it is; a browser chosen before stays
+        (if (not (exists "ENVARC:Zorro/Browser" (noreq)))
+            (textfile
+                (dest "ENVARC:Zorro/Browser")
+                (append (tackon #webdrawer "Tachyon"))))
+        (copyfiles (source "ENVARC:Zorro/Browser") (dest "ENV:Zorro"))
+        (if (not (exists "LIBS:muimaster.library" (noreq)))
+            (set #notes (cat #notes "\n- MUI (muidev.de): Tachyon")))
+    ))
+
 ; AmiSSL: missing, or older than 5
 (set #sslver 0)
 (if (exists "LIBS:amisslmaster.library" (noreq))
     (set #sslver (/ (getversion "LIBS:amisslmaster.library") 65536)))
 (if (and (< #sslver 5) (exists "Extras/AmiSSL/Install-AmiSSL" (noreq)))
     (if (askbool
-            (prompt "Install AmiSSL 5 too?\n\nZorro needs it for SFTP (secure file\ntransfer). It takes about 7 MB.")
-            (help "AmiSSL is the encryption library of the Amiga, by the AmiSSL Open Source Team (Apache License 2.0, see Licences/AmiSSL.txt). Its own installer opens now and asks a few questions of its own; when it ends, this one goes on. AmiSSL works after the next restart.\n\nWithout it everything but SFTP works. You can also install it later: open Extras/AmiSSL and start Install-AmiSSL.")
+            (prompt "Install AmiSSL 5 too?\n\nZorro needs it for SFTP (secure file\ntransfer), Tachyon for https.\nIt takes about 7 MB.")
+            (help "AmiSSL is the encryption library of the Amiga, by the AmiSSL Open Source Team (Apache License 2.0, see Licences/AmiSSL.txt). Its own installer opens now and asks a few questions of its own; when it ends, this one goes on. AmiSSL works after the next restart.\n\nWithout it everything but SFTP (and https in Tachyon) works. You can also install it later: open Extras/AmiSSL and start Install-AmiSSL.")
             (choices "Yes" "No")
             (default 1))
         (
@@ -211,7 +266,7 @@
                     (set #sslver 5)))
         )))
 (if (< #sslver 5)
-    (set #notes (cat #notes "\n- AmiSSL 5: SFTP")))
+    (set #notes (cat #notes "\n- AmiSSL 5: SFTP, https")))
 
 ; Zip
 (if (and (not (exists "C:Zip" (noreq))) (exists "Extras/Zip/Zip" (noreq)))

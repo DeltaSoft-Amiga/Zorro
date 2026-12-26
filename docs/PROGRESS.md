@@ -532,3 +532,11 @@
 - Το «Extract Here» και η αντιγραφή μέσα από το αρχείο σταματούσαν σε κάθε φάκελο με «Cannot extract ... opening file failed» (iGame-v2.6.1-20260503.lha). Το XAD δίνει τις εγγραφές -lhd- του LhA για Unix (level 2) ως «a/», χωρίς `XADFIF_DIRECTORY`. Τώρα το `arc_open()` θεωρεί φάκελο ό,τι τελειώνει σε «/»
 - Δοκιμάστηκε σε αντίγραφο του WorkBenchP32 (FS-UAE): iGame (34 αρχεία, ίδια με του lha στο Linux), αντιγραφή φακέλου από μέσα, .lha από Amiga LhA με άδειο φάκελο, ένα .zip
 - Πακέτο 1.73: το πρόγραμμα από μέσα του δοκιμάστηκε στον AmigaX με `arcs.py` (iGame, mnl3.lha, Zorro-1.72-small.lha, amifire.zip): 413 αρχεία, εξαγωγή και αντιγραφή, όλα ίδια. Δεν δοκιμάστηκε: πραγματική Amiga, PiStorm, η εγκατάσταση με τον Installer
+
+## 27/12/2026 – Ο Tachyon μέσα στο πακέτο
+- Ο browser Tachyon (δικό μας fork, 0.14.2-beta-zorro) μπαίνει στο πλήρες πακέτο ως `Extras/Tachyon`· το μικρό πακέτο μένει χωρίς αυτόν. Τον φτιάχνει το `tools/paquete_zorro.sh` του fork, και το `release.sh` τον παίρνει από `EXTRAS_SRC/tachyon`
+- Ο installer ρωτά αν τον θέλεις (όχι χωρίς FPU), κρατά το παλιό πρόγραμμα ως `Tachyon.old`, αντιγράφει το `C:zweb` και γράφει το `ENVARC:Zorro/Browser` αν δεν υπάρχει. Το MUI δεν επιτρέπεται να μοιραστεί: ο installer λέει πού βρίσκεται
+- «Web Browser» στα μενού (Desktop με Amiga+B, Project, δεξί κλικ στην επιφάνεια), `CMD WEBBROWSER` στο ARexx, γραμμή στα Requirements. Αν λείπει browser, το Zorro λέει τι χρειάζεται
+- Λείπει το MUI: ο Tachyon από εικονίδιο ή μενού έκλεινε χωρίς λέξη· τώρα το λέει το Zorro πριν τον ξεκινήσει
+- Ο Tachyon του πακέτου ψάχνει νέες εκδόσεις στο δικό μας fork και δέχεται μόνο αρχεία με τη δική μας υπογραφή. Το ZorroUpdate φέρνει μόνο το Zorro
+- Δοκιμάστηκε σε εικονικές Amiga με OS 3.2, με τον Installer και το ποντίκι: πλήρες πακέτο με MUI (εγκατάσταση, κατάλογοι με τόνους, άνοιγμα), χωρίς MUI, μικρό πακέτο, και τα δύο μενού. Πλήρες πακέτο 9,6 MB (από 5,4). Δεν δοκιμάστηκε: πραγματική Amiga, PiStorm, CaffeineOS, εγκατάσταση πάνω από παλιό Tachyon

@@ -156,6 +156,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Leave Out on Desktop", 0, 0, 0, (APTR)CMD_LEAVEOUT },
     {  NM_ITEM, (STRPTR)"Information...  Alt+Enter", 0, 0, 0, (APTR)CMD_INFO },
     {  NM_ITEM, (STRPTR)"Open Location...", (STRPTR)"L", 0, 0, (APTR)CMD_LOCATION },
+    {  NM_ITEM, (STRPTR)"Web Browser",       0, 0, 0, (APTR)CMD_WEBBROWSER },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"All Commands...  Ctrl+Shift+P", 0, 0, 0, (APTR)CMD_PALETTE },
     {  NM_ITEM, (STRPTR)"Edit Open With Rules...", 0, 0, 0, (APTR)CMD_EDITOPENWITH },
@@ -2062,6 +2063,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_HELP:       show_help(); break;
     case CMD_REQS:       deps_report(); break;
     case CMD_NEWVERSION: tool_run("ZorroUpdate", NULL); break;
+    case CMD_WEBBROWSER: web_run(); break;
     case CMD_BOOKMARK:   add_bookmark(p->virt ? "" : p->path); break;
     case CMD_RENAME:     fileops_rename(p); break;
     case CMD_MKDIR:      fileops_mkdir(p); break;

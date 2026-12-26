@@ -53,7 +53,7 @@ static const char *cmd_names[CMD_COUNT] = {
     "NEWTAB", "CLOSETAB", "NEXTTAB", "PREVTAB",
     "FIND", "OPENWITH", "EDITOPENWITH",
     "REOPENWINDOWS", "WALLPAPER", "THEMES",
-    "LARGERICONS", "SMALLERICONS", "NORMALICONS", "COMPARE", "PALETTE", "NEWVERSION"
+    "LARGERICONS", "SMALLERICONS", "NORMALICONS", "COMPARE", "PALETTE", "NEWVERSION", "WEBBROWSER"
 };
 
 ULONG cmd_from_name(const char *name)
@@ -122,7 +122,7 @@ RXF(rx_cmd)
     ULONG c = cmd_from_name((STRPTR)ac->ac_ArgList[0]);
     if (!c) { ac->ac_RC = 10; return; }
     switch (c) {                        /* these do without a window */
-    case CMD_NEWWINDOW: case CMD_QUIT: case CMD_ABOUT: case CMD_HELP: case CMD_REQS: case CMD_NEWVERSION:
+    case CMD_NEWWINDOW: case CMD_QUIT: case CMD_ABOUT: case CMD_HELP: case CMD_REQS: case CMD_NEWVERSION: case CMD_WEBBROWSER:
     case CMD_EDITOPENWITH: case CMD_WALLPAPER: case CMD_THEMES: case CMD_INSTALLTHEME: case CMD_ABORT:
         break;
     default:

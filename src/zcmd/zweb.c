@@ -17,8 +17,9 @@
 #include <workbench/startup.h>
 #include <proto/intuition.h>
 #include "zcmd.h"
+#include "../webpaths.h"
 
-static const char ver[] __attribute__((used)) = "$VER: zweb 1.0 (25.12.2026)";
+static const char ver[] __attribute__((used)) = "$VER: zweb 1.1 (27.12.2026)";
 
 #define PORT  "TACHYON"
 #define START "ZWEB.STARTING"           /* while one zweb waits for the browser to come up */
@@ -45,8 +46,7 @@ static BOOL is_file(const char *path)
 /* no "please insert volume" for an assign that is not there */
 static BOOL find_browser(const char *given, char *out, ULONG len)
 {
-    static const char *usual[] = { "Tachyon:Tachyon", "SYS:Internet/Tachyon/Tachyon",
-        "SYS:Programs/Tachyon/Tachyon", "SYS:Tachyon/Tachyon", "Work:Internet/Tachyon/Tachyon", "Work:Tachyon/Tachyon", NULL };
+    static const char *usual[] = { WEB_USUAL, NULL };
     struct Process *me = (struct Process *)FindTask(NULL);
     APTR win = me->pr_WindowPtr;
     BOOL ok = FALSE;

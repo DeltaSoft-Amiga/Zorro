@@ -362,12 +362,13 @@ void   grid_redraw_entry(Pane *p, ZEntry *e);
 void   pane_grid_click(Pane *p);
 
 /* deps.c: software some features need */
-enum { DEP_TCPIP, DEP_AMISSL, DEP_XAD, DEP_DACONTROL, DEP_LHA, DEP_ZIP, DEP_COUNT };
+enum { DEP_TCPIP, DEP_AMISSL, DEP_XAD, DEP_DACONTROL, DEP_LHA, DEP_ZIP, DEP_BROWSER, DEP_COUNT };
 BOOL   deps_have(int d);
 BOOL   deps_need(int d);        /* FALSE: missing, and the user was told */
 void   deps_missing(int d);
 void   deps_report(void);
 void   tool_run(const char *prog, const char *args);  /* ZorroNet, ZorroUpdate */
+void   web_run(void);                /* the web browser, through C:zweb */
 void   update_check(void);     /* the weekly one */
 
 /* dnd.c */

@@ -14,6 +14,7 @@
    @{" The desktop        " link Desktop}
    @{" Icon themes        " link Themes}
    @{" Shell commands     " link Commands}
+   @{" Web browser        " link Web}
    @{" Keyboard           " link Keys}
    @{" Archives and disks " link Archives}
    @{" FTP, SFTP and SMB  " link Network}
@@ -56,8 +57,9 @@ Optional (a plain AmigaOS 3.2 has only DAControl of these):
       AmigaOS 3.2 installs them (DiskDoctor disk)
   - C:LhA : make .lha archives      Aminet util/arc/lha
   - C:Zip : make .zip archives      in the package (Extras)
+  - Tachyon : web pages, see @{"Web browser" link Web}      in the package (Extras)
 
-The installer asks about the missing ones. AmiSSL and Zip come with Zorro, in the drawer Extras, with their licences in Licences (the package with -small in its name is without them). XAD and LhA may not be passed on with Zorro: fetch them from Aminet and the installer copies them from where you show it, or tells you later what is still missing. Project > Requirements in Zorro lists what is there, and when a feature needs something that is missing, Zorro names it, says what it is for and where to get it.
+The installer asks about the missing ones. AmiSSL, Zip and Tachyon come with Zorro, in the drawer Extras, with their licences in Licences (the package with -small in its name is without them). XAD and LhA may not be passed on with Zorro: fetch them from Aminet and the installer copies them from where you show it, or tells you later what is still missing. Project > Requirements in Zorro lists what is there, and when a feature needs something that is missing, Zorro names it, says what it is for and where to get it.
 @endnode
 
 @node Install "Installation"
@@ -147,7 +149,7 @@ Disks and drawers open in file manager windows, one for each, as on Workbench (a
 
 @{b}Mouse@{ub}: click and Shift+click select, drag on the empty desktop draws a lasso, drag icons to move them. Let icons go over a disk or drawer to copy them there (over a Trashcan they are moved), over the file manager window to copy them into its folder, over an AppIcon or a program's window to hand them to it, over a program's icon to start it with them.
 
-@{b}Menus@{ub}: Desktop (File Manager, Execute Command, Redraw, Update, Quit Desktop), Window (Select Contents, Clean Up, Snapshot All), Icons (Open, Information, Snapshot, Put Away, Format Disk, Empty Trash) and Tools.
+@{b}Menus@{ub}: Desktop (File Manager, @{"Web Browser" link Web}, Execute Command, Redraw, Update, Quit Desktop), Window (Select Contents, Clean Up, Snapshot All), Icons (Open, Information, Snapshot, Put Away, Format Disk, Empty Trash) and Tools.
 
 @{b}The Programs menu@{ub} has the programs, drawers and commands you choose. It appears after Desktop > Edit Programs Menu..., which opens its text file, ENVARC:Zorro/Programs, with an example in it. Save the file and click on the desktop: the menu is the new one.
 
@@ -304,7 +306,7 @@ Port: ZORRO
                       REOPENWINDOWS, WALLPAPER (the selected picture),
                       CLOSETAB, NEXTTAB, PREVTAB, FIND, OPENWITH,
                       EDITOPENWITH, TRASH, COMPARE, LARGERICONS,
-                      SMALLERICONS, NORMALICONS, PALETTE,
+                      SMALLERICONS, NORMALICONS, PALETTE, WEBBROWSER,
                       INFO, HELP, REQUIREMENTS,
                       THEME0..THEME16, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
@@ -542,6 +544,22 @@ A new device or unit for a running interface is used after a restart.
 ZorroNet changes only the lines it sets (device, unit, address, netmask, configure in the interface; the default route in DEVS:Internet/routes; the nameservers in DEVS:Internet/name_resolution; for AmiTCP_NG, which does not read those two, also gateway and nameserver in the interface) and leaves the rest as it was. Each file as it was before ZorroNet first changed it is kept in ENVARC:ZorroNet, with the name and .old; a removed interface is kept there as .removed.
 @endnode
 
+@node Web "Web browser"
+@{b}Web browser@{ub}
+
+Desktop > Web Browser (Amiga+B on the desktop), Project > Web Browser in the file manager and the right-click menu of the desktop open Tachyon, or bring it to the front. Web pages, HTML files and .url files open in it from "Open in Browser" in the right-click menu, or with the Shell command @{"zweb" link Commands}.
+
+Tachyon is a program of its own, by FreeMEM (github.com/FreeMEM/tachyon). The one in Zorro's package has changes of ours: YouTube videos and their sound, light pages (long pages without their scripts; "Full page" shows everything), less waiting and less memory. Its source is at github.com/DeltaSoft-Amiga/tachyon-zorro. It is a beta: some pages look wrong or are slow.
+
+It needs:
+  - a fast processor with an FPU: PiStorm, 68060, UAE with JIT
+  - some tens of MB of Fast memory, and best a graphics card
+  - MUI 3.8 or 5 (muidev.de); it is not in the package
+  - a TCP/IP stack, and AmiSSL 5 for https
+
+The installer asks if you want it. Later, or on CaffeineOS: copy the drawer Extras/Tachyon to SYS:Internet, and C/zweb to C:. For another browser, put its full path in ENVARC:Zorro/Browser. Tachyon looks for new versions of itself at github.com/DeltaSoft-Amiga/tachyon-zorro: a green icon in its toolbar installs them, and the program before stays as Tachyon.old. ZorroUpdate brings only Zorro.
+@endnode
+
 @node ZorroUpdate "ZorroUpdate"
 @{b}ZorroUpdate: new versions of Zorro@{ub}
 
@@ -586,6 +604,11 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 
 @node History "History"
 @{b}History@{ub}
+
+Next version
+  - The web browser Tachyon is in the package (Extras) and the installer asks
+    if you want it; Web Browser in the menus opens it, WEBBROWSER from ARexx
+    (see Web browser)
 
 1.73 (26.12.2026)
   - Extract Here, and copying out of an archive, stopped with "opening file

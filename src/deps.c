@@ -10,11 +10,13 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <dos/dostags.h>
+#include <proto/utility.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
 
 #include "zorro.h"
+#include "webpaths.h"
 
 static const struct {
     const char *name;       /* what it is */
@@ -54,6 +56,13 @@ static const struct {
       "Compress... to .zip archives",
       "It is in Zorro's package: copy Extras/Zip/Zip to C:",
       "Zip: make .zip archives (Zorro's package, Extras)" },
+    { "A web browser (Tachyon)",
+      "Web Browser in the menus, web pages and HTML files",
+      "Tachyon is in Zorro's package: start Install-Zorro again, or\n"
+      "copy Extras/Tachyon to SYS:Internet and C/zweb to C:. It needs\n"
+      "MUI (muidev.de), an FPU, a TCP/IP stack and AmiSSL. For another\n"
+      "browser put its full path in ENVARC:Zorro/Browser.",
+      "Tachyon: web pages (Zorro's package, Extras)" },
 };
 
 static BOOL have_lib(const char *name, LONG ver)
@@ -74,6 +83,30 @@ static BOOL have_file(const char *name)
     return TRUE;
 }
 
+/* C:zweb, and a browser for it to start: the same places it looks in */
+static BOOL find_browser(char *path, LONG len)
+{
+    static const char *usual[] = { WEB_USUAL, NULL };
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR win = me->pr_WindowPtr;
+    LONG n;
+    BOOL ok;
+    int i;
+    path[0] = 0;
+    if (!have_file("C:zweb"))
+        return FALSE;
+    me->pr_WindowPtr = (APTR)-1;        /* Work: and Tachyon: need not exist */
+    n = GetVar((STRPTR)"Zorro/Browser", (STRPTR)path, len, 0);
+    while (n > 0 && (path[n - 1] == '\n' || path[n - 1] == ' '))
+        path[--n] = 0;
+    ok = n > 0 && have_file(path);
+    for (i = 0; !ok && usual[i]; i++)
+        if ((ok = have_file(usual[i])))
+            snprintf(path, len, "%s", usual[i]);
+    me->pr_WindowPtr = win;
+    return ok;
+}
+
 BOOL deps_have(int d)
 {
     switch (d) {
@@ -83,6 +116,10 @@ BOOL deps_have(int d)
     case DEP_DACONTROL: return have_file("C:DAControl") && have_file("DEVS:trackfile.device");
     case DEP_LHA:       return have_file("C:LhA");
     case DEP_ZIP:       return have_file("C:Zip");
+    case DEP_BROWSER: {
+        char path[256];
+        return find_browser(path, sizeof(path));
+    }
     }
     return TRUE;
 }
@@ -163,6 +200,32 @@ void tool_run(const char *prog, const char *args)
         char msg[120];
         snprintf(msg, sizeof(msg), "%s was not found next to Zorro.\nInstall-Zorro puts it there.", prog);
         gui_message("Zorro", msg);
+    }
+}
+
+/* the web browser: C:zweb brings it to the front, or starts it */
+void web_run(void)
+{
+    char path[256];
+    BPTR nil;
+    if (!find_browser(path, sizeof(path))) {
+        deps_missing(DEP_BROWSER);
+        return;
+    }
+    /* Tachyon started without a Shell cannot say itself why it does not open */
+    if (!Stricmp(FilePart((STRPTR)path), (STRPTR)"Tachyon") && !have_lib("muimaster.library", 0)) {
+        gui_message("Zorro - Missing Software",
+                    "Tachyon, the web browser, needs MUI 3.8 or 5\n"
+                    "(muimaster.library), and it is not installed.\n\n"
+                    "Get it from muidev.de, install it and start the Amiga again.");
+        return;
+    }
+    nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+    if (SystemTags((STRPTR)"C:zweb", SYS_Input, (ULONG)nil, SYS_Output, 0, SYS_Asynch, TRUE,
+                   NP_StackSize, 16384, TAG_DONE) == -1) {
+        if (nil)
+            Close(nil);
+        gui_message("Zorro", "C:zweb could not be started.");
     }
 }
 

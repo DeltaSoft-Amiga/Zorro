@@ -31,13 +31,15 @@ ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu zweb)
 all: Zorro Zorro.sftp Zorro.smb ZorroMeter ZorroNet ZorroTheme ZorroUpdate $(ZCMDS)
 
 # the z-commands: small Shell commands that work with Zorro
-C/%: src/zcmd/%.c src/zcmd/zcmd.h
+C/%: src/zcmd/%.c src/zcmd/zcmd.h src/webpaths.h
 	@mkdir -p C
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
 
 Zorro: $(OBJS) $(AOBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS) $(AOBJS) $(LDFLAGS) $(LIBS)
 	@ls -l $@ | awk '{print "Zorro:", $$5, "bytes"}'
+
+build/deps.o: src/webpaths.h
 
 build/%.o: src/%.c src/zorro.h src/cmd.h src/fileops.h src/archive.h src/net.h src/icons16.h src/desktop.h src/wbpatch.h src/ctxmenu.h src/find.h | build
 	$(CC) $(CFLAGS) -c -o $@ $<

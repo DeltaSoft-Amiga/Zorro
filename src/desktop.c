@@ -118,7 +118,7 @@ enum {
     DM_ABOUT, DM_QUIT, DM_FORMAT, DM_EMPTYTRASH, DM_SHELL,
     DM_WALLPAPER, DM_SETWALL,
     DM_BYNAME, DM_BYTYPE, DM_BYDATE, DM_BYSIZE,     /* Clean Up By */
-    DM_NETWORK, DM_NEWVERSION, DM_EDITPROGRAMS,
+    DM_NETWORK, DM_NEWVERSION, DM_EDITPROGRAMS, DM_WEB,
     DM_APPBASE = 1000,          /* + index in toolserial[]: a Tools menu item */
     DM_PROGBASE = 2000          /* + line of the Programs menu (programs.c) */
 };
@@ -130,6 +130,7 @@ static struct NewMenu *dynmenu;  /* and after its lines, their texts */
 static struct NewMenu dnewmenu[] = {
     { NM_TITLE, (STRPTR)"Desktop",              0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"File Manager",         (STRPTR)"N", 0, 0, (APTR)DM_BROWSER },
+    {  NM_ITEM, (STRPTR)"Web Browser",          (STRPTR)"B", 0, 0, (APTR)DM_WEB },
     {  NM_ITEM, (STRPTR)"Execute Command...",   (STRPTR)"E", 0, 0, (APTR)DM_EXECUTE },
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Redraw All",           0, 0, 0, (APTR)DM_REDRAW },
@@ -1354,6 +1355,7 @@ static BOOL menu_pick(ULONG id)
     case DM_EXECUTE:  execute_command(); break;
     case DM_WALLPAPER: wallpaper_pick(zdesk); break;
     case DM_NETWORK:  tool_run("ZorroNet", NULL); break;
+    case DM_WEB:      web_run(); break;
     case DM_EDITPROGRAMS: programs_edit(); break;
     case DM_NEWVERSION: tool_run("ZorroUpdate", NULL); break;
     case DM_SETWALL:
@@ -1409,6 +1411,7 @@ static BOOL desk_menu(void)
     select_none(-1);
 #define ADD(l, c, f) do { it[n].label = (l); it[n].key = NULL; it[n].cmd = (c); it[n].flags = (f); it[n].sub = NULL; n++; } while (0)
     ADD("File Manager", DM_BROWSER, 0);
+    ADD("Web Browser", DM_WEB, 0);
     ADD("Open Shell", DM_SHELL, 0);
     ADD("Execute Command...", DM_EXECUTE, 0);
     ADD("", 0, CTX_SEP);
