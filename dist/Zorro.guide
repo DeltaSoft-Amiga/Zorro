@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.73 (26.12.2026)
+@$VER: Zorro.guide 1.74 (27.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.73@{ub}
+                    @{b}Zorro 1.74@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -605,7 +605,7 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 @node History "History"
 @{b}History@{ub}
 
-Next version
+1.74 (27.12.2026)
   - The web browser Tachyon is in the package (Extras) and the installer asks
     if you want it; Web Browser in the menus opens it, WEBBROWSER from ARexx
     (see Web browser)
