@@ -439,6 +439,7 @@ out:
     arexx_free();
     desktop_close();
     wbp_remove();
+    wallpaper_reap();
     gui_close();
     grid_cleanup();
     dnd_cleanup();

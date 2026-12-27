@@ -821,6 +821,8 @@ ULONG gui_wait(ULONG sig, struct Window *front)
         activations(&ours);
         got = Wait(sig | ours);
         wait_owed |= got & ours & ~sig;
+        if (got & desktop_sigmask())
+            desktop_repaint();
         gui_raise(front);
     } while (!(got & sig));
     return got & sig;

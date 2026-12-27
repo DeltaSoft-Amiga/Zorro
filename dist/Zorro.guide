@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.76 (28.12.2026)
+@$VER: Zorro.guide 1.77 (27.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.76@{ub}
+                    @{b}Zorro 1.77@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -94,7 +94,7 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 
 @{b}Renaming several files@{ub}: select them and press F2 (or Rename in the menus). In New name, * stands for the old name and # for a number: "Holiday ###" gives Holiday 001, Holiday 002... in the order shown. Find and Replace with change a part of each name. The list shows the new names while you type, and Rename works only when no two are the same and none exists already. Icons go with their files. If one file cannot be renamed, all get their old names back.
 
-@{b}Wallpaper@{ub}: right-click a picture and pick Set as Wallpaper, or right-click the empty desktop and pick Change Wallpaper. It changes at once and stays after a restart; Workbench uses it too. Centred, tiled or scaled: Prefs/WBPattern. The picture's format needs a DataType.
+@{b}Wallpaper@{ub}: right-click a picture and pick Set as Wallpaper, or right-click the empty desktop and pick Change Wallpaper: a window shows the pictures of the folder, small. Double-click one, or choose it with the cursor keys and press Return. Folders open the same way, Backspace or Parent goes up, and Drawer... goes to any other. The pictures are read one by one, those in sight first; you need not wait for them. The wallpaper changes at once and stays after a restart; Workbench uses it too. Centred, tiled or scaled: Prefs/WBPattern. The picture's format needs a DataType.
 
 @{b}Filter and search@{ub}: Ctrl+F (Edit > Find..., or Find... in the menu of empty pane space) shows a Filter field below the pane. While you type, only the names that contain the text stay in the list, without regard to case; with wildcards (* ? #? | and the other AmigaDOS patterns) the whole name has to match, so *.info shows only icons. The status bar counts what is shown. Esc or the X button ends the filter, and so does going to another folder.
 Search Subfolders, or Shift+Return in the field, looks for the text in the folder and all folders below it. The results fill a list while the search goes on (the nearest folders first); Zorro stays usable, and Esc stops the search and keeps what was found. Each result shows its path below the folder searched. Open them as usual; Open Containing Folder in the right-click menu shows a result in its own folder, and Parent goes back to the folder searched. F5 searches again. A search can also be typed in the location field as search://Work:?name, and it stops after 5000 results.
@@ -625,6 +625,12 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 
 @node History "History"
 @{b}History@{ub}
+
+1.77 (27.12.2026)
+  - Change Wallpaper shows the pictures of the folder, small, to choose from
+    by their looks; also pictures without .png, .jpg or the like in their name
+  - the desktop behind a window that waits for an answer is drawn again when
+    the window is moved or made smaller; it stayed grey
 
 1.76 (28.12.2026)
   - ZorroUpdate has a list now: besides Zorro also Tachyon and the letters of

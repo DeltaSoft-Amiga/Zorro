@@ -2029,6 +2029,27 @@ void desktop_close(void)
     dfont = NULL;
 }
 
+/* while one of our windows waits for an answer: what it uncovers is drawn, all else stays in the port */
+void desktop_repaint(void)
+{
+    struct Node *m;
+    struct IntuiMessage *im = NULL;
+    if (!zdesk)
+        return;
+    Forbid();
+    for (m = zdesk->UserPort->mp_MsgList.lh_Head; m->ln_Succ; m = m->ln_Succ)
+        if (((struct IntuiMessage *)m)->Class == IDCMP_REFRESHWINDOW && ((struct IntuiMessage *)m)->IDCMPWindow == zdesk) {
+            im = (struct IntuiMessage *)m;
+            Remove(m);
+            break;
+        }
+    Permit();
+    if (im) {
+        ReplyMsg((struct Message *)im);
+        handle_refresh();
+    }
+}
+
 ULONG desktop_sigmask(void)
 {
     return zdesk ? 1UL << zdesk->UserPort->mp_SigBit : 0;

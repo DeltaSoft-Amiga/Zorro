@@ -129,6 +129,38 @@ static void current(char *out, ULONG size)
         FreeVec(old);
 }
 
+static BOOL ask_file(struct Window *w, char *path, ULONG size)
+{
+    struct Library *AslBase;
+    struct FileRequester *fr;
+    char file[ZNAME_MAX];
+    BOOL picked = FALSE;
+
+    xstrlcpy(file, (char *)FilePart((STRPTR)path), sizeof(file));
+    if (path[0])
+        *PathPart((STRPTR)path) = 0;
+    else
+        xstrlcpy(path, WALL_DIR, size);
+    if (!(AslBase = OpenLibrary((STRPTR)"asl.library", 39)))
+        return FALSE;
+    if ((fr = AllocAslRequestTags(ASL_FileRequest,
+                                  ASLFR_Screen, (ULONG)zscr,
+                                  ASLFR_TitleText, (ULONG)"Change Wallpaper: pick a picture",
+                                  ASLFR_InitialDrawer, (ULONG)path,
+                                  ASLFR_InitialFile, (ULONG)file,
+                                  ASLFR_PositiveText, (ULONG)"Use",
+                                  ASLFR_RejectIcons, TRUE,
+                                  TAG_DONE))) {
+        if (AslRequestTags(fr, ASLFR_Window, (ULONG)w, TAG_DONE) && fr->fr_File[0]) {
+            xstrlcpy(path, (char *)fr->fr_Drawer, size);
+            picked = AddPart((STRPTR)path, fr->fr_File, size);
+        }
+        FreeAslRequest(fr);
+    }
+    CloseLibrary(AslBase);
+    return picked;
+}
+
 /* use a picture file as the wallpaper, now and after a restart */
 BOOL wallpaper_set(const char *path)
 {
@@ -165,36 +197,14 @@ BOOL wallpaper_set(const char *path)
     return ok;
 }
 
-/* pick a picture with the file requester */
+/* pick a picture by its looks (wallwin.c), or with the file requester when that window does not open */
 BOOL wallpaper_pick(struct Window *w)
 {
-    struct Library *AslBase;
-    struct FileRequester *fr;
-    char path[ZPATH_MAX], file[ZNAME_MAX];
-    BOOL picked = FALSE;
+    char path[ZPATH_MAX];
+    int r;
 
     current(path, sizeof(path));
-    xstrlcpy(file, (char *)FilePart((STRPTR)path), sizeof(file));
-    if (path[0])
-        *PathPart((STRPTR)path) = 0;
-    else
-        xstrlcpy(path, "SYS:Prefs/Presets/Backdrops", sizeof(path));
-    if (!(AslBase = OpenLibrary((STRPTR)"asl.library", 39)))
-        return FALSE;
-    if ((fr = AllocAslRequestTags(ASL_FileRequest,
-                                  ASLFR_Screen, (ULONG)zscr,
-                                  ASLFR_TitleText, (ULONG)"Change Wallpaper: pick a picture",
-                                  ASLFR_InitialDrawer, (ULONG)path,
-                                  ASLFR_InitialFile, (ULONG)file,
-                                  ASLFR_PositiveText, (ULONG)"Use",
-                                  ASLFR_RejectIcons, TRUE,
-                                  TAG_DONE))) {
-        if (AslRequestTags(fr, ASLFR_Window, (ULONG)w, TAG_DONE) && fr->fr_File[0]) {
-            xstrlcpy(path, (char *)fr->fr_Drawer, sizeof(path));
-            picked = AddPart((STRPTR)path, fr->fr_File, sizeof(path));
-        }
-        FreeAslRequest(fr);
-    }
-    CloseLibrary(AslBase);
-    return picked && wallpaper_set(path);
+    if ((r = wallpaper_window(path, sizeof(path))) < 0)
+        r = ask_file(w, path, sizeof(path));
+    return r > 0 && wallpaper_set(path);
 }
