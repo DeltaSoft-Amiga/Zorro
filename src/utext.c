@@ -8,7 +8,8 @@
  * until the first such name is seen.
  *
  * Right-to-left runs (Hebrew, Arabic) are turned round and Arabic letters
- * joined; the joined letters of the Indian alphabets are not made. */
+ * joined. The syllables of the Indian alphabets are made by indic.c: they
+ * come as signs of a font (SIGN), not as letters. */
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
@@ -24,6 +25,7 @@
 #include <devices/keymap.h>
 #include <proto/keymap.h>
 #include "utext.h"
+#include "indic.h"
 
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
@@ -37,6 +39,13 @@
 #define HASH      256
 #define MAXGLYPHS 1500
 
+/* what is drawn: a letter, or SIGN | font << 16 | the font's number of the sign */
+#define SIGN 0x80000000UL
+struct UText {
+    ULONG v[MAXCHARS];
+    struct { WORD x, y, adv; } at[MAXCHARS];    /* of signs only: from the pen, up; and the pen's way */
+};
+
 struct UFont {
     char  name[108];
     LONG  size;
@@ -45,6 +54,17 @@ struct UFont {
     UBYTE *cmap;                /* its table of letters: enough to know what it has */
     LONG  cmaplen, sub;
     stbtt_fontinfo fi;
+    WORD  px;                   /* size of the letters for this height of the system's font: */
+    LONG  k;                    /* pixels << 14 for one unit of the font */
+    InPlan *plan;               /* of an Indian script */
+    BOOL  noplan;
+};
+/* a word of an Indian script, ready */
+struct UWordy {
+    struct UWordy *next;
+    WORD  px, k, n;                     /* height, letters, signs */
+    ULONG *raw;                         /* the letters */
+    struct USign { ULONG v; WORD x, y, adv, first; } sg[1];     /* first: the letter its syllable begins with */
 };
 struct UGlyph {
     struct UGlyph *next;
@@ -57,6 +77,10 @@ static struct UFont *fonts;
 static WORD   nfonts = -1;              /* -1: drawer not read yet */
 static struct UGlyph *hash[HASH];
 static WORD   nglyphs;
+#define WHASH 128
+#define MAXWORDS 1000
+static struct UWordy *words[WHASH];
+static WORD   nwords;
 
 /* The list and the icons are also drawn by input.device (the wheel): no DOS
  * there and little stack, so other tasks only use what is made already
@@ -242,6 +266,34 @@ static BOOL load(struct UFont *f)
     return TRUE;
 }
 
+/* number of a letter's sign, without stb_truetype: its limits are variables,
+ * and input.device asks too */
+static ULONG sign_of(void *ref, ULONG c)
+{
+    struct UFont *f = ref;
+    UBYTE *t = f->cmap + f->sub;
+    ULONG room = f->cmaplen - f->sub, n, i;
+    if (W16(t) == 4) {
+        ULONG e = 14, sg = W16(t + 6);
+        for (i = 0; i < sg && e + i + 2 <= room; i += 2)
+            if (c <= W16(t + e + i)) {
+                ULONG st = e + sg + 2 + i, dl = st + sg, ro = dl + sg, g;
+                if (ro + 2 > room || c < W16(t + st)) return 0;
+                if (!W16(t + ro)) return (c + W16(t + dl)) & 0xFFFF;
+                g = ro + W16(t + ro) + 2 * (c - W16(t + st));
+                if (g + 2 > room) return 0;
+                g = W16(t + g);
+                return g ? (g + W16(t + dl)) & 0xFFFF : 0;
+            }
+    } else if (W16(t) == 12) {
+        n = W32(t + 12);
+        for (i = 0; i < n && 28 + 12 * i <= room; i++)
+            if (c <= W32(t + 20 + 12 * i))
+                return c >= W32(t + 16 + 12 * i) ? W32(t + 24 + 12 * i) + c - W32(t + 16 + 12 * i) : 0;
+    }
+    return 0;
+}
+
 static void free_glyphs(void)
 {
     WORD i;
@@ -256,6 +308,13 @@ static void free_glyphs(void)
             FreeVec(g);
         }
     nglyphs = 0;
+    for (i = 0; i < WHASH; i++)
+        while (words[i]) {
+            struct UWordy *w = words[i];
+            words[i] = w->next;
+            FreeVec(w);
+        }
+    nwords = 0;
     ReleaseSemaphore(&busy);
 }
 
@@ -266,6 +325,7 @@ void ut_free(void)
     for (i = 0; i < nfonts; i++) {
         if (fonts[i].data) FreeVec(fonts[i].data);
         if (fonts[i].cmap) FreeVec(fonts[i].cmap);
+        if (fonts[i].plan) FreeVec(fonts[i].plan);
     }
     if (fonts) FreeVec(fonts);
     fonts = NULL;
@@ -300,6 +360,11 @@ static void make(struct UGlyph *g, ULONG cp, WORD px, WORD baseline)
 
     if (nfonts < 0)
         read_drawer();
+    if ((cp & SIGN) && (WORD)((cp >> 16) & 0xFF) < nfonts && fonts[(cp >> 16) & 0xFF].data) {
+        f = &fonts[(cp >> 16) & 0xFF];
+        stbtt_ini = f->data; stbtt_largo = f->size; stbtt_hondo = 0;
+        gi = cp & 0xFFFF;
+    }
     for (i = 0; i < nfonts && !gi; i++)
         if (has(&fonts[i], cp) && load(&fonts[i])) {
             f = &fonts[i];
@@ -408,14 +473,6 @@ static WORD shape(ULONG *v, WORD k)
     for (i = 0; i < k; i++) {
         ULONG f, c = v[i];
         BOOL next;
-        /* Indian short i: written before the letter it follows */
-        if ((c == 0x93F || c == 0x9BF || c == 0x9C7 || c == 0x9C8) && out > 0 && !mark(v[out - 1])) {
-            v[out] = v[out - 1];
-            v[out - 1] = c;
-            out++;
-            joined = FALSE;
-            continue;
-        }
         if (mark(c)) { v[out++] = c; continue; }
         if (!(f = forms(c, &n))) {
             joined = c == 0x640;
@@ -464,32 +521,179 @@ static WORD width_of(struct RastPort *rp, ULONG c)
     return (g = glyph(c, rp->TxHeight, rp->TxBaseline)) ? g->adv : rp->TxHeight / 2;
 }
 
-/* the characters of str in v, shaped */
-static WORD read_text(const char *str, LONG n, ULONG *v)
+/* a run of one Indian script from i on: where it ends (i: none begins here) */
+static WORD run_end(const ULONG *raw, WORD i, WORD k)
+{
+    ULONG script = 0, c;
+    WORD j;
+    if (!in_letter(raw[i])) return i;
+    for (j = i; j < k; j++) {
+        c = raw[j];
+        if (c == 0x200C || c == 0x200D || (in_common(c) && c < 0x964)) continue;
+        if (!in_letter(c) || in_common(c) || (script && script != c >> 7)) break;
+        script = c >> 7;
+    }
+    return script ? j : i;
+}
+
+/* the signs of a run of k letters; NULL: it cannot be done. Only the owner makes them, the others find what is ready */
+static struct UWordy *signs(const ULONG *raw, WORD k, WORD px)
+{
+    struct UFont *f = NULL;
+    struct UWordy *w, **at;
+    InGlyph *g;
+    void *work;
+    LONG was = 0, now;
+    ULONG h = px, c = 0;
+    WORD j, a, n;
+    for (j = 0; j < k; j++) h = h * 31 + raw[j];
+    at = &words[(h ^ (h >> 9)) & (WHASH - 1)];
+    for (w = *at; w; w = w->next)
+        if (w->px == px && w->k == k && !memcmp(w->raw, raw, k * sizeof(*raw))) return w->n > 0 ? w : NULL;
+    if (!mine()) return NULL;
+    if (nfonts < 0) read_drawer();
+    for (a = 0; a < nfonts && !f; a++) {
+        struct UFont *x = &fonts[a];
+        if (!x->looked) look(x);
+        if (!x->cmap || !x->sub || x->bad || x->noplan) continue;
+        for (j = 0; j < k && (raw[j] == 0x200C || raw[j] == 0x200D || sign_of(x, raw[j])); j++) ;
+        if (j == k && load(x)) f = x;
+    }
+    n = -1;
+    if (f && (g = AllocVec(MAXCHARS * sizeof(*g) + in_worksize(MAXCHARS), MEMF_ANY))) {
+        work = g + MAXCHARS;
+        for (j = 0; j < k && (!c || in_common(c)); j++) if (in_letter(raw[j])) c = raw[j];
+        if (!f->plan && (f->plan = AllocVec(in_plansize(), MEMF_ANY)) && !in_open(f->plan, f->data, f->size, c, sign_of, f, work)) {
+            FreeVec(f->plan);
+            f->plan = NULL;
+            f->noplan = TRUE;
+        }
+        if (f->px != px) {
+            stbtt_ini = f->data; stbtt_largo = f->size; stbtt_hondo = 0;
+            f->k = (LONG)(stbtt_ScaleForMappingEmToPixels(&f->fi, UT_LINE(px) * 0.88f) * 16384.0f + 0.5f);
+            f->px = px;
+        }
+        if (f->plan) n = in_shape(f->plan, raw, k, sign_of, f, g, MAXCHARS, work);
+    } else if (f) return NULL;
+    else g = NULL;
+    /* (also when it cannot be done: that is not tried again for every line of the list) */
+    a = n > 0 ? n : 0;
+    if ((w = AllocVec(sizeof(*w) + a * sizeof(w->sg[0]) + k * sizeof(*raw), MEMF_ANY))) {
+        w->px = px; w->k = k; w->n = n;
+        w->raw = (ULONG *)&w->sg[a + 1];
+        memcpy(w->raw, raw, k * sizeof(*raw));
+        for (j = 0; j < n; j++) {
+            struct USign *q = &w->sg[j];
+            q->v = SIGN | ((ULONG)(f - fonts) << 16) | g[j].g;
+            now = (g[j].end * f->k + 8192) >> 14;
+            q->x = ((g[j].x * f->k + 8192) >> 14) - was;
+            q->y = (g[j].y * f->k + 8192) >> 14;
+            q->adv = now - was;
+            q->first = g[j].first;
+            was = now;
+        }
+        w->next = *at;
+        *at = w;
+        nwords++;
+    }
+    if (g) FreeVec(g);
+    return w && w->n > 0 ? w : NULL;
+}
+
+/* the characters of str as they are drawn */
+static WORD read_text(const char *str, LONG n, struct UText *t, WORD px)
 {
     const UBYTE *s = (const UBYTE *)str, *end = s + n;
-    WORD k = 0;
-    ULONG c;
-    while (s < end && k < MAXCHARS && get(&s, end, &c))
-        if (!unseen(c)) v[k++] = c;
-    return shape(v, k);
+    WORD k = 0, i, j, a, m;
+    BOOL india = FALSE;
+    ULONG c, *raw;
+    while (s < end && k < MAXCHARS && get(&s, end, &c)) {
+        if (in_letter(c)) india = TRUE;
+        if (!unseen(c) || ((c == 0x200C || c == 0x200D) && k && in_letter(t->v[k - 1]))) t->v[k++] = c;
+    }
+    k = shape(t->v, k);
+    if (!india || !(raw = AllocVec(MAXCHARS * sizeof(*raw), MEMF_ANY)))
+        return k;
+    memcpy(raw, t->v, k * sizeof(*raw));
+    for (i = a = 0; i < k && a < MAXCHARS; i = j) {
+        struct UWordy *w;
+        if ((j = run_end(raw, i, k)) > i && (w = signs(raw + i, j - i, px))) {
+            for (m = 0; m < w->n && a < MAXCHARS; m++, a++) {
+                t->v[a] = w->sg[m].v;
+                t->at[a].x = w->sg[m].x;
+                t->at[a].y = w->sg[m].y;
+                t->at[a].adv = w->sg[m].adv;
+            }
+            continue;
+        }
+        if (j == i) j++;
+        for (m = i; m < j && a < MAXCHARS; m++)
+            if (!unseen(raw[m])) t->v[a++] = raw[m];
+    }
+    FreeVec(raw);
+    return a;
+}
+
+/* the way of the pen for letter i */
+static WORD way(struct RastPort *rp, struct UText *t, WORD i)
+{
+    return t->v[i] & SIGN ? t->at[i].adv : width_of(rp, t->v[i]);
 }
 
 LONG ut_length(struct RastPort *rp, const char *str, LONG n)
 {
     LONG w = 0;
-    ULONG *v;
+    struct UText *v;
     WORD k, i;
-    if (!ut_wide(str, n) || !(v = AllocVec(MAXCHARS * sizeof(*v), MEMF_ANY)))
+    if (!ut_wide(str, n) || !(v = AllocVec(sizeof(*v), MEMF_ANY)))
         return TextLength(rp, (STRPTR)str, n);
     mine();
     if (owner) ObtainSemaphoreShared(&busy);
-    k = read_text(str, n, v);
+    k = read_text(str, n, v, rp->TxHeight);
     for (i = 0; i < k; i++)
-        w += width_of(rp, v[i]);
+        w += way(rp, v, i);
     if (owner) ReleaseSemaphore(&busy);
     FreeVec(v);
     return w;
+}
+
+static BOOL has_india(const char *str, LONG n)
+{
+    const UBYTE *s = (const UBYTE *)str, *end = s + n;
+    ULONG c;
+    while (s < end && get(&s, end, &c)) if (in_letter(c)) return TRUE;
+    return FALSE;
+}
+
+/* ut_fit() for a string with Indian letters: cut between syllables only */
+static LONG fit_india(struct RastPort *rp, const char *str, LONG n, LONG width)
+{
+    const UBYTE *s = (const UBYTE *)str, *end = s + n;
+    struct { ULONG raw[MAXCHARS]; LONG at[MAXCHARS + 1]; } *b = AllocVec(sizeof(*b), MEMF_ANY);
+    WORD k = 0, i, j, m, first;
+    LONG w = 0, good = 0;
+    if (!b) return 0;
+    while (s < end && k < MAXCHARS) {
+        b->at[k] = s - (const UBYTE *)str;
+        if (!get(&s, end, &b->raw[k])) break;
+        k++;
+    }
+    b->at[k] = s - (const UBYTE *)str;
+    if (owner) ObtainSemaphoreShared(&busy);
+    for (i = 0; i < k && w <= width; i = j) {
+        struct UWordy *y;
+        if ((j = run_end(b->raw, i, k)) > i && (y = signs(b->raw + i, j - i, rp->TxHeight))) {
+            for (m = first = 0; m < y->n && w <= width; m++) {
+                if (y->sg[m].first != first) good = b->at[i + (first = y->sg[m].first)];
+                w += y->sg[m].adv;
+            }
+        } else
+            w += width_of(rp, b->raw[(j = i + 1) - 1]);
+        if (w <= width) good = b->at[j];
+    }
+    if (owner) ReleaseSemaphore(&busy);
+    FreeVec(b);
+    return good;
 }
 
 LONG ut_fit(struct RastPort *rp, const char *str, LONG n, LONG width)
@@ -505,6 +709,8 @@ LONG ut_fit(struct RastPort *rp, const char *str, LONG n, LONG width)
         struct TextExtent te;
         return TextFit(rp, (STRPTR)str, n, &te, NULL, 1, width, rp->TxHeight + 1);
     }
+    if (has_india(str, n))
+        return fit_india(rp, str, n, width);
     while (s < end && get(&s, end, &c)) {
         if ((w += width_of(rp, c)) > width)
             break;
@@ -516,33 +722,35 @@ LONG ut_fit(struct RastPort *rp, const char *str, LONG n, LONG width)
 /* the letters of s for this font, before anyone else has to draw them */
 void ut_prepare(struct TextFont *tf, const char *str, LONG n)
 {
-    ULONG *v;
+    struct UText *v;
     WORD k, i;
-    if (!tf || !ut_wide(str, n) || !(v = AllocVec(MAXCHARS * sizeof(*v), MEMF_ANY)))
+    if (!tf || !ut_wide(str, n) || !(v = AllocVec(sizeof(*v), MEMF_ANY)))
         return;
-    if (nglyphs >= MAXGLYPHS && mine())
+    if ((nglyphs >= MAXGLYPHS || nwords >= MAXWORDS) && mine())
         free_glyphs();
-    k = read_text(str, n, v);
+    k = read_text(str, n, v, tf->tf_YSize);
     for (i = 0; i < k; i++)
-        if (v[i] > 255) glyph(v[i], tf->tf_YSize, tf->tf_Baseline);
+        if (v->v[i] > 255) glyph(v->v[i], tf->tf_YSize, tf->tf_Baseline);
     FreeVec(v);
 }
 
 void ut_text(struct RastPort *rp, const char *str, LONG n)
 {
+    struct UText *t;
     ULONG *v, c;
     WORD up = rp->TxBaseline + UT_UP(rp->TxHeight), down = rp->TxHeight - rp->TxBaseline + UT_DOWN(rp->TxHeight);
     UBYTE mode = rp->DrawMode;
     WORD k, i, j, x, y;
     if (n <= 0)
         return;
-    if (!ut_wide(str, n) || !(v = AllocVec(MAXCHARS * sizeof(*v), MEMF_ANY))) {
+    if (!ut_wide(str, n) || !(t = AllocVec(sizeof(*t), MEMF_ANY))) {
         Text(rp, (STRPTR)str, n);
         return;
     }
+    v = t->v;
     mine();                             /* (the semaphore is there from the first time) */
     if (owner) ObtainSemaphoreShared(&busy);
-    k = read_text(str, n, v);
+    k = read_text(str, n, t, rp->TxHeight);
     /* a run of right-to-left letters and the blanks between them, turned round */
     for (i = 0; i < k; i = j) {
         WORD last;
@@ -585,25 +793,27 @@ void ut_text(struct RastPort *rp, const char *str, LONG n)
             Text(rp, (STRPTR)b, j);
             x = rp->cp_x;
         } else if ((g = glyph(v[i], rp->TxHeight, rp->TxBaseline))) {
+            WORD gx = x + g->x, gy = g->y;
+            if (v[i] & SIGN) { gx += t->at[i].x; gy -= t->at[i].y; }
             if (g->bits) {
                 /* nothing above or below UT_LINE: the caller clears no more than that */
-                WORD top = g->y < -up ? -up - g->y : 0, h = g->h - top;
-                WORD room = down - (g->y + top);
+                WORD top = gy < -up ? -up - gy : 0, h = g->h - top;
+                WORD room = down - (gy + top);
                 if (h > room) h = room;
                 if (h > 0) {
-                    BltTemplate((PLANEPTR)(g->bits + top * g->mod), 0, g->mod, rp, x + g->x, y + g->y + top, g->w, h);
+                    BltTemplate((PLANEPTR)(g->bits + top * g->mod), 0, g->mod, rp, gx, y + gy + top, g->w, h);
                     if (rp->AlgoStyle & FSF_BOLD)
-                        BltTemplate((PLANEPTR)(g->bits + top * g->mod), 0, g->mod, rp, x + g->x + 1, y + g->y + top, g->w, h);
+                        BltTemplate((PLANEPTR)(g->bits + top * g->mod), 0, g->mod, rp, gx + 1, y + gy + top, g->w, h);
                 }
             }
-            x += g->adv + ((rp->AlgoStyle & FSF_BOLD) && g->adv ? 1 : 0);
+            x += v[i] & SIGN ? t->at[i].adv : g->adv + ((rp->AlgoStyle & FSF_BOLD) && g->adv ? 1 : 0);
         } else
             x += rp->TxHeight / 2;
     }
     if (owner) ReleaseSemaphore(&busy);
     Move(rp, x, y);
     SetDrMd(rp, mode);
-    FreeVec(v);
+    FreeVec(t);
 }
 
 /* ------------------------------------------------------------------ */

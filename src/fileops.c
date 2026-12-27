@@ -1427,13 +1427,28 @@ void fileops_done(void)
     gui_update_status();
 }
 
+/* LhA or Zip at work: they know Ctrl+C. It is sent again and again until they
+ * end: one that comes while the program is still being loaded is lost */
+static void pack_stop(void)
+{
+    struct Task *t;
+    if (!zjob || !zjob->abort || zjob->op != OP_PACK)
+        return;
+    Forbid();
+    if (!zjob->finished && (t = FindTask((STRPTR)PACK_TASK)))
+        Signal(t, SIGBREAKF_CTRL_C);
+    Permit();
+}
+
 /* wait for a running job (at quit) */
 void fileops_cleanup(void)
 {
     if (zjob) {
         fileops_abort();
-        while (!zjob->finished)
-            Wait(1UL << donesig);
+        while (!zjob->finished) {
+            Delay(5);
+            pack_stop();
+        }
         job_free(zjob);
         zjob = NULL;
     }
@@ -1445,17 +1460,16 @@ void fileops_cleanup(void)
 
 void fileops_abort(void)
 {
-    struct Task *t;
     if (!zjob)
         return;
     zjob->abort = TRUE;
     Forbid();
     if (zjob->task && !zjob->finished)
         Signal(zjob->task, SIGBREAKF_CTRL_E);           /* a question goes away */
-    /* LhA or Zip at work: they know Ctrl+C */
-    if (zjob->op == OP_PACK && (t = FindTask((STRPTR)PACK_TASK)))
-        Signal(t, SIGBREAKF_CTRL_C);
     Permit();
+    pack_stop();
+    if (zwin)
+        gui_job_progress();
 }
 
 /* ------------------------------------------------------------------ */
@@ -1805,6 +1819,11 @@ BOOL fileops_progress(char *buf, ULONG len)
     ULONG pct = 0;
     if (!j)
         return FALSE;
+    if (j->abort) {             /* (Zip hears of it only when it has listed all files) */
+        pack_stop();
+        xstrlcpy(buf, "Stopping...", len);
+        return TRUE;
+    }
     if (j->phase == PHASE_SCAN) {
         snprintf(buf, len, "Preparing... %u files found  (Esc cancels)", j->total_files);
         return TRUE;
