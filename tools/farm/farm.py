@@ -11,7 +11,7 @@ from PIL import Image
 H = os.path.expanduser("~")
 FARM = H + "/Amiga/farm"
 BASE = os.environ.get("FARM_BASE", H + "/FS-UAE/Zorro-Test")
-ZORRO = H + "/Zorro"
+ZORRO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # the tree this file is in
 XVFB = H + "/Amiga/tools/xvfb/root/usr/bin/Xvfb"
 if not os.path.exists(XVFB):
     XVFB = shutil.which("Xvfb") or XVFB

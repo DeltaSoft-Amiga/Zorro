@@ -60,7 +60,7 @@
 enum {
     GID_BACK = 1, GID_FWD, GID_UP, GID_HOME, GID_REFRESH, GID_PATH,
     GID_SPLIT, GID_VLIST, GID_VGRID, GID_HIDDEN,
-    GID_STATUS, GID_ROOT, GID_MAIN, GID_PANES,
+    GID_TOOLL, GID_TOOLR, GID_STATUS, GID_ROOT, GID_MAIN, GID_PANES,
     GID_LB0 = 50, GID_LB1, GID_HDR0 = 60, GID_HDR1,
     GID_GRID0 = 70, GID_GRID1, GID_GSCR0 = 80, GID_GSCR1,
     GID_TAB0 = 90, GID_TAB1,
@@ -81,9 +81,8 @@ static APTR    vi;
 
 /* what each window has of its own */
 struct GuiWin {
-    Object *root, *mainrow, *rightgrp, *holder, *panesgrp, *pathstr, *statusbtn;
-    Object *tbimg[10];
-    Object *tbbtn[10];
+    Object *root, *mainrow, *rightgrp, *panesgrp, *pathstr, *statusbtn;
+    Object *tools[2];           /* the buttons left and right of the path */
     struct Menu *menus;
     char    wintitle[ZPATH_MAX + 16];
     char    pathshown[ZPATH_MAX + 16];
@@ -399,15 +398,15 @@ static void menu_check(ULONG cmd, BOOL on)
 
 /* shown by window.class when the pointer rests on a gadget */
 static struct HintInfo hints[] = {
-    { GID_BACK, -1, (STRPTR)"Back (Alt+Left)", 0 },
-    { GID_FWD, -1, (STRPTR)"Forward (Alt+Right)", 0 },
-    { GID_UP, -1, (STRPTR)"Parent folder (Alt+Up)", 0 },
-    { GID_HOME, -1, (STRPTR)"System (Alt+Home)", 0 },
-    { GID_REFRESH, -1, (STRPTR)"Reload (F5)", 0 },
-    { GID_SPLIT, -1, (STRPTR)"Split view (F3)", 0 },
-    { GID_VLIST, -1, (STRPTR)"List view (Ctrl+1)", 0 },
-    { GID_VGRID, -1, (STRPTR)"Icon view (Ctrl+2)", 0 },
-    { GID_HIDDEN, -1, (STRPTR)"Show icon files (Ctrl+H)", 0 },
+    { GID_TOOLL, GID_BACK, (STRPTR)"Back (Alt+Left)", 0 },
+    { GID_TOOLL, GID_FWD, (STRPTR)"Forward (Alt+Right)", 0 },
+    { GID_TOOLL, GID_UP, (STRPTR)"Parent folder (Alt+Up)", 0 },
+    { GID_TOOLL, GID_HOME, (STRPTR)"System (Alt+Home)", 0 },
+    { GID_TOOLL, GID_REFRESH, (STRPTR)"Reload (F5)", 0 },
+    { GID_TOOLR, GID_SPLIT, (STRPTR)"Split view (F3)", 0 },
+    { GID_TOOLR, GID_VLIST, (STRPTR)"List view (Ctrl+1)", 0 },
+    { GID_TOOLR, GID_VGRID, (STRPTR)"Icon view (Ctrl+2)", 0 },
+    { GID_TOOLR, GID_HIDDEN, (STRPTR)"Show icon files (Ctrl+H)", 0 },
     { GID_PATH, -1, (STRPTR)"The folder shown; type another and press Return (Ctrl+L)", 0 },
     { GID_FSTR0, -1, (STRPTR)"Show only names with this text", 0 },
     { GID_FSTR1, -1, (STRPTR)"Show only names with this text", 0 },
@@ -420,18 +419,14 @@ static struct HintInfo hints[] = {
     { -1, -1, NULL, 0 }
 };
 
-static Object *tool(int idx, ULONG id, int icon)
-{
-    G->tbimg[idx] = icon_image(icon);
-    return G->tbbtn[idx] = ButtonObject,
-        GA_ID, id,
-        GA_RelVerify, TRUE,
-        BUTTON_RenderImage, (ULONG)G->tbimg[idx],
-        BUTTON_BevelStyle, BVS_THIN,
-        BUTTON_Transparent, TRUE,
-    End;
-
-}
+static const ZTool tools_left[] = {
+    { GID_BACK, ZI_TB_BACK }, { GID_FWD, ZI_TB_FORWARD }, { GID_UP, ZI_TB_UP },
+    { GID_HOME, ZI_TB_HOME }, { GID_REFRESH, ZI_TB_REFRESH }, { 0 }
+};
+static const ZTool tools_right[] = {
+    { GID_SPLIT, ZI_TB_SPLIT }, { GID_VLIST, ZI_TB_LIST }, { GID_VGRID, ZI_TB_GRID },
+    { GID_HIDDEN, ZI_TB_HIDDEN }, { 0 }
+};
 
 /* a 3.2 listbrowser wider than its place that is made with an empty list
  * shows no titles but the last, whatever comes later: it starts with a list
@@ -672,11 +667,7 @@ static Object *make_panes(void)
 {
     forget_gadgets();
     if (zsplit == SPLIT_NONE)
-        return G->panesgrp = VLayoutObject,
-            GA_ID, GID_PANES,
-            LAYOUT_SpaceOuter, FALSE,
-            LAYOUT_AddChild, make_panegroup(zactive),
-        End;
+        return G->panesgrp = make_panegroup(zactive);   /* (each group around it costs time) */
     return G->panesgrp = LayoutObject,
         GA_ID, GID_PANES,
         LAYOUT_Orientation, zsplit == SPLIT_VERT ? LAYOUT_ORIENT_HORIZ : LAYOUT_ORIENT_VERT,
@@ -939,8 +930,8 @@ void gui_update_location(void)
     ut_typable(p->path, G->pathshown, sizeof(G->pathshown));
     SetAttrs(zwinobj, WA_Title, (ULONG)G->wintitle, TAG_DONE);
     SetGadgetAttrs((struct Gadget *)G->pathstr, zwin, NULL, STRINGA_TextVal, (ULONG)G->pathshown, TAG_DONE);
-    SetGadgetAttrs((struct Gadget *)G->tbbtn[0], zwin, NULL, GA_Disabled, p->hpos <= 0, TAG_DONE);
-    SetGadgetAttrs((struct Gadget *)G->tbbtn[1], zwin, NULL, GA_Disabled, p->hpos + 1 >= p->hcount, TAG_DONE);
+    toolbar_disable(G->tools[0], zwin, GID_BACK, p->hpos <= 0);
+    toolbar_disable(G->tools[0], zwin, GID_FWD, p->hpos + 1 >= p->hcount);
     for (i = 0; i < ZPANES; i++) {
         set_header(i);
         refresh_tabbar(&zpane[i]);
@@ -1045,7 +1036,7 @@ static void rebuild_panes(void)
 
 static void rebuild_panes2(void)
 {
-    Object *np;
+    Object *np, *old;
     int i;
     for (i = 0; i < ZPANES; i++) {
         STRPTR t = NULL;
@@ -1057,10 +1048,13 @@ static void rebuild_panes2(void)
     }
     /* SetAttrs, not SetGadgetAttrs: nothing may render before WM_RETHINK
      * has laid the new gadgets out */
-    SetAttrs(G->holder, LAYOUT_RemoveChild, (ULONG)G->panesgrp, TAG_DONE);
+    old = G->panesgrp;
+    if (!(np = make_panes())) {
+        G->panesgrp = old;
+        return;
+    }
+    SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)old, CHILD_ReplaceObject, (ULONG)np, TAG_DONE);
     forget_clicks();
-    np = make_panes();
-    SetAttrs(G->holder, LAYOUT_AddChild, (ULONG)np, TAG_DONE);
     /* the new listbrowsers were created with their lists attached */
     DoMethod(zwinobj, WM_RETHINK);
     blank_off();
@@ -1272,6 +1266,16 @@ BOOL gui_new_window(const char *path, BOOL split)
             G->zoombox[3] = fh;
         }
     }
+    {
+        /* where the user left off, unless told; a folder that is gone is
+         * no reason for a requester */
+        BOOL q = zrexx_quiet;
+        zrexx_quiet = TRUE;
+        if (zsplit != SPLIT_NONE && !(path && path[0]) && zprefs.path[1][0] && zprefs.split)
+            pane_preload(&zpane[1], zprefs.path[1]);
+        pane_preload(&zpane[0], path && path[0] ? path : zprefs.path[0][0] ? zprefs.path[0] : "SYS:");
+        zrexx_quiet = q;
+    }
     G->appport = CreateMsgPort();
     if (!(G->appicon = GetDiskObject((STRPTR)"PROGDIR:Zorro")))
         G->appicon = GetDefDiskObject(WBDRAWER);
@@ -1312,11 +1316,7 @@ BOOL gui_new_window(const char *path, BOOL split)
             /* toolbar */
             LAYOUT_AddChild, HLayoutObject,
                 LAYOUT_SpaceInner, FALSE,
-                LAYOUT_AddChild, tool(0, GID_BACK, ZI_TB_BACK), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(1, GID_FWD, ZI_TB_FORWARD), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(2, GID_UP, ZI_TB_UP), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(3, GID_HOME, ZI_TB_HOME), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(4, GID_REFRESH, ZI_TB_REFRESH), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, G->tools[0] = toolbar_create(tools_left, GID_TOOLL), CHILD_WeightedWidth, 0,
                 LAYOUT_AddChild, G->pathstr = StringObject,
                     GA_ID, GID_PATH,
                     GA_RelVerify, TRUE,
@@ -1325,10 +1325,7 @@ BOOL gui_new_window(const char *path, BOOL split)
                 End,
                 CHILD_WeightedWidth, 100,
                 CHILD_MinWidth, 120,
-                LAYOUT_AddChild, tool(5, GID_SPLIT, ZI_TB_SPLIT), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(6, GID_VLIST, ZI_TB_LIST), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(7, GID_VGRID, ZI_TB_GRID), CHILD_WeightedWidth, 0,
-                LAYOUT_AddChild, tool(8, GID_HIDDEN, ZI_TB_HIDDEN), CHILD_WeightedWidth, 0,
+                LAYOUT_AddChild, G->tools[1] = toolbar_create(tools_right, GID_TOOLR), CHILD_WeightedWidth, 0,
             End,
             CHILD_WeightedHeight, 0,
 
@@ -1341,10 +1338,7 @@ BOOL gui_new_window(const char *path, BOOL split)
                 CHILD_WeightBar, TRUE,
                 LAYOUT_AddChild, G->rightgrp = HLayoutObject,
                     LAYOUT_SpaceOuter, FALSE,
-                    LAYOUT_AddChild, G->holder = VLayoutObject,
-                        LAYOUT_SpaceOuter, FALSE,
-                        LAYOUT_AddChild, make_panes(),
-                    End,
+                    LAYOUT_AddChild, make_panes(),
                 End,
                 CHILD_WeightedWidth, 80,
             End,
@@ -1379,16 +1373,16 @@ BOOL gui_new_window(const char *path, BOOL split)
     fit_columns();
 
     if (path && path[0]) {
-        if (!pane_go(&zpane[0], path, TRUE))
+        if (!zpane[0].path[0] && !pane_go(&zpane[0], path, TRUE))
             pane_go(&zpane[0], "SYS:", TRUE);
     } else {
         /* reopen where the user left off (local folders only); a folder
          * that is gone is no reason for a requester */
         BOOL q = zrexx_quiet;
         zrexx_quiet = TRUE;
-        if (zprefs.path[1][0] && zprefs.split && !pane_go(&zpane[1], zprefs.path[1], TRUE))
+        if (!zpane[1].path[0] && zprefs.path[1][0] && zprefs.split && !pane_go(&zpane[1], zprefs.path[1], TRUE))
             pane_go(&zpane[1], "SYS:", TRUE);
-        if (!pane_go(&zpane[0], zprefs.path[0][0] ? zprefs.path[0] : "SYS:", TRUE))
+        if (!zpane[0].path[0] && !pane_go(&zpane[0], zprefs.path[0][0] ? zprefs.path[0] : "SYS:", TRUE))
             pane_go(&zpane[0], "SYS:", TRUE);
         zrexx_quiet = q;
     }
@@ -1447,9 +1441,6 @@ void gui_close_window(ZWinCtx *c)
         pane_free(&zpane[i]);
     places_free();
     preview_free();
-    for (i = 0; i < 10; i++)
-        if (G->tbimg[i])
-            DisposeObject(G->tbimg[i]);
     for (i = 0; i < ZPANES; i++)
         if (G->hdrimg[i])
             DisposeObject(G->hdrimg[i]);
@@ -1517,6 +1508,7 @@ void gui_close(void)
             pane_free(&nowin.pane[i]);
     }
     tabbar_cleanup();
+    toolbar_cleanup();
     openwith_free();
     if (ioreq.io_Device)
         CloseDevice((struct IORequest *)&ioreq);
@@ -1633,14 +1625,14 @@ static void toggle_preview(void)
         return;
     held = hold_clicks(w, &rq);
     if (!zpreview_on) {
-        SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)G->holder, CHILD_WeightBar, TRUE, TAG_DONE);
+        SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)G->panesgrp, CHILD_WeightBar, TRUE, TAG_DONE);
         SetAttrs(G->rightgrp, LAYOUT_AddChild, (ULONG)o, CHILD_WeightedWidth, 40, TAG_DONE);
         zpreview_on = TRUE;
         preview_invalidate();
     } else {
         zpreview_on = FALSE;
         SetAttrs(G->rightgrp, LAYOUT_RemoveChild, (ULONG)zpreview, TAG_DONE);
-        SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)G->holder, CHILD_WeightBar, FALSE, TAG_DONE);
+        SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)G->panesgrp, CHILD_WeightBar, FALSE, TAG_DONE);
         zpreview = NULL;
         preview_free();
     }
@@ -3137,6 +3129,8 @@ BOOL gui_handle(ULONG result, UWORD code)
     }
 
     case WMHI_GADGETUP:
+        if (id == GID_TOOLL || id == GID_TOOLR)
+            id = toolbar_event(G->tools[id == GID_TOOLR]);
         switch (id) {
         case GID_BACK:    gui_command(CMD_BACK); break;
         case GID_FWD:     gui_command(CMD_FWD); break;

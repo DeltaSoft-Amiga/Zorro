@@ -303,6 +303,7 @@ BOOL   sniff_kind(ZEntry *e, const char *dirpath);
 BOOL   icons_init(struct Screen *s);
 void   icons_free(void);
 void   icon_draw(struct RastPort *rp, int icon, WORD x, WORD y);
+void   icon_draw_off(struct RastPort *rp, int icon, WORD x, WORD y);
 void   icon_draw_scaled(struct RastPort *rp, int icon, WORD x, WORD y, int scale);
 int    kind_icon(int kind);
 
@@ -381,7 +382,6 @@ LONG   dnd_list_hit(Pane *p, WORD x, WORD y);
 LONG   dnd_list_left(Object *o, LONG d);
 struct Hook *icon_hook(void);
 struct Hook *name_hook(void);
-Object *icon_image(int icon);
 Object *name_image(void);
 void   name_image_set(Object *o, const char *text, WORD width, WORD pen, BOOL bold);   /* BOOPSI image for buttons */
 
@@ -389,6 +389,7 @@ void   name_image_set(Object *o, const char *text, WORD width, WORD pen, BOOL bo
 void   pane_init(Pane *p, int id);
 void   pane_free(Pane *p);
 BOOL   pane_go(Pane *p, const char *path, BOOL addhist);
+BOOL   pane_preload(Pane *p, const char *path);
 void   pane_refresh(Pane *p, BOOL keepsel);
 void   pane_back(Pane *p);
 void   pane_forward(Pane *p);
@@ -471,6 +472,11 @@ void   gui_tabs_changed(Pane *p, BOOL relayout);
 
 /* tabbar.c: the gadget */
 enum { TBE_NONE, TBE_SELECT, TBE_CLOSE, TBE_MOVE };
+typedef struct ZTool { ULONG id; int icon; } ZTool;     /* a list of them ends with id 0 */
+Object *toolbar_create(const ZTool *but, ULONG gid);
+void   toolbar_cleanup(void);
+ULONG  toolbar_event(Object *o);
+void   toolbar_disable(Object *o, struct Window *w, ULONG id, BOOL off);
 Object *tabbar_create(Pane *p, ULONG id);
 void   tabbar_cleanup(void);
 void   tabbar_redraw(Pane *p);

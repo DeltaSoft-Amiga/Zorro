@@ -119,6 +119,13 @@ static void icon_draw_mono(struct RastPort *rp, int icon, WORD x, WORD y, LONG p
     }
 }
 
+/* the picture of a button that cannot be used */
+void icon_draw_off(struct RastPort *rp, int icon, WORD x, WORD y)
+{
+    if (ipens_ok)
+        icon_draw_mono(rp, icon, x, y, ipen[15]);
+}
+
 /* ------------------------------------------------------------------ */
 /* listbrowser render hook: column 0 of every row                      */
 
@@ -275,11 +282,7 @@ static ULONG zicon_dispatch(Class *cl, Object *o, Msg msg)
             }
             return 0;
         }
-        if (m->imp_State == IDS_DISABLED || m->imp_State == IDS_SELECTEDDISABLED ||
-            m->imp_State == IDS_INACTIVEDISABLED)
-            icon_draw_mono(m->imp_RPort, d->icon, x, y, ipen[15]);
-        else
-            icon_draw(m->imp_RPort, d->icon, x, y);
+        icon_draw(m->imp_RPort, d->icon, x, y);
         return 0;
     }
     }
@@ -307,14 +310,6 @@ void name_image_set(Object *o, const char *text, WORD width, WORD pen, BOOL bold
     d->bold = bold;
     ((struct Image *)o)->Width = width;     /* on the left of it, as other headers */
     ((struct Image *)o)->Height = tf->tf_YSize;
-}
-
-Object *icon_image(int icon)
-{
-    if (!zicon_class)
-        return NULL;
-    return NewObject(zicon_class, NULL, ZIA_Icon, icon,
-                     IA_Width, 16, IA_Height, ZICONH, TAG_DONE);
 }
 
 /* ------------------------------------------------------------------ */

@@ -855,6 +855,25 @@ BOOL pane_go(Pane *p, const char *path, BOOL addhist)
     return pane_go_local(p, path, addhist);
 }
 
+/* A new window's folder, read before the window is there: its list is then
+ * made and drawn once, full, not empty first. Only a folder on a hard disk
+ * or in memory: with a slow drive the window must be seen first. FALSE:
+ * pane_go() is still to be called, and tells what is wrong */
+BOOL pane_preload(Pane *p, const char *path)
+{
+    static struct InfoData id __attribute__((aligned(4)));
+    static struct FileInfoBlock fib __attribute__((aligned(4)));
+    BPTR lock;
+    BOOL ok;
+    if (virt_kind(path) || url_is_remote(path) || !(lock = Lock((STRPTR)path, SHARED_LOCK)))
+        return FALSE;
+    ok = Examine(lock, &fib) && fib.fib_DirEntryType > 0 && Info(lock, &id) &&
+         (id.id_NumBlocks > 4000 ? id.id_DiskState != ID_WRITE_PROTECTED :
+          IsFileSystem((STRPTR)path) && !Strnicmp((STRPTR)path, (STRPTR)"RAM:", 4));
+    UnLock(lock);
+    return ok && pane_go(p, path, TRUE);
+}
+
 static BOOL pane_go_local(Pane *p, const char *path, BOOL addhist)
 {
     char canon[ZPATH_MAX], arcpath[ZPATH_MAX], inner[ZPATH_MAX];
