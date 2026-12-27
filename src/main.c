@@ -369,7 +369,7 @@ int main(void)
         ULONG dsig = desktop_sigmask();
         ULONG psig = fwdport ? 1UL << fwdport->mp_SigBit : 0;
         ULONG asig = wbp_sigmask();
-        ULONG mask = wsig | nsig | tsig | rsig | fsig | dsig | psig | asig | SIGBREAKF_CTRL_C;
+        ULONG mask = wsig | nsig | tsig | rsig | fsig | dsig | psig | asig | thumbs_sigmask() | SIGBREAKF_CTRL_C;
         ULONG sig;
 
         if (busy) {
@@ -385,6 +385,8 @@ int main(void)
             break;
         if (sig & fsig)
             fileops_done();
+        if (sig & thumbs_sigmask())
+            thumbs_done();
         if (sig & nsig)
             handle_notify();
         if ((sig & rsig)) {
@@ -439,6 +441,7 @@ out:
     arexx_free();
     desktop_close();
     wbp_remove();
+    thumbs_cleanup();
     wallpaper_reap();
     gui_close();
     grid_cleanup();

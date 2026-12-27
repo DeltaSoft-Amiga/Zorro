@@ -983,6 +983,39 @@ static LONG reread(Pane *p, ZListing *nl)
 }
 
 /* re-read the current location, keeping selection and scroll position */
+/* the small pictures of the files that did not change go to the new listing */
+static void keep_thumbs(ZListing *old, ZListing *nl)
+{
+    ULONG i, k, n = 0, at = 0;
+    ZEntry **v;
+    for (i = 0; i < old->count; i++)
+        n += (old->ent[i]->flags & ZEF_THUMBTRIED) != 0;
+    if (!n || !(v = AllocVec(n * sizeof(*v), MEMF_ANY)))
+        return;
+    for (i = n = 0; i < old->count; i++)
+        if (old->ent[i]->flags & ZEF_THUMBTRIED)
+            v[n++] = old->ent[i];
+    for (i = 0; i < nl->count; i++) {
+        ZEntry *e = nl->ent[i];
+        if (e->dtype > 0)
+            continue;
+        for (k = 0; k < n; k++) {
+            ZEntry *o = v[at];
+            if (o->size == e->size && o->name[0] == e->name[0] && !strcmp(o->name, e->name)) {
+                if (!CompareDates(&o->date, &e->date) && o->thumb) {
+                    e->thumb = o->thumb;
+                    e->flags |= ZEF_THUMBTRIED;
+                    o->thumb = NULL;
+                }
+                at = (at + 1) % n;
+                break;
+            }
+            at = (at + 1) % n;
+        }
+    }
+    FreeVec(v);
+}
+
 void pane_refresh(Pane *p, BOOL keepsel)
 {
     ZListing nl;
@@ -1034,6 +1067,7 @@ void pane_refresh(Pane *p, BOOL keepsel)
             nsel = 0;
     }
 
+    keep_thumbs(&p->lst, &nl);
     apply_listing(p, &nl);
 
     /* restore selection */

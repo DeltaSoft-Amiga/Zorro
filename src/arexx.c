@@ -53,7 +53,7 @@ static const char *cmd_names[CMD_COUNT] = {
     "NEWTAB", "CLOSETAB", "NEXTTAB", "PREVTAB",
     "FIND", "OPENWITH", "EDITOPENWITH",
     "REOPENWINDOWS", "WALLPAPER", "THEMES",
-    "LARGERICONS", "SMALLERICONS", "NORMALICONS", "COMPARE", "PALETTE", "NEWVERSION", "WEBBROWSER", "UNDO"
+    "LARGERICONS", "SMALLERICONS", "NORMALICONS", "COMPARE", "PALETTE", "NEWVERSION", "WEBBROWSER", "UNDO", "THUMBNAILS"
 };
 
 ULONG cmd_from_name(const char *name)
@@ -214,7 +214,7 @@ RXF(rx_busy)
 {
     Pane *p = arg_pane((ULONG *)ac->ac_ArgList[0]);
     BOOL busy = (!p->arc && !p->rem && p->sniffpos < p->lst.count) || search_running(p);
-    xstrlcpy(rxresult, busy || grid_pending(p) ? "1" : "0", sizeof(rxresult));
+    xstrlcpy(rxresult, busy || grid_pending(p) || grid_thumbs_pending(p) ? "1" : "0", sizeof(rxresult));
     ac->ac_Result = rxresult;
 }
 

@@ -208,7 +208,22 @@ static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
         }
         dob = th ? th : e->icon ? e->icon : default_icon(e->kind);
     }
-    if (dob && GetIconRectangle(rp, dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
+    if (e->thumb) {
+        ZThumb *t = e->thumb;
+        WORD px = x + (CELL_W - t->w) / 2, py = y + 3 + ICON_H - 1 - t->h;
+        BltBitMapRastPort(t->bm, 0, 0, rp, px, py, t->w, t->h, 0xC0);
+        if (sel) {
+            int k;
+            SetAPen(rp, pens[FILLPEN]);
+            for (k = 0; k < 2; k++) {
+                Move(rp, px + k, py + k);
+                Draw(rp, px + t->w - 1 - k, py + k);
+                Draw(rp, px + t->w - 1 - k, py + t->h - 1 - k);
+                Draw(rp, px + k, py + t->h - 1 - k);
+                Draw(rp, px + k, py + k);
+            }
+        }
+    } else if (dob && GetIconRectangle(rp, dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
         WORD iw = r.MaxX - r.MinX + 1, ih = r.MaxY - r.MinY + 1;
         WORD ix = x + (CELL_W - iw) / 2, iy = y + 2 + (ih < ICON_H ? ICON_H - ih : 0);
         if (ZOOM == 100 || !draw_scaled(rp, dri, dob, sel != 0, iw, ih, x + CELL_W / 2, y + 2 + ICON_H))
@@ -756,6 +771,93 @@ BOOL grid_pending(Pane *p)
     return FALSE;
 }
 
+/* ---- small pictures of images (thumbs.c makes them) ----------------- */
+
+#define THUMBS_MAX 150          /* so many in memory for a pane: the others come from the disk again */
+
+/* the first image in sight without one, or NULL */
+static ZEntry *thumb_missing(Pane *p)
+{
+    GridState *s = &p->gst;
+    struct Gadget *g = (struct Gadget *)p->grid;
+    LONG i, first, last;
+    if (!g || p->arc || p->rem || !p->ctx->win || zprefs.nothumbs || p->virt == VIRT_DEVICES)
+        return NULL;
+    first = s->top * cols_of(g);
+    last = first + cols_of(g) * rows_of(g, gfont());
+    for (i = first; i < last && i < s->count; i++) {
+        ZEntry *e = NULL;
+        GetListBrowserNodeAttrs(s->nodes[i], LBNA_UserData, (ULONG)&e, TAG_DONE);
+        if (e && e->kind == KIND_IMAGE && e->dtype < 0 && e->size && !(e->flags & ZEF_THUMBTRIED))
+            return e;
+    }
+    return NULL;
+}
+
+static UWORD thumb_w(void) { return CELL_W - 6; }
+
+static void thumb_next(Pane *p)
+{
+    ZEntry *e = thumb_missing(p);
+    if (e && thumbs_want(p, e, thumb_w(), ICON_H - 2, zcompact))
+        e->flags |= ZEF_THUMBTRIED;
+}
+
+/* also while the one asked for is being made */
+BOOL grid_thumbs_pending(Pane *p)
+{
+    return thumb_missing(p) != NULL || (p->grid && !zprefs.nothumbs && !thumbs_idle());
+}
+
+void grid_thumbs_drop(Pane *p)
+{
+    ULONG i;
+    nodes_lock();
+    for (i = 0; i < p->lst.count; i++) {
+        ZEntry *e = p->lst.ent[i];
+        thumb_free(e->thumb);
+        e->thumb = NULL;
+        e->flags &= ~ZEF_THUMBTRIED;
+    }
+    ReleaseSemaphore(&nodesem);
+}
+
+void grid_thumb(Pane *p, ZEntry *e, ZThumb *t, UWORD tw)
+{
+    ULONG i, n = 0;
+    if (!t)
+        return;
+    if (tw != thumb_w() || zprefs.nothumbs || !p->grid) {       /* changed meanwhile */
+        thumb_free(t);
+        e->flags &= ~ZEF_THUMBTRIED;
+        return;
+    }
+    nodes_lock();
+    thumb_free(e->thumb);
+    e->thumb = t;
+    for (i = 0; i < p->lst.count; i++)
+        n += p->lst.ent[i]->thumb != NULL;
+    if (n > THUMBS_MAX) {
+        /* those out of sight go */
+        GridState *s = &p->gst;
+        struct Gadget *g = (struct Gadget *)p->grid;
+        LONG k, first = s->top * cols_of(g), last = first + cols_of(g) * rows_of(g, gfont());
+        for (k = 0; k < s->count; k++) {
+            ZEntry *x = NULL;
+            if (k >= first && k < last)
+                continue;
+            GetListBrowserNodeAttrs(s->nodes[k], LBNA_UserData, (ULONG)&x, TAG_DONE);
+            if (x && x->thumb && x != e) {
+                thumb_free(x->thumb);
+                x->thumb = NULL;
+                x->flags &= ~ZEF_THUMBTRIED;
+            }
+        }
+    }
+    ReleaseSemaphore(&nodesem);
+    grid_redraw_entry(p, e);
+}
+
 /* load the icons of the visible cells for up to IDLE_MS, and draw each
  * cell as its icon comes; TRUE if any came */
 BOOL grid_idle(Pane *p)
@@ -791,5 +893,7 @@ BOOL grid_idle(Pane *p)
             draw_index(p, i);
         }
     }
+    if (thumbs_idle())
+        thumb_next(p);
     return got;
 }

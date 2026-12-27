@@ -25,6 +25,7 @@ static void set_value(const char *k, const char *v)
     else if (!Stricmp((STRPTR)k, (STRPTR)"Preview"))      zprefs.preview = n != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"ShowIconFiles"))zprefs.showinfo = n != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"ReopenWindows"))zprefs.session = n != 0;
+    else if (!Stricmp((STRPTR)k, (STRPTR)"Thumbnails"))   zprefs.nothumbs = n == 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"IconSize"))     zprefs.iconsize = n < 50 || n > 200 ? 0 : n;
     else if (!Stricmp((STRPTR)k, (STRPTR)"IconTheme"))    xstrlcpy(zprefs.theme, v, sizeof(zprefs.theme));
     else if (!Strnicmp((STRPTR)k, (STRPTR)"Pane", 4) && k[4] >= '0' && k[4] < '0' + ZPANES) {
@@ -79,6 +80,7 @@ void prefs_save(void)
     n = put(out, n, sizeof(out), "Preview", -1, "", zprefs.preview);
     n = put(out, n, sizeof(out), "ShowIconFiles", -1, "", zprefs.showinfo);
     n = put(out, n, sizeof(out), "ReopenWindows", -1, "", zprefs.session);
+    n = put(out, n, sizeof(out), "Thumbnails", -1, "", !zprefs.nothumbs);
     n = put(out, n, sizeof(out), "IconSize", -1, "", zprefs.iconsize);
     for (i = 0; i < ZPANES; i++) {
         n = put(out, n, sizeof(out), "Pane", i, "View", zprefs.view[i]);

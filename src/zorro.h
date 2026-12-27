@@ -14,7 +14,7 @@
 #include <intuition/classusr.h>
 
 #define ZORRO_NAME     "Zorro"
-#define ZORRO_VERSION  "1.77"
+#define ZORRO_VERSION  "1.78"
 #define ZSTR2(x) #x
 #define ZSTR(x) ZSTR2(x)
 #define ZORRO_DATE     "27.12.2026"
@@ -43,6 +43,7 @@ enum {
 #define ZEF_HIDDEN    0x08      /* hidden by the current filter */
 #define ZEF_ICONTRIED 0x10      /* icon view tried to load its .info */
 #define ZEF_LONEICON  0x40      /* a .info with no file of its name: games often have that */
+#define ZEF_THUMBTRIED 0x80     /* the small picture was asked for */
 #define ZEF_PRESEL    0x20      /* was selected when a drag began (list view) */
 
 /* GADGETUP code of a pane gadget whose items start being dragged */
@@ -68,7 +69,10 @@ typedef struct ZEntry {
     struct Node *lbnode;        /* listbrowser node (list view) */
     struct DiskObject *icon;    /* its .info, loaded by the icon view */
     STRPTR target;              /* full path, in virtual views (Devices, Desktop) */
+    struct ZThumb *thumb;       /* an image's small picture, for the icon view */
 } ZEntry;
+
+typedef struct ZThumb { struct BitMap *bm; UWORD w, h; } ZThumb;
 
 /* a directory listing */
 typedef struct ZListing {
@@ -240,6 +244,7 @@ typedef struct ZPrefs {
     int  view[ZPANES], sort[ZPANES];
     BOOL rev[ZPANES];
     char path[ZPANES][ZPATH_MAX];
+    BOOL nothumbs;              /* no small pictures of images in the icon view */
     BOOL session;               /* reopen the windows at start (session.c) */
     char theme[32];             /* icon theme, "" = Amiga icons */
     int  iconsize;              /* icon view: percent, 0 = 100 */
@@ -472,6 +477,16 @@ void   gui_tabs_changed(Pane *p, BOOL relayout);
 
 /* tabbar.c: the gadget */
 enum { TBE_NONE, TBE_SELECT, TBE_CLOSE, TBE_MOVE };
+/* thumbs.c: small pictures of images */
+void   thumb_free(ZThumb *t);
+ULONG  thumbs_sigmask(void);
+BOOL   thumbs_idle(void);
+BOOL   thumbs_want(Pane *p, ZEntry *e, UWORD tw, UWORD th, BOOL flat);
+void   thumbs_done(void);
+void   thumbs_cleanup(void);
+void   grid_thumb(Pane *p, ZEntry *e, ZThumb *t, UWORD tw);     /* here it is (NULL: there is none) */
+BOOL   grid_thumbs_pending(Pane *p);
+void   grid_thumbs_drop(Pane *p);
 typedef struct ZTool { ULONG id; int icon; } ZTool;     /* a list of them ends with id 0 */
 Object *toolbar_create(const ZTool *but, ULONG gid);
 void   toolbar_cleanup(void);

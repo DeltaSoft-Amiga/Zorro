@@ -217,6 +217,7 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"Larger   Ctrl++",   0, 0, 0, (APTR)CMD_ICONS_LARGER },
     {   NM_SUB, (STRPTR)"Smaller  Ctrl+-",   0, 0, 0, (APTR)CMD_ICONS_SMALLER },
     {   NM_SUB, (STRPTR)"Normal   Ctrl+0",   0, 0, 0, (APTR)CMD_ICONS_NORMAL },
+    {  NM_ITEM, (STRPTR)"Images as Small Pictures", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_THUMBS },
     {  NM_ITEM, (STRPTR)"Icon Theme",        0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"Amiga Icons",       0, CHECKIT, 0, (APTR)CMD_THEME0 },
     {   NM_SUB, (STRPTR)"-",                 0, CHECKIT, 0, (APTR)CMD_THEME1 },
@@ -1214,6 +1215,7 @@ BOOL gui_new_window(const char *path, BOOL split)
         menus_init(G->menus);
     menu_check(CMD_TOGGLEINFO, zpane[0].showinfo);
     menu_check(CMD_SESSION, zprefs.session);
+    menu_check(CMD_THUMBS, !zprefs.nothumbs);
     menu_check(CMD_UNSPLIT, zsplit == SPLIT_NONE);
     menu_check(CMD_SPLITV, zsplit == SPLIT_VERT);
     menu_check(CMD_SPLITH, zsplit == SPLIT_HORIZ);
@@ -2024,6 +2026,23 @@ BOOL gui_command(ULONG cmd)
     case CMD_FIND:       filter_open(p); break;
     case CMD_OPENWITH:   openwith_pick(p); break;
     case CMD_EDITOPENWITH: openwith_edit(); break;
+    case CMD_THUMBS: {
+        ZWinCtx *cur = zcur, *c;
+        int i;
+        zprefs.nothumbs = !zprefs.nothumbs;
+        prefs_save();
+        FOR_WINDOWS(c) {
+            zcur = c;
+            menu_check(CMD_THUMBS, !zprefs.nothumbs);
+            for (i = 0; i < ZPANES; i++) {
+                grid_thumbs_drop(&zpane[i]);
+                if (zpane[i].grid)
+                    grid_redraw(&zpane[i]);
+            }
+        }
+        zcur = cur;
+        break;
+    }
     case CMD_SESSION: {
         ZWinCtx *cur = zcur, *c;
         session_enable(!zprefs.session);
@@ -2437,9 +2456,11 @@ static void icon_zoom(int dir)
     if (grid_zoom(dir)) {
         FOR_WINDOWS(c) {
             zcur = c;
-            for (i = 0; i < ZPANES; i++)
+            for (i = 0; i < ZPANES; i++) {
+                grid_thumbs_drop(&zpane[i]);    /* they are of another size */
                 if (zpane[i].grid)
                     grid_show(&zpane[i], zpane[i].cursor);
+            }
         }
         zcur = cur;
         prefs_save();

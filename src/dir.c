@@ -205,9 +205,11 @@ void listing_init(ZListing *l)
 void listing_free(ZListing *l)
 {
     ULONG i;
-    for (i = 0; i < l->count; i++)
+    for (i = 0; i < l->count; i++) {
         if (l->ent[i]->icon)
             FreeDiskObject(l->ent[i]->icon);
+        thumb_free(l->ent[i]->thumb);
+    }
     if (l->pool)
         DeletePool(l->pool);
     memset(l, 0, sizeof(*l));
