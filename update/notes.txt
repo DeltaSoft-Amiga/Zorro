@@ -1,5 +1,5 @@
 Zorro 1.78
-* Undo (right Amiga+Z) for copy, move, rename and delete
+* Undo (Ctrl+Z) for moves, renames and Move to Trash
 * Small pictures of images in the icon view of folders
 * Windows open faster, .zip files unpack in half the time
 * Less memory: about 95 KB
