@@ -88,11 +88,11 @@ build/libsmb2.a:
 	CPU=$(CPU) tools/build-libsmb2.sh $(CPU)
 
 ZorroMeter: src/meter/zmeter.c src/net/stack.h src/visinfo.h | build
-	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS) -lm
 	@ls -l $@ | awk '{print "ZorroMeter:", $$5, "bytes"}'
 
 ZorroNet: src/net/zorronet.c src/net/stack.h | build
-	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS) -lm
 	@ls -l $@ | awk '{print "ZorroNet:", $$5, "bytes"}'
 
 # ZorroUpdate: new versions from GitHub, over AmiSSL
@@ -119,7 +119,7 @@ build/zt/%.o: src/ztheme/%.c src/ztheme/zt.h $(wildcard $(ZT_EXT)/nanosvg/*.h)
 	$(CC) $(CFLAGS) $(ZT_FLAGS) -c -o $@ $<
 
 ZorroTheme: $(ZT_OBJ)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LIBS) -lm
 	@ls -l $@ | awk '{print "ZorroTheme:", $$5, "bytes"}'
 
 build/%.o: src/asm/%.s | build
