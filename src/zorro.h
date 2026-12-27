@@ -460,7 +460,6 @@ void   pane_warm(Pane *p);      /* the theme's icons, before they are drawn */
 void   pane_select_all(Pane *p, BOOL on);
 void   pane_select_only(Pane *p, LONG idx);   /* just this row */
 ZEntry *pane_cursor(Pane *p);
-void   pane_clicked(Pane *p, BOOL shift);
 void   pane_move_cursor(Pane *p, LONG delta, BOOL extend);
 void   pane_status(Pane *p, char *buf, ULONG len);
 void   pane_notify_start(Pane *p);
