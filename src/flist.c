@@ -146,7 +146,8 @@ static void measure(struct Gadget *g, ZList *l)
     rest = l->bw - sum;
     if (l->ncols > 2) {
         LONG half = (l->bw - w[0]) / 2;
-        if (rest < half) rest = half;
+        /* (a little less than half is better than a scroller) */
+        if (rest < half * 5 / 6) rest = half;
         if (rest < 120) rest = 120;
     }
     w[1] = l->ucw[1] ? l->ucw[1] : rest;

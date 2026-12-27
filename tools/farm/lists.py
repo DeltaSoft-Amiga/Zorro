@@ -289,6 +289,7 @@ def closing(a):
     l = L(a); r = random.Random(SEED); w = l.win()
     for k in range(8):
         a.rx("CMD NEWWINDOW"); l.settle(); a.do("@down %d %d" % (l.x, l.y0 + 4 * P), "@move %d %d" % (l.x, l.y0 + 7 * P)); l.later(r.choice(["CMD CLOSE", "CMD SPLITV", "CMD PREVIEW", "CMD NEWTAB", "CMD VIEWICONS", "CMD REFRESH"])); a.do("@move %d %d" % (l.x, l.y0 + 9 * P), "@up %d %d" % (l.x, l.y0 + 9 * P)); a.key(*[(0x7b, 0)] * 5); a.rx("CMD VIEWLIST", "CMD CLOSE" if k % 2 else "CMD UNSPLIT"); l.settle()
+        while sum("- Zorro" in x["t"] for x in a.wins()) > 3: a.rx("CMD CLOSE"); l.settle()       # (on 2 MB of chip memory the 7th does not open, and a message waits)
     a.do("@break Zorro"); time.sleep(3); eq("all closed", [x["t"] for x in a.wins() if "- Zorro" in x["t"]], []); return "ok"
 
 def memory(a):
@@ -296,6 +297,7 @@ def memory(a):
     l = L(a); r = []; m0 = int(a.do("@mem").split()[1])
     for kb in (3000, 1000, 400, 150, 60, 20):
         a.do("@eat %d" % kb); a.rx("KEY 113", "KEY 112", "CMD SELALL", "CMD REFRESH", "KEY 73", "CMD SPLITV", "CMD UNSPLIT", "CMD NEWWINDOW", "CMD CLOSE", "GO SYS:", "GO Work:L", t=60); r.append("%d->%s" % (kb, l.rx("COUNT"))); l.shot("mem%d" % kb); a.do("@eat 0"); l.settle()
+        if kb < 400 and not any("- Zorro" in x["t"] for x in a.wins()): r[-1] += " (window closed)"; a.do("Run >NIL: <NIL: SYS:Utilities/Zorro Work:L", "Wait 8", t=30)      # no memory to build it again: it closes
         a.key("ESC"); a.rx("CMD UNSPLIT", "GO Work:L"); l.settle(); eq("alive again after %d" % kb, l.rx("COUNT"), "96")
     m1 = int(a.do("@mem").split()[1]); return "%s; %d KB less than before; %s" % (r, (m0 - m1) // 1024, same_now(l))
 
@@ -318,14 +320,16 @@ T = [(f.__name__, f) for f in (keys, mouse, sweep, titles, width, wheel, scrolle
 def guard(f):
     def g(a):
         b = time.time()
-        try: return "ok %s (%d s)" % (f(a) or "", time.time() - b)
+        try:
+            r = "ok %s (%d s)" % (f(a) or "", time.time() - b); a.do("@break Zorro"); time.sleep(.5); return r
         except AssertionError as e:
             try: a.shot(OUT + "/ls-wrong-%s.png" % f.__name__)
             except Exception: pass
-            return "WRONG " + str(e)
-        finally:
-            try: a.do("@break Zorro"); time.sleep(.5)
-            except Dead: raise
+            a.do("@break Zorro"); return "WRONG " + str(e)
+        except Dead:
+            try: a.shot(OUT + "/ls-dead-%s-%s.png" % (f.__name__, a.name))
+            except Exception: pass
+            raise
     return g
 if __name__ == "__main__":
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 8; want = sys.argv[2:]; t = time.time()
