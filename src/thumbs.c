@@ -430,6 +430,7 @@ static ZThumb *to_screen(const Small *s, UWORD tw, UWORD th, BOOL flat)
         goto out;
     t->w = w;
     t->h = h;
+    t->bytes = (((w + 15) & ~15) * h * (depth > 16 ? 32 : depth > 8 ? 16 : depth) >> 3) + 64;
     for (q = rgb, y = 0; y < h; y++) {
         ULONG y0 = y * s->h / h, y1 = ((y + 1) * s->h + h - 1) / h;
         for (x = 0; x < w; x++) {
@@ -527,6 +528,18 @@ static void entry(void)
 
 /* ------------------------------------------------------------------ */
 /* main task side                                                      */
+
+/* The pictures of a planar screen are in chip memory, that is little and
+ * everybody's; those of a graphics card are not. */
+BOOL thumbs_room(ULONG *max)
+{
+    ULONG chip = GetBitMapAttr(zscr->RastPort.BitMap, BMA_FLAGS) & BMF_STANDARD ? MEMF_CHIP : MEMF_ANY;
+    ULONG avail = AvailMem(chip);
+    *max = avail / 16;
+    if (*max > (1UL << 20))
+        *max = 1UL << 20;
+    return avail > (chip == MEMF_CHIP ? 192UL << 10 : 512UL << 10);
+}
 
 void thumb_free(ZThumb *t)
 {

@@ -2,6 +2,8 @@ build/
 Zorro
 Zorro.sftp
 Zorro.smb
+Zorro.text
+Zorro.tools
 ZorroMeter
 *.uaem
 release/

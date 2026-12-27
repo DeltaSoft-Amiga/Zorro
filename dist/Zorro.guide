@@ -72,7 +72,7 @@ Double-click "Install-Zorro" and choose a drawer (SYS:Utilities by default). The
 
 The start choice is a small script, SYS:WBStartup/Zorro; delete it (and its icon) to undo it.
 
-To install by hand, copy Zorro, Zorro.sftp, Zorro.smb, ZorroUpdate, Zorro.info and Zorro.guide to one drawer, anywhere. Zorro.sftp and Zorro.smb are the parts for those servers: Zorro loads them when you first open one, and does without them (and their memory) until then.
+To install by hand, copy Zorro, Zorro.sftp, Zorro.smb, Zorro.text, Zorro.tools, ZorroUpdate, Zorro.info and Zorro.guide to one drawer, anywhere. Zorro.text writes names in other alphabets, and Zorro.tools has the windows for renaming many files, comparing folders, icon themes and Change Wallpaper: Zorro loads them when they are first needed. Zorro.sftp and Zorro.smb are the parts for those servers: Zorro loads them when you first open one, and does without them (and their memory) until then.
 @endnode
 
 @node Using "Using Zorro"
@@ -601,7 +601,7 @@ ZorroUpdate looks on GitHub for a newer Zorro and for its parts: Tachyon, the we
 AmiSSL 5 and a connection to the Internet, and the right date in the Amiga: with a wrong one the certificate of the server looks invalid. The packages are unpacked by ZorroUpdate itself, so LhA is not needed. A 68020 at 14 MHz needs about three minutes for a new Zorro, most of them for the encrypted connection. Tachyon can only be ticked on an Amiga with MUI and an FPU.
 
 @{b}What it changes@{ub}
-Zorro: only Zorro, Zorro.sftp, Zorro.smb, ZorroMeter, ZorroNet, ZorroTheme, ZorroUpdate, the manual, and the shell commands where they are installed. Settings, bookmarks, themes and icons stay as they are. Zorro and ZorroMeter are closed for the change and started again after it; not while files are being copied. The old files go to the drawer Zorro-old, next to Zorro.
+Zorro: only Zorro, Zorro.sftp, Zorro.smb, Zorro.text, Zorro.tools, ZorroMeter, ZorroNet, ZorroTheme, ZorroUpdate, the manual, and the shell commands where they are installed. Settings, bookmarks, themes and icons stay as they are. Zorro and ZorroMeter are closed for the change and started again after it; not while files are being copied. The old files go to the drawer Zorro-old, next to Zorro.
 Tachyon: its drawer, where it is; for a new one you are asked where. The old program stays as Tachyon.old, and its settings and bookmarks stay.
 The letters: the drawer FONTS:Unicode.
 
@@ -646,6 +646,11 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
   - the letters of Devanagari, Bengali, Tamil and six more alphabets of India
     are joined and placed as they should be
   - Esc while files are compressed says "Stopping..." at once
+  - .zip archives are unpacked more than twice as fast on a 68020 (200 small
+    files: 14 s, it was 34); XAD still does those with a password
+  - about 95 KB less memory: names in other alphabets and four windows that
+    are seldom opened are files of their own, Zorro.text and Zorro.tools,
+    loaded when they are needed. They belong next to Zorro
   - ARexx: UNDO, THUMBNAILS
 
 1.77 (27.12.2026)

@@ -13,10 +13,10 @@ SSLFLAGS := -I$(LIBSSH2_SRC)/include -I$(AMISSL_SDK)/include
 LIBSMB2_SRC ?= $(HOME)/Amiga/third_party/libsmb2-7.0.0
 SMBFLAGS := -I$(LIBSMB2_SRC)/include -I$(LIBSMB2_SRC)/include/amiga_os -Wno-unused-function
 LDFLAGS := -noixemul -s
-LIBS    := -lamiga -lm
+LIBS    := -lamiga
 ASFLAGS := -Fhunk -m$(CPU) -quiet -I$(PREFIX)/m68k-amigaos/ndk-include
 
-SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c netmod.c grid.c prefs.c virt.c desktop.c wbpatch.c theme.c dnd.c deps.c ctxmenu.c tabs.c search.c openwith.c wallpaper.c wallwin.c session.c rename.c themewin.c palette.c tabbar.c toolbar.c thumbs.c find.c sync.c lha.c programs.c utext.c indic.c
+SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c netmod.c grid.c prefs.c virt.c desktop.c wbpatch.c theme.c dnd.c deps.c ctxmenu.c tabs.c search.c openwith.c wallpaper.c session.c palette.c tabbar.c toolbar.c thumbs.c find.c lha.c programs.c utext.c unzip.c
 OBJS := $(addprefix build/,$(SRCS:.c=.o))
 ASMS := $(wildcard src/asm/*.s)
 AOBJS := $(patsubst src/asm/%.s,build/%.o,$(ASMS))
@@ -28,7 +28,7 @@ TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
 
 ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu zweb)
 
-all: Zorro Zorro.sftp Zorro.smb ZorroMeter ZorroNet ZorroTheme ZorroUpdate $(ZCMDS)
+all: Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate $(ZCMDS)
 
 # the z-commands: small Shell commands that work with Zorro
 C/%: src/zcmd/%.c src/zcmd/zcmd.h src/webpaths.h
@@ -41,18 +41,20 @@ Zorro: $(OBJS) $(AOBJS)
 
 build/deps.o: src/webpaths.h
 
-build/utext.o: third_party/stb/stb_truetype.h src/indic.h
+build/utext.o: src/utf8.h src/mod/modapi.h
+build/archive.o build/unzip.o build/fileops.o: src/unzip.h
+build/utdraw.o: third_party/stb/stb_truetype.h src/indic.h src/utf8.h
 build/indic.o: src/indic.h
 build/indic.o: CFLAGS += -Os
 build/%.o: src/%.c src/zorro.h src/utext.h src/cmd.h src/fileops.h src/archive.h src/net.h src/icons16.h src/desktop.h src/wbpatch.h src/ctxmenu.h src/find.h | build
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 # SFTP and SMB: files of their own, loaded when needed (src/mod/modapi.h)
-build/netmod.o: src/mod/modapi.h src/mod/imp_sftp.h src/mod/imp_smb.h
+build/netmod.o: src/mod/modapi.h src/mod/imp_sftp.h src/mod/imp_smb.h src/mod/imp_text.h src/mod/imp_tools.h
 
 build/mod_%.o: src/mod/modmain.c src/mod/modapi.h src/mod/imp_%.h src/zorro.h src/net.h | build
-	$(CC) $(CFLAGS) $(if $(filter sftp,$*),-DZMOD_SFTP) -DZMOD_IMPORTS='"imp_$*.h"' \
-	  -DZMOD_NIMP=$$(grep -c '^X(' src/mod/imp_$*.h) -c -o $@ $<
+	$(CC) $(CFLAGS) $(if $(filter sftp,$*),-DZMOD_SFTP) $(if $(filter text,$*),-DZMOD_TEXT) $(if $(filter tools,$*),-DZMOD_TOOLS $(TOOLVARS)) -DZMOD_IMPORTS='"imp_$*.h"' \
+	  -DZMOD_NIMP=$$(grep -c '^[XDB](' src/mod/imp_$*.h) -c -o $@ $<
 
 Zorro.sftp: build/mod_sftp.o build/sftp.o build/zssl.o build/libssh2.a
 	$(CC) -nostdlib -nostartfiles -m$(CPU) -noixemul -s -o $@ $^ -lgcc
@@ -61,6 +63,19 @@ Zorro.sftp: build/mod_sftp.o build/sftp.o build/zssl.o build/libssh2.a
 Zorro.smb: build/mod_smb.o build/smb.o build/libsmb2.a
 	$(CC) -nostdlib -nostartfiles -m$(CPU) -noixemul -s -o $@ $^ -lgcc
 	@ls -l $@ | awk '{print "Zorro.smb:", $$5, "bytes"}'
+
+# four windows that are seldom opened. Zorro's variables are reached by their address (modmain.c)
+TOOLVARS := $(foreach v,zscr zdri zcur zjob ztheme,'-D$(v)=(*imp_$(v))')
+TOOLOBJS := $(addprefix build/,rename.o sync.o wallwin.o themewin.o)
+$(TOOLOBJS): CFLAGS += $(TOOLVARS)
+Zorro.tools: build/mod_tools.o $(TOOLOBJS)
+	$(CC) -nostdlib -nostartfiles -m$(CPU) -noixemul -s -o $@ $^ -lamiga -lgcc
+	@ls -l $@ | awk '{print "Zorro.tools:", $$5, "bytes"}'
+
+# the names in other alphabets
+Zorro.text: build/mod_text.o build/utdraw.o build/indic.o
+	$(CC) -nostdlib -nostartfiles -m$(CPU) -noixemul -s -o $@ $^ -lgcc -lm -lgcc
+	@ls -l $@ | awk '{print "Zorro.text:", $$5, "bytes"}'
 
 build/sftp.o build/zssl.o: CFLAGS += $(SSLFLAGS)
 
@@ -117,9 +132,9 @@ src/icons16.c src/icons16.h: tools/mkicons.py
 	$(HOME)/Amiga/tools/venv/bin/python -I tools/mkicons.py
 
 test: Zorro
-	cp Zorro Zorro.sftp Zorro.smb $(TESTDIR)/
+	cp Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools $(TESTDIR)/
 
 clean:
-	rm -rf build Zorro Zorro.sftp Zorro.smb ZorroMeter ZorroNet ZorroTheme ZorroUpdate C
+	rm -rf build Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate C
 
 .PHONY: all test clean

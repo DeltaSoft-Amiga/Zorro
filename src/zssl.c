@@ -210,3 +210,9 @@ double difftime(time_t a, time_t b)
 {
     return (double)(LONG)(a - b);
 }
+/* its only sum with them is seconds * 1000: whole numbers. The C library's
+ * way would have all of Zorro open a mathematics library for it */
+double __muldf3(double a, double b)
+{
+    return (double)((LONG)a * (LONG)b);
+}

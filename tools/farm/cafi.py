@@ -3,7 +3,7 @@ from caf import *
 import subprocess
 def pack(a):
     p = a.work + "/Z"; os.makedirs(p + "/Themes"); d = ZORRO + "/dist/"
-    for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate"): shutil.copy(ZORRO + "/" + f, p)
+    for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "Zorro.text", "Zorro.tools", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate"): shutil.copy(ZORRO + "/" + f, p)
     for f in ("Zorro", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate"): shutil.copy(d + "Zorro.info", p + "/%s.info" % f)
     for f in ("Zorro.guide", "Zorro.guide.info", "Install-on-CaffeineOS", "Install-on-CaffeineOS.info"): shutil.copy(d + f, p)
     shutil.copytree(ZORRO + "/C", p + "/C"); shutil.copytree(d + "caffeine", p + "/CaffeineOS"); shutil.copy(d + "Zorro.info", p + "/Themes/x.info")

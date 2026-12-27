@@ -33,6 +33,17 @@
     (help @copyfiles-help)
     (source "Zorro.smb")
     (dest #dest))
+; the one that writes names in other alphabets, and some of its windows
+(copyfiles
+    (prompt "Copying Zorro.text")
+    (help @copyfiles-help)
+    (source "Zorro.text")
+    (dest #dest))
+(copyfiles
+    (prompt "Copying Zorro.tools")
+    (help @copyfiles-help)
+    (source "Zorro.tools")
+    (dest #dest))
 
 (copyfiles
     (prompt "Copying the manual")

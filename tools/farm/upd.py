@@ -3,7 +3,7 @@
 import hashlib, os, re, shutil, subprocess, sys, time
 from farm import *
 OLD, NEW = [os.path.abspath(x) for x in sys.argv[1:3]]
-NAMES = ["Zorro", "Zorro.sftp", "Zorro.smb", "ZorroMeter", "ZorroNet", "ZorroTheme", "Zorro.guide"]
+NAMES = ["Zorro", "Zorro.sftp", "Zorro.smb", "Zorro.text", "Zorro.tools", "ZorroMeter", "ZorroNet", "ZorroTheme", "Zorro.guide"]
 def unpack(f, d):
     shutil.rmtree(d, ignore_errors=True); os.makedirs(d); subprocess.run(["lha", "xqf", f], cwd=d, check=True); return d + "/" + os.listdir(d)[0]
 P_OLD, P_NEW = unpack(OLD, FARM + "/pold"), unpack(NEW, FARM + "/pnew")

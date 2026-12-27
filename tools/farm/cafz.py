@@ -1,7 +1,7 @@
 """cafz.py - Zorro inside CaffeineOS (AmigaOS 3.9): does it start, and what does it look like"""
 from caf import *
 def put(a):
-    for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate"): shutil.copy(ZORRO + "/" + f, a.sys + "/Utilities/" + f)
+    for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "Zorro.text", "Zorro.tools", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate"): shutil.copy(ZORRO + "/" + f, a.sys + "/Utilities/" + f)
 def put47(a):
     """the same with the ReAction classes and gadgets of AmigaOS 3.2"""
     put(a); n = 0

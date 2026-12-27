@@ -5,6 +5,8 @@
 struct xadArchiveInfo;
 struct xadFileInfo;
 
+#include "unzip.h"
+
 enum { ARC_FILES, ARC_DISK };
 
 typedef struct ZArc {
@@ -13,6 +15,8 @@ typedef struct ZArc {
     int   kind;
     char  type[32];                  /* "LhA", "Zip", "FFS"... */
     BPTR  lha;                       /* the file, when it is read here and not by XAD */
+    ZipDir zip;                      /* the directory of a .zip */
+    BOOL  nozip;
     long  lhapos;                    /* the header of the next file there; -1: XAD does it */
 } ZArc;
 

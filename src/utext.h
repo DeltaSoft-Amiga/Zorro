@@ -19,4 +19,12 @@ void ut_free(void);
 void ut_typed(char *s, ULONG len, BOOL wide);                           /* from the keyboard's letters to UTF-8 */
 BOOL ut_typable(const char *s, char *out, ULONG len);                   /* and back; FALSE: not all of it */
 BOOL ut_latin(const char *s, char *out, ULONG len);                     /* in Latin letters; FALSE: it has none */
+/* utdraw.c, in Zorro.text: the same for strings that are ut_wide() */
+LONG ud_length(struct RastPort *rp, const char *s, LONG n);
+LONG ud_fit(struct RastPort *rp, const char *s, LONG n, LONG width);
+void ud_text(struct RastPort *rp, const char *s, LONG n);
+void ud_prepare(struct TextFont *tf, const char *s, LONG n);
+void ud_free(void);
+APTR *netmod_text(void);                                                /* netmod.c: its functions, loaded now if need be */
+APTR *netmod_text_loaded(void);
 #endif

@@ -232,7 +232,7 @@ class Amiga:
         return "\n".join(out)
 
     def install(self):
-        for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate"):
+        for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "Zorro.text", "Zorro.tools", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate"):
             b = os.environ.get("ZORRO_BIN", ZORRO)      # another build of them
             shutil.copy((b if os.path.exists(b + "/" + f) else ZORRO) + "/" + f, self.sys + "/Utilities/" + f)
         for f in os.listdir(ZORRO + "/C"):

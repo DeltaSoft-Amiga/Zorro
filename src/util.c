@@ -175,7 +175,7 @@ BOOL is_module(const char *path)
         ".library", ".device", ".class", ".datatype", ".gadget", ".image", ".resource",
         ".usbclass", "-handler", "filesystem", "/Shell-Seg", ":Shell-Seg",
         "/System-startup", ":System-startup",
-        "/Zorro.sftp", ":Zorro.sftp", "/Zorro.smb", ":Zorro.smb"        /* ours */
+        "/Zorro.sftp", ":Zorro.sftp", "/Zorro.smb", ":Zorro.smb", "/Zorro.text", ":Zorro.text", "/Zorro.tools", ":Zorro.tools"        /* ours */
     };
     char info[ZPATH_MAX];
     ULONG w = 0;

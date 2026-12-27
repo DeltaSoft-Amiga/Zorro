@@ -54,7 +54,7 @@ def disks(a):
     for i in range(200): open(d + "/src/in/f%03d.txt" % i, "w").write("some text %d\n" % i * 200)
 def setup(a):
     if BIN:
-        for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "ZorroMeter", "ZorroNet", "ZorroTheme", "ZorroUpdate"):
+        for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "Zorro.text", "Zorro.tools", "ZorroMeter", "ZorroNet", "ZorroTheme", "ZorroUpdate"):
             if os.path.exists(BIN + "/" + f): shutil.copy(BIN + "/" + f, a.sys + "/Utilities/" + f)
     disks(a); a.do("CD Work:zb/src", "C:LhA >NIL: -r a Work:zb/a.lha in", t=280); os.makedirs(a.sys + "/Prefs/Env-Archive/Zorro", exist_ok=True); a.do("Echo >ENVARC:Zorro/Zorro.prefs IconTheme=", "Copy >NIL: Work:zb RAM:zb ALL", t=280)
     if "p500" not in a.do("List RAM:zb"): raise Dead("no test files in RAM:")

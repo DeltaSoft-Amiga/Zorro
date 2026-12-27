@@ -773,15 +773,14 @@ BOOL grid_pending(Pane *p)
 
 /* ---- small pictures of images (thumbs.c makes them) ----------------- */
 
-#define THUMBS_MAX 150          /* so many in memory for a pane: the others come from the disk again */
-
 /* the first image in sight without one, or NULL */
 static ZEntry *thumb_missing(Pane *p)
 {
+    ULONG max;
     GridState *s = &p->gst;
     struct Gadget *g = (struct Gadget *)p->grid;
     LONG i, first, last;
-    if (!g || p->arc || p->rem || !p->ctx->win || zprefs.nothumbs || p->virt == VIRT_DEVICES)
+    if (!g || p->arc || p->rem || !p->ctx->win || zprefs.nothumbs || p->virt == VIRT_DEVICES || !thumbs_room(&max))
         return NULL;
     first = s->top * cols_of(g);
     last = first + cols_of(g) * rows_of(g, gfont());
@@ -822,9 +821,69 @@ void grid_thumbs_drop(Pane *p)
     ReleaseSemaphore(&nodesem);
 }
 
+/* all the pictures of all panes: how much they are */
+static ULONG thumbs_sum(void)
+{
+    ZWinCtx *c;
+    ULONG sum = 0, k;
+    int i;
+    FOR_WINDOWS(c)
+        for (i = 0; i < ZPANES; i++)
+            for (k = 0; k < c->pane[i].lst.count; k++)
+                if (c->pane[i].lst.ent[k]->thumb)
+                    sum += c->pane[i].lst.ent[k]->thumb->bytes;
+    return sum;
+}
+
+/* Too many: those out of sight go, the ones of other panes first, until a
+ * quarter is free. They come from the disk again when they are looked at. */
+static void thumbs_trim(Pane *p, ULONG max)
+{
+    ZWinCtx *c;
+    ULONG sum = thumbs_sum();
+    int i, round;
+    if (sum <= max)
+        return;
+    max -= max / 4;
+    for (round = 0; round < 2; round++)
+        FOR_WINDOWS(c)
+            for (i = 0; i < ZPANES && sum > max; i++) {
+                Pane *q = &c->pane[i];
+                ULONG k;
+                LONG first = 0, last = 0;
+                if ((q == p) != round)
+                    continue;
+                if (q->grid) {
+                    struct Gadget *g = (struct Gadget *)q->grid;
+                    first = q->gst.top * cols_of(g);
+                    last = first + cols_of(g) * rows_of(g, gfont());
+                    if (last > q->gst.count)
+                        last = q->gst.count;
+                    for (; first < last; first++) {     /* a mark for those in sight */
+                        ZEntry *e = NULL;
+                        GetListBrowserNodeAttrs(q->gst.nodes[first], LBNA_UserData, (ULONG)&e, TAG_DONE);
+                        if (e && e->thumb)
+                            e->thumb->seen = TRUE;
+                    }
+                }
+                for (k = 0; k < q->lst.count; k++) {
+                    ZEntry *e = q->lst.ent[k];
+                    if (!e->thumb)
+                        continue;
+                    if (!e->thumb->seen && sum > max) {
+                        sum -= e->thumb->bytes;
+                        thumb_free(e->thumb);
+                        e->thumb = NULL;
+                        e->flags &= ~ZEF_THUMBTRIED;
+                    } else
+                        e->thumb->seen = FALSE;
+                }
+            }
+}
+
 void grid_thumb(Pane *p, ZEntry *e, ZThumb *t, UWORD tw)
 {
-    ULONG i, n = 0;
+    ULONG max;
     if (!t)
         return;
     if (tw != thumb_w() || zprefs.nothumbs || !p->grid) {       /* changed meanwhile */
@@ -832,28 +891,11 @@ void grid_thumb(Pane *p, ZEntry *e, ZThumb *t, UWORD tw)
         e->flags &= ~ZEF_THUMBTRIED;
         return;
     }
+    thumbs_room(&max);
     nodes_lock();
     thumb_free(e->thumb);
     e->thumb = t;
-    for (i = 0; i < p->lst.count; i++)
-        n += p->lst.ent[i]->thumb != NULL;
-    if (n > THUMBS_MAX) {
-        /* those out of sight go */
-        GridState *s = &p->gst;
-        struct Gadget *g = (struct Gadget *)p->grid;
-        LONG k, first = s->top * cols_of(g), last = first + cols_of(g) * rows_of(g, gfont());
-        for (k = 0; k < s->count; k++) {
-            ZEntry *x = NULL;
-            if (k >= first && k < last)
-                continue;
-            GetListBrowserNodeAttrs(s->nodes[k], LBNA_UserData, (ULONG)&x, TAG_DONE);
-            if (x && x->thumb && x != e) {
-                thumb_free(x->thumb);
-                x->thumb = NULL;
-                x->flags &= ~ZEF_THUMBTRIED;
-            }
-        }
-    }
+    thumbs_trim(p, max);
     ReleaseSemaphore(&nodesem);
     grid_redraw_entry(p, e);
 }

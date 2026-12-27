@@ -1,0 +1,11 @@
+/* what Zorro.text takes from Zorro, in the order of the table (modapi.h) */
+X(__bcopz)
+X(free)
+X(malloc)
+X(memcmp)
+X(memcpy)
+X(memmove)
+X(memset)
+X(qsort)
+X(strcpy)
+X(strlen)

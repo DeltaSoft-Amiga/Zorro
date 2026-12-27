@@ -72,7 +72,7 @@ typedef struct ZEntry {
     struct ZThumb *thumb;       /* an image's small picture, for the icon view */
 } ZEntry;
 
-typedef struct ZThumb { struct BitMap *bm; UWORD w, h; } ZThumb;
+typedef struct ZThumb { struct BitMap *bm; UWORD w, h; ULONG bytes; BOOL seen; } ZThumb;
 
 /* a directory listing */
 typedef struct ZListing {
@@ -481,6 +481,7 @@ enum { TBE_NONE, TBE_SELECT, TBE_CLOSE, TBE_MOVE };
 void   thumb_free(ZThumb *t);
 ULONG  thumbs_sigmask(void);
 BOOL   thumbs_idle(void);
+BOOL   thumbs_room(ULONG *max);        /* FALSE: no memory for another; max: for all of them together */
 BOOL   thumbs_want(Pane *p, ZEntry *e, UWORD tw, UWORD th, BOOL flat);
 void   thumbs_done(void);
 void   thumbs_cleanup(void);

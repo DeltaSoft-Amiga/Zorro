@@ -127,6 +127,7 @@ void arc_close(ZArc *a)
         return;
     if (a->lha)
         Close(a->lha);
+    zip_close(&a->zip);
     if (a->ai) {
         xadFreeInfo(a->ai);
         xadFreeObjectA(a->ai, NULL);
@@ -284,7 +285,7 @@ BOOL arc_has_file(ZArc *a, const char *inner)
     return FALSE;
 }
 
-/* .lha files are unpacked here: XAD takes 0.15 s for each file on a 68020,
+/* .lha and .zip files are unpacked here: XAD takes 0.15 s for each file on a 68020,
  * however small it is. What is not known here, and what does not come out
  * right, is left to XAD */
 static long lha_rd(void *h, long pos, void *buf, long n)
@@ -327,6 +328,26 @@ static BOOL lha_extract(ZArc *a, struct xadFileInfo *fi, BPTR out)
     return lha_unpack(lha_rd, (void *)a->lha, &e, lha_wr, (void *)out) == NULL;
 }
 
+/* the same for .zip */
+static BOOL zip_extract(ZArc *a, struct xadFileInfo *fi, BPTR out)
+{
+    ZipEntry e;
+    if (a->kind != ARC_FILES || a->nozip || !(fi->xfi_Flags & XADFIF_SEEKDATAPOS) || (fi->xfi_Flags & XADFIF_CRYPTED))
+        return FALSE;
+    if (!a->zip.dir) {
+        LONG size;
+        a->nozip = TRUE;
+        if (!a->lha && !(a->lha = Open((STRPTR)a->path, MODE_OLDFILE)))
+            return FALSE;
+        if (Seek(a->lha, 0, OFFSET_END) < 0 || (size = Seek(a->lha, 0, OFFSET_CURRENT)) < 22 ||
+            !zip_open(lha_rd, (void *)a->lha, size, &a->zip))
+            return FALSE;
+        a->nozip = FALSE;
+    }
+    return zip_find(lha_rd, (void *)a->lha, &a->zip, fi->xfi_DataPos, fi->xfi_CrunchSize, fi->xfi_Size, &e) &&
+           zip_unpack(lha_rd, (void *)a->lha, &e, lha_wr, (void *)out) == NULL;
+}
+
 LONG arc_extract_entry(ZArc *a, struct xadFileInfo *fi, const char *out)
 {
     /* the file opened here: XAD asks the disk about it again and again.
@@ -336,6 +357,8 @@ LONG arc_extract_entry(ZArc *a, struct xadFileInfo *fi, const char *out)
     if (fh) {
         if (lha_extract(a, fi, fh))
             e = 0;
+        else if (Seek(fh, 0, OFFSET_BEGINNING), zip_extract(a, fi, fh))
+            e = SetFileSize(fh, 0, OFFSET_CURRENT) < 0 ? XADERR_OUTPUT : 0;
         else {
             Seek(fh, 0, OFFSET_BEGINNING);      /* over what may be there */
             SetFileSize(fh, 0, OFFSET_BEGINNING);

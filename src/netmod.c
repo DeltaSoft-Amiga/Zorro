@@ -1,6 +1,6 @@
 /*
  * Zorro - loads Zorro.sftp and Zorro.smb when a server of that kind is
- * first opened, and calls them (see mod/modapi.h). They stay until Zorro
+ * first opened, and Zorro.text when a name in another alphabet is first seen, and calls them (see mod/modapi.h). They stay until Zorro
  * ends: any of its tasks may have a connection open.
  */
 #include <dos/dos.h>
@@ -12,9 +12,13 @@
 
 #include "zorro.h"
 #include "net.h"
+#include "utext.h"
+#include "fileops.h"
+#include "desktop.h"
 #include "mod/modapi.h"
 
 extern struct UtilityBase *UtilityBase;
+extern struct GfxBase *GfxBase;
 extern const char *__ctype_ptr;
 extern int *__errno;                    /* (a variable in libnix, not a function) */
 
@@ -24,6 +28,14 @@ extern int *__errno;                    /* (a variable in libnix, not a function
 #undef X
 #define X(name) extern char imb_##name[] __asm__("_" #name);
 #include "mod/imp_smb.h"
+#undef X
+
+#define X(name) extern char imt_##name[] __asm__("_" #name);
+#include "mod/imp_text.h"
+#undef X
+
+#define X(name) extern char imw_##name[] __asm__("_" #name);
+#include "mod/imp_tools.h"
 #undef X
 
 static const APTR sftp_fn[] = {
@@ -36,6 +48,16 @@ static const APTR smb_fn[] = {
 #include "mod/imp_smb.h"
 #undef X
 };
+static const APTR text_fn[] = {
+#define X(name) imt_##name,
+#include "mod/imp_text.h"
+#undef X
+};
+static const APTR tools_fn[] = {
+#define X(name) imw_##name,
+#include "mod/imp_tools.h"
+#undef X
+};
 
 static struct {
     const char *name;
@@ -43,20 +65,24 @@ static struct {
     ULONG nfn;
     BPTR  seg;
     APTR *ex;
-} mods[2] = {
+} mods[4] = {
     { "Zorro.sftp", sftp_fn, sizeof(sftp_fn) / sizeof(APTR), 0, NULL },
     { "Zorro.smb",  smb_fn,  sizeof(smb_fn) / sizeof(APTR), 0, NULL },
+    { "Zorro.text", text_fn, sizeof(text_fn) / sizeof(APTR), 0, NULL },
+    { "Zorro.tools", tools_fn, sizeof(tools_fn) / sizeof(APTR), 0, NULL },
 };
-enum { M_SFTP, M_SMB };
+enum { M_SFTP, M_SMB, M_TEXT, M_TOOLS };
 
 static struct SignalSemaphore modsem;
 static char progdir[256];
+static struct Task *maintask;
 
 /* main task, before any other: a worker may have no PROGDIR: */
 void netmod_setup(void)
 {
     BPTR l = GetProgramDir();
     InitSemaphore(&modsem);
+    maintask = FindTask(NULL);
     if (!l || !NameFromLock(l, progdir, sizeof(progdir)))
         strcpy(progdir, "PROGDIR:");
 }
@@ -65,7 +91,7 @@ void netmod_setup(void)
 void netmod_cleanup(void)
 {
     int i;
-    for (i = 0; i < 2; i++)
+    for (i = 0; i < 4; i++)
         if (mods[i].seg) {
             mods[i].ex = NULL;
             UnLoadSeg(mods[i].seg);
@@ -103,6 +129,7 @@ static BOOL load(int m, char *err, ULONG errlen)
             imp->sys = SysBase;
             imp->dos = DOSBase;
             imp->util = UtilityBase;
+            imp->gfx = GfxBase;
             imp->ctype = __ctype_ptr;
             imp->err = __errno;
             CopyMem((APTR)mods[m].fn, imp->fn, n * sizeof(APTR));
@@ -119,6 +146,31 @@ static BOOL load(int m, char *err, ULONG errlen)
     }
     ReleaseSemaphore(&modsem);
     return ok;
+}
+
+APTR *netmod_text_loaded(void)
+{
+    return mods[M_TEXT].ex;
+}
+
+/* Only the main task loads it, once: a file that is not there is not looked
+ * for with every name; for want of memory it is tried again later */
+APTR *netmod_text(void)
+{
+    static BOOL failed;
+    static ULONG had;
+    char err[120];
+    if (mods[M_TEXT].ex || failed || FindTask(NULL) != maintask)
+        return mods[M_TEXT].ex;
+    if (had && AvailMem(MEMF_ANY) < had + (64UL << 10))
+        return NULL;
+    if (!load(M_TEXT, err, sizeof(err))) {
+        if (!strncmp(err, "Not enough", 10))
+            had = AvailMem(MEMF_ANY);
+        else
+            failed = TRUE;
+    }
+    return mods[M_TEXT].ex;
 }
 
 /* Everything but "open" gets what "open" returned: the file is loaded */
@@ -144,6 +196,66 @@ BOOL p##_lost(struct T *s) { return CALL(M, ZX_LOST, BOOL (*)(struct T *))(s); }
 
 PROTO(M_SFTP, sftp, ZSftp)
 PROTO(M_SMB, smb, ZSmb)
+
+/* The windows of Zorro.tools */
+static BOOL tools(char *err, ULONG len)
+{
+    if (!load(M_TOOLS, err, len))
+        return FALSE;
+    CALL(M_TOOLS, ZX_ENTER, void (*)(void))();
+    return TRUE;
+}
+
+static BOOL tools_say(void)
+{
+    char err[160];
+    if (tools(err, sizeof(err)))
+        return TRUE;
+    gui_message("%s", err);
+    return FALSE;
+}
+
+BOOL rename_window(Pane *p)
+{
+    return tools_say() && CALL(M_TOOLS, ZX_RENAME, BOOL (*)(Pane *))(p);
+}
+
+BOOL rename_batch(Pane *p, const char *tmpl, const char *find, const char *repl, LONG start)
+{
+    char err[160];
+    return tools(err, sizeof(err)) &&
+           CALL(M_TOOLS, ZX_RENAMEB, BOOL (*)(Pane *, const char *, const char *, const char *, LONG))(p, tmpl, find, repl, start);
+}
+
+void compare_window(void)
+{
+    if (tools_say())
+        CALL(M_TOOLS, ZX_COMPARE, void (*)(void))();
+}
+
+BOOL compare_batch(int mode, BOOL sub, BOOL contents, BOOL run, char *result, ULONG len)
+{
+    return tools(result, len) &&
+           CALL(M_TOOLS, ZX_COMPAREB, BOOL (*)(int, BOOL, BOOL, BOOL, char *, ULONG))(mode, sub, contents, run, result, len);
+}
+
+int wallpaper_window(char *path, ULONG size)
+{
+    char err[160];
+    return tools(err, sizeof(err)) ? CALL(M_TOOLS, ZX_WALLPAPER, int (*)(char *, ULONG))(path, size) : -1;
+}
+
+void wallpaper_reap(void)
+{
+    if (mods[M_TOOLS].ex)
+        CALL(M_TOOLS, ZX_REAP, void (*)(void))();
+}
+
+void themes_window(void)
+{
+    if (tools_say())
+        CALL(M_TOOLS, ZX_THEMES, void (*)(void))();
+}
 
 /* AmiSSL of the calling task */
 void zssl_close(void)
