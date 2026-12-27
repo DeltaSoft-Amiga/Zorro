@@ -13,7 +13,7 @@ def state(a):
     r = {}
     for n in NAMES + ["C/" + c for c in ("zdel", "zdu", "zopen", "zps", "zsel")]:
         here = a.sys + "/" + (n if n[:2] == "C/" else "Utilities/" + n); m = md(here); o, w = md(P_OLD + "/" + n), md(P_NEW + "/" + n)
-        r[n] = "none" if m is None else "same" if o == w == m else "new" if m == w else "old" if m == o else "OTHER"
+        r[n] = ("new" if m == w else "old" if m is None else "OTHER") if o is None else "none" if m is None else "same" if o == w == m else "new" if m == w else "old" if m == o else "OTHER"
     k = set(r.values()) - {"same"}; left = [f for f in os.listdir(a.sys + "/Utilities") + os.listdir(a.sys + "/C") if f.endswith((".new", ".lha")) or f == "swap"]
     left += ["swap"] if os.path.exists(a.sys + "/Utilities/Zorro-old/swap") else []
     return (k.pop() if len(k) == 1 else str(r)) + (" LEFT %s" % left if left else "")
@@ -21,7 +21,9 @@ def old(a):
     """the old version, and the ZorroUpdate of now next to it"""
     a.do("@break Zorro", "@break ZorroUpdate", "@break ZorroMeter"); time.sleep(1.5)
     shutil.rmtree(a.sys + "/Utilities/Zorro-old", ignore_errors=True)
-    for n in NAMES: shutil.copy(P_OLD + "/" + n, a.sys + "/Utilities/" + n)
+    for n in NAMES:
+        if os.path.exists(P_OLD + "/" + n): shutil.copy(P_OLD + "/" + n, a.sys + "/Utilities/" + n)
+        elif os.path.exists(a.sys + "/Utilities/" + n): os.remove(a.sys + "/Utilities/" + n)       # a file of the new version only
     for c in os.listdir(P_OLD + "/C"): shutil.copy(P_OLD + "/C/" + c, a.sys + "/C/" + c)
     shutil.copy(ZORRO + "/ZorroUpdate", a.sys + "/Utilities/"); shutil.copy(NEW, a.work + "/n.lha")
 def zu(a, args, t=200):

@@ -1,3 +1,6 @@
-Zorro 1.77
-* Change Wallpaper shows the pictures of a folder, small, to choose from
-* The desktop behind a question is drawn again when you move the window
+Zorro 1.78
+* Undo (right Amiga+Z) for copy, move, rename and delete
+* Small pictures of images in the icon view of folders
+* Windows open faster, .zip files unpack in half the time
+* Less memory: about 95 KB
+* Names in the Indian alphabets have their joined letters
