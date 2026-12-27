@@ -1,6 +1,6 @@
 # What ZorroUpdate offers: tools/catalogue.py makes update/catalogue of it, with sizes, sums and the signature.
 # program and part: ... VERSION FILE URL (FILE is the package on this computer). The packages belong to a release.
-program 1.76 ../release/Zorro-1.76-small.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/Zorro-1.76-small.lha
+program 1.77 ../release/Zorro-1.77-small.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.77/Zorro-1.77-small.lha
 
 part tachyon 0.14.3.2 ../release/Tachyon-0.14.3.2.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/Tachyon-0.14.3.2.lha
 name Tachyon, the web browser

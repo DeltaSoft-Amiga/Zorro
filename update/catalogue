@@ -1,13 +1,10 @@
 ZorroCatalogue 1
-serial 1
+serial 2
 date 2026-12-27
-program 1.76 1090011 5d3aa06d0f90783061a9451753cd9e6f2678c87c6035526b912adfc876513cd0 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/Zorro-1.76-small.lha
-note Zorro 1.76
-note * This list: tick what you want, Zorro itself, Tachyon or more letters
-note * All that ZorroUpdate takes from the net is signed by Zorro's makers
-note * Emoji, symbols and five more alphabets
-note * Seven alphabets were not found on ordinary Amiga disks: put right
-note * Tachyon 0.14.3.2: GitHub opens, CNN looks right, faster, emoji
+program 1.77 1099698 60e9e23dc4afb8e83d952294f669d603afbd258798d704b34b0e38324844686e https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.77/Zorro-1.77-small.lha
+note Zorro 1.77
+note * Change Wallpaper shows the pictures of a folder, small, to choose from
+note * The desktop behind a question is drawn again when you move the window
 part tachyon 0.14.3.2 4811343 4b670addd977a5180aadf7d7662c46abb5e6fb3645aed7534fdb4a0524dadb13 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/Tachyon-0.14.3.2.lha
 name Tachyon, the web browser
 about Opens web pages from Zorro. Wants MUI, an FPU, a fast processor and some tens of MB.
@@ -60,4 +57,4 @@ space 6000
 file 80-NanumGothic-Regular.ttf 2054744
 file 90-DroidSansFallbackFull.ttf 4033420
 end
-signature 21e13662bd8687b96eb568b58037d68b61abea4bd728970d7a3e4ec7a0b02430c78c59545bf26a6123f1b363a75af20f45e5490c8f1c072a810c6eab643c570a
+signature 6a0fcf3393d290a44a10226fabe720e26862161ce281fa631d5a876a25feba85757eba549d5d76cf9308d2eeb321f949608e5f3f45d7e37fbfb7adf44359910f

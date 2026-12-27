@@ -1,6 +1,3 @@
-Zorro 1.76
-* This list: tick what you want, Zorro itself, Tachyon or more letters
-* All that ZorroUpdate takes from the net is signed by Zorro's makers
-* Emoji, symbols and five more alphabets
-* Seven alphabets were not found on ordinary Amiga disks: put right
-* Tachyon 0.14.3.2: GitHub opens, CNN looks right, faster, emoji
+Zorro 1.77
+* Change Wallpaper shows the pictures of a folder, small, to choose from
+* The desktop behind a question is drawn again when you move the window
