@@ -200,6 +200,15 @@ def alphabets(a):
     for k in range(17): a.key("DOWN")
     a.do("@key 71"); l.settle(); return same_now(l)
 
+def letters(a):
+    """the same with the fonts there: every name in its own letters, scrolled and selected"""
+    d = a.sys + "/Fonts/Unicode"; os.makedirs(d, exist_ok=True); f = os.path.expanduser("~/Amiga/third_party/extras/fonts")
+    for n in os.listdir(f): os.path.isfile(f + "/" + n) and shutil.copy(f + "/" + n, d + "/" + n)
+    l = L(a, n=30); a.do("Copy Work:L RAM:L ALL QUIET"); a.rx("GO RAM:L")
+    for k, n in enumerate(("\u0391\u03c1\u03c7\u03b5\u03af\u03bf \u03bc\u03b5 \u03cc\u03bd\u03bf\u03bc\u03b1", "\u0410\u0440\u0445\u0438\u0432", "\u05e2\u05d1\u05e8\u05d9\u05ea", "\u0627\u0644\u0639\u0631\u0628\u064a\u0629", "\u0939\u093f\u0928\u094d\u0926\u0940", "\u0e44\u0e17\u0e22", "\u65e5\u672c\u8a9e", "\u0141\u00f3d\u017a")):
+        for j in range(3): a.do('Echo >"RAM:L/%s %d.txt" x' % (n.encode().decode("latin-1"), j))
+    a.rx("CMD REFRESH"); l.settle(); time.sleep(4); a.do("@key 71"); time.sleep(3); l.shot("letters"); a.rx("CMD SELALL"); l.settle(); l.shot("letters2"); a.key("UP", "UP", ("UP", 1), (0x7a, 0), (0x7b, 0)); l.settle(); return same_now(l)
+
 def same_now(l):
     """drawn bit by bit, or all at once: the same"""
     a = l.a; a.do("@move 2 2", "@wait 60"); l.settle(); x = a.shot(); a.rx("USETHEME " + getattr(l, "theme", "Amiga")); time.sleep(.3); l.settle(); y = a.shot()
@@ -305,7 +314,7 @@ def theme(a):
     for x in t[:3]: l.theme = x; a.rx("USETHEME " + x); l.settle(); a.key("DOWN", "DOWN", (0x7b, 0), (0x7b, 0)); l.settle(); r.append(x); same_now(l)
     l.shot("theme"); return str(r)
 
-T = [(f.__name__, f) for f in (keys, mouse, sweep, titles, width, wheel, scroller, drag, places, refresh, alphabets, huge, rear, resize, pressed, closing, memory, leak, theme)] + [same(k) for k in range(5)]
+T = [(f.__name__, f) for f in (keys, mouse, sweep, titles, width, wheel, scroller, drag, places, refresh, alphabets, huge, rear, resize, pressed, closing, memory, leak, theme, letters)] + [same(k) for k in range(5)]
 def guard(f):
     def g(a):
         b = time.time()
