@@ -129,9 +129,104 @@ void clip_set(Pane *p, BOOL cut)
 static struct Task *mainTask;
 static BYTE donesig = -1;
 
+/* ---- undo: what was moved or renamed, to put it back ---------------- */
+
+#define UNDO_STEPS 10
+
+struct UPair {                  /* one Rename(from, to), or a move to another disk */
+    struct UPair *next;
+    char  *to;
+    char   from[1];
+};
+struct UStep {
+    struct UStep *next;
+    struct UPair *pairs;
+    ULONG  n;
+    int    kind;
+};
+static struct UStep *usteps;    /* the last one first */
+static BOOL ustale;             /* something else was done since, which cannot be undone */
+
+static void pairs_free(struct UPair *u)
+{
+    struct UPair *next;
+    for (; u; u = next) {
+        next = u->next;
+        FreeVec(u);
+    }
+}
+
+static BOOL pair_add(struct UPair **head, const char *from, const char *to)
+{
+    ULONG a = strlen(from) + 1, b = strlen(to) + 1;
+    struct UPair *u = AllocVec(sizeof(*u) + a + b, MEMF_ANY);
+    if (!u)
+        return FALSE;
+    memcpy(u->from, from, a);
+    u->to = memcpy(u->from + a, to, b);
+    u->next = *head;
+    *head = u;
+    return TRUE;
+}
+
+/* takes the pairs */
+static void undo_push(int kind, struct UPair *pairs, ULONG n)
+{
+    struct UStep *s, **pp;
+    int k = 0;
+    if (!pairs)
+        return;
+    if (!(s = AllocVec(sizeof(*s), MEMF_ANY))) {
+        pairs_free(pairs);
+        return;
+    }
+    s->pairs = pairs;
+    s->n = n;
+    s->kind = kind;
+    s->next = usteps;
+    usteps = s;
+    for (pp = &usteps; (s = *pp); )
+        if (++k > UNDO_STEPS) {
+            *pp = s->next;
+            pairs_free(s->pairs);
+            FreeVec(s);
+        } else
+            pp = &s->next;
+}
+
+static struct UPair *ubatch;
+static BOOL ubroken;
+
+void undo_begin(void)
+{
+    pairs_free(ubatch);
+    ubatch = NULL;
+    ubroken = FALSE;
+}
+
+void undo_add(const char *from, const char *to)
+{
+    if (!ubroken && !pair_add(&ubatch, from, to))
+        ubroken = TRUE;
+}
+
+void undo_end(BOOL ok, ULONG n)
+{
+    if (ok && !ubroken && ubatch) {
+        undo_push(U_RENAME, ubatch, n);
+        ustale = FALSE;
+    } else {
+        pairs_free(ubatch);
+        if (ok)
+            ustale = TRUE;
+    }
+    ubatch = NULL;
+}
+
 static void job_free(ZJob *j)
 {
     if (!j) return;
+    pairs_free(j->undo);
     free_paths(j->src, j->nsrc);
     free_paths(j->dsts, j->nsrc);
     FreeVec(j);
@@ -1049,6 +1144,90 @@ static void delete_moved(ZJob *j, char *src, ULONG left)
         delete_tree(j, src, 0);
 }
 
+static BOOL there(const char *path)
+{
+    BPTR l = Lock((STRPTR)path, SHARED_LOCK);
+    if (l) UnLock(l);
+    return l != 0;
+}
+
+/* src went to dst: that can be undone */
+static void note_move(ZJob *j, const char *src, const char *dst, BOOL icon)
+{
+    if (!pair_add(&j->undo, src, dst))
+        j->unsure = TRUE;
+    else if (!icon)
+        j->nundo++;
+}
+
+/* Something of this name was thrown away before: a name of its own for the
+ * new one ("name_2"), so that both can come back. dst[n] is where it starts.
+ * Old disks take 30 letters, with ".info": a shorter one if it must be */
+static void trash_name(char *dst, ULONG n)
+{
+    char base[DOS_PATH];
+    ULONG m;
+    int k, pass;
+    if (dst[n] == '/') n++;
+    xstrlcpy(base, dst + n, sizeof(base));
+    for (pass = 0; pass < 2; pass++) {
+        if (pass && strlen(base) > 21)
+            base[21] = 0;
+        m = strlen(base);
+        if (n + m + 10 > DOS_PATH)
+            continue;
+        for (k = 2; k < 100; k++) {
+            snprintf(dst + n, DOS_PATH - n, "%s_%d", base, k);
+            if (!there(dst))
+                return;
+        }
+    }
+}
+
+/* one thing back to where it was. FALSE: the user wants to stop */
+static BOOL undo_one(ZJob *j, char *src, char *dst)
+{
+    static const char what[] = "Cannot undo the move of";
+    const char *a = strchr(src, ':'), *b = strchr(dst, ':');
+    ULONG left = j->left;
+    char *f;
+
+    if (!there(src))
+        return str_endsi(src, ".info") || report_text(j, what, src, "It is not there any more.");
+    if (there(dst) && !same_object(src, dst))
+        return report_text(j, what, src, "Something else has its old name and place now.");
+    if (Rename((STRPTR)src, (STRPTR)dst))
+        return TRUE;
+    if (a && b && a - src == b - dst && !Strnicmp((STRPTR)src, (STRPTR)dst, a - src))
+        return report(j, IoErr(), what, src);
+    /* it came from another disk */
+    f = (char *)path_file(dst);
+    *f = 0;
+    if (f > dst && f[-1] == '/')
+        f[-1] = 0;
+    if (!there(dst))
+        return report_text(j, what, src, "The folder it was in is not there any more.");
+    if (!copy_tree(j, src, dst, NULL, 0) || j->abort)
+        return FALSE;
+    delete_moved(j, src, left);
+    return !j->abort;
+}
+
+static void undo_all(ZJob *j)
+{
+    struct UPair *u;
+    while ((u = j->undo) && !j->abort) {
+        xstrlcpy(j->sbuf, u->to, ZPATH_MAX);
+        xstrlcpy(j->dbuf, u->from, ZPATH_MAX);
+        set_current(j, u->from);
+        if (!undo_one(j, j->sbuf, j->dbuf))
+            break;                      /* it stays in the list, with the rest */
+        j->undo = u->next;
+        FreeVec(u);
+        j->files_done++;
+    }
+}
+
 /* "Foo" -> "Foo.info" if it exists and is not selected itself */
 static BOOL companion(ZJob *j, ULONG idx, char *buf, ULONG len)
 {
@@ -1216,7 +1395,14 @@ static void worker(void)
         if (j->op != OP_SYNC && companion(j, i, info, sizeof(info)))
             scan(j, info);
     }
+    if (j->op == OP_UNDO) {
+        struct UPair *u;
+        for (u = j->undo; u; u = u->next)
+            j->total_files++;
+    }
     j->phase = PHASE_WORK;
+    if (j->op == OP_UNDO)
+        undo_all(j);
 
     for (i = 0; i < j->nsrc && !j->abort; i++) {
         BOOL hasinfo = j->op != OP_SYNC && companion(j, i, info, sizeof(info));
@@ -1242,7 +1428,7 @@ static void worker(void)
             break;
         case OP_MOVE: {
             ULONG n = strlen(dst);
-            BOOL fits;
+            BOOL fits, had, all;
             set_current(j, src);
             if (remote_copy(j, src, dst, &ok)) {
                 if (ok && !j->abort) {
@@ -1251,33 +1437,64 @@ static void worker(void)
                     else
                         delete_any(j, src);
                 }
+                j->unsure = TRUE;
                 break;
             }
             fits = path_down(dst, path_file(src));
             if (fits && same_object(src, dst))
                 break;                          /* same place */
+            had = fits && there(dst);
+            if (had && j->ukind == U_TRASH) {
+                trash_name(dst, n);
+                had = there(dst);
+            }
             if (fits && Rename((STRPTR)src, (STRPTR)dst)) {
-                dst[n] = 0;
+                note_move(j, src, dst, FALSE);
                 j->files_done++;
                 if (hasinfo) {
-                    fits = path_down(dst, path_file(info));
-                    if (fits && Rename((STRPTR)info, (STRPTR)dst))
-                        break;
+                    if (strlen(dst) + 6 <= DOS_PATH) {
+                        strcat(dst, ".info");
+                        if (Rename((STRPTR)info, (STRPTR)dst)) {
+                            note_move(j, info, dst, TRUE);
+                            break;
+                        }
+                    }
                     dst[n] = 0;
                     left = j->left;
                     if (copy_tree(j, info, dst, NULL, 0))
                         delete_moved(j, info, left);
+                    j->unsure = TRUE;
                 }
                 break;
             }
             dst[n] = 0;
             /* other volume (or the name exists): copy, then delete */
+            all = FALSE;
             if (copy_tree(j, src, dst, NULL, 0) && !j->abort) {
                 delete_moved(j, src, left);
+                /* what went into something that was there cannot be told from it */
+                all = !had && fits && j->left == left && !there(src);
+                if (all) {
+                    path_down(dst, path_file(src));
+                    note_move(j, src, dst, FALSE);
+                    dst[n] = 0;
+                }
                 left = j->left;
-                if (hasinfo && !j->abort && copy_tree(j, info, dst, NULL, 0))
-                    delete_moved(j, info, left);
+                if (hasinfo && !j->abort) {
+                    fits = path_down(dst, path_file(info));
+                    had = fits && there(dst);
+                    dst[n] = 0;
+                    if (copy_tree(j, info, dst, NULL, 0))
+                        delete_moved(j, info, left);
+                    if (all && fits && !had && !there(info)) {
+                        path_down(dst, path_file(info));
+                        note_move(j, info, dst, TRUE);
+                        dst[n] = 0;
+                    }
+                }
             }
+            if (!all)
+                j->unsure = TRUE;
             break;
         }
         case OP_EXTRACT: {
@@ -1402,6 +1619,46 @@ static ZJob *job_new(int op, char **src, ULONG n, const char *dest)
     return j;
 }
 
+static const char *undo_what[] = { "move", "move to the trash", "renaming" };
+
+const char *fileops_undo_text(void)
+{
+    static const char *t[] = { "Undo Move", "Undo Move to Trash", "Undo Rename" };
+    return usteps ? t[usteps->kind] : NULL;
+}
+
+/* the last move or renaming back. If something was done after it that cannot
+ * be undone (a copy, a delete), Ctrl+Z may be meant for that: ask */
+void fileops_undo(void)
+{
+    struct UStep *s = usteps;
+    ZJob *j;
+    if (zjob) {
+        gui_message("Zorro", "Another file operation is still running.\nPlease wait until it has finished.");
+        return;
+    }
+    if (!s) {
+        gui_flash("Nothing to undo");
+        return;
+    }
+    if (ustale) {
+        struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)"Zorro - Undo", (STRPTR)"%s", (STRPTR)"Undo|Cancel" };
+        char q[160];
+        snprintf(q, sizeof(q), "The last thing you did cannot be undone.\n\nUndo the %s of %lu item%s before it?",
+                 undo_what[s->kind], (unsigned long)s->n, s->n == 1 ? "" : "s");
+        if (gui_easy(zwin, &es, NULL, (ULONG)q) != 1 || usteps != s || zjob)
+            return;
+    }
+    if (!(j = job_new(OP_UNDO, NULL, 0, NULL)))
+        return;
+    j->ukind = s->kind;
+    j->undo = s->pairs;
+    j->nundo = s->n;
+    usteps = s->next;
+    FreeVec(s);
+    job_start(j);
+}
+
 /* called when the done signal arrives */
 void fileops_done(void)
 {
@@ -1423,6 +1680,25 @@ void fileops_done(void)
     }
     if (j->op == OP_MOVE && j->fromclip && !j->abort)
         clip_clear();
+    if (j->op == OP_UNDO) {
+        char msg[80];
+        ustale = FALSE;
+        if (j->undo) {                  /* stopped: the rest can be tried again */
+            undo_push(j->ukind, j->undo, j->nundo);
+            strcpy(msg, "Undo was stopped");
+        } else if (j->left)
+            strcpy(msg, "Undone, but not everything could go back");
+        else
+            snprintf(msg, sizeof(msg), "Undone: %s of %lu item%s", undo_what[j->ukind], (unsigned long)j->nundo, j->nundo == 1 ? "" : "s");
+        gui_flash(msg);
+    } else {
+        if (j->op != OP_MOVE || j->unsure)
+            ustale = TRUE;
+        else if (j->undo)
+            ustale = FALSE;
+        undo_push(j->ukind, j->undo, j->nundo);
+    }
+    j->undo = NULL;
     job_free(j);
     gui_update_status();
 }
@@ -1453,6 +1729,13 @@ void fileops_cleanup(void)
         zjob = NULL;
     }
     clip_clear();
+    while (usteps) {
+        struct UStep *s = usteps;
+        usteps = s->next;
+        pairs_free(s->pairs);
+        FreeVec(s);
+    }
+    undo_begin();
     if (donesig >= 0)
         FreeSignal(donesig);
     donesig = -1;
@@ -1520,6 +1803,14 @@ void fileops_copy_to_other(Pane *p, BOOL move)
         job_start(j);
 }
 
+static BOOL is_trashcan(const char *path)
+{
+    struct DiskObject *d = url_is_remote(path) ? NULL : GetDiskObject((STRPTR)path);
+    BOOL is = d && d->do_Type == WBGARBAGE;
+    if (d) FreeDiskObject(d);
+    return is;
+}
+
 /* the selected entries of p dragged into dest */
 void fileops_drop(Pane *p, const char *dest, BOOL move)
 {
@@ -1530,8 +1821,11 @@ void fileops_drop(Pane *p, const char *dest, BOOL move)
         free_paths(v, 0);
         return;
     }
-    if ((j = job_new(move ? OP_MOVE : OP_COPY, v, n, dest)))
+    if ((j = job_new(move ? OP_MOVE : OP_COPY, v, n, dest))) {
+        if (move && is_trashcan(dest))
+            j->ukind = U_TRASH;
         job_start(j);
+    }
 }
 
 char **fileops_selected(Pane *p, ULONG *n)
@@ -1566,8 +1860,11 @@ void fileops_transfer(const char **paths, ULONG n, const char *dest, BOOL move)
     for (i = 0; i < n; i++)
         if ((v[k] = AllocVec(strlen(paths[i]) + 1, MEMF_ANY)))
             strcpy(v[k++], paths[i]);
-    if ((j = job_new(move ? OP_MOVE : OP_COPY, v, k, dest)))
+    if ((j = job_new(move ? OP_MOVE : OP_COPY, v, k, dest))) {
+        if (move && is_trashcan(dest))
+            j->ukind = U_TRASH;
         job_start(j);
+    }
 }
 
 /* delete without asking (the caller asked): Empty Trash */
@@ -1698,9 +1995,10 @@ void fileops_trash(Pane *p)
         free_paths(v, 0);
         return;
     }
-    snprintf(msg, sizeof(msg), "%u item%s moved to %s (Shift+Del deletes for good)",
-             n, n == 1 ? "" : "s", path_file(trash));
+    snprintf(msg, sizeof(msg), "%u item%s moved to %s (Ctrl+Z brings %s back)",
+             n, n == 1 ? "" : "s", path_file(trash), n == 1 ? "it" : "them");
     if ((j = job_new(OP_MOVE, v, n, trash))) {
+        j->ukind = U_TRASH;
         job_start(j);
         gui_flash(msg);
     }
@@ -1751,6 +2049,7 @@ void fileops_rename(Pane *p)
             gui_message("Zorro", msg);
             return;
         }
+        ustale = TRUE;
         pane_refresh(p, TRUE);
         pane_typeahead(p, name);
         return;
@@ -1764,12 +2063,16 @@ void fileops_rename(Pane *p)
         gui_message("Zorro", msg);
         return;
     }
+    undo_begin();
+    undo_add(from, to);
     if (!str_endsi(from, ".info")) {
         char fi[ZPATH_MAX + 8], ti[ZPATH_MAX + 8];
         snprintf(fi, sizeof(fi), "%s.info", from);
         snprintf(ti, sizeof(ti), "%s.info", to);
-        Rename((STRPTR)fi, (STRPTR)ti);
+        if (Rename((STRPTR)fi, (STRPTR)ti))
+            undo_add(fi, ti);
     }
+    undo_end(TRUE, 1);
     pane_refresh(p, TRUE);
     pane_typeahead(p, name);
 }
@@ -1794,6 +2097,7 @@ void fileops_mkdir(Pane *p)
             gui_message("Zorro", msg);
             return;
         }
+        ustale = TRUE;
         pane_refresh(p, TRUE);
         pane_typeahead(p, name);
         return;
@@ -1807,6 +2111,7 @@ void fileops_mkdir(Pane *p)
         return;
     }
     UnLock(l);
+    ustale = TRUE;
     pane_refresh(p, TRUE);
     pane_typeahead(p, name);
 }
@@ -1815,7 +2120,7 @@ void fileops_mkdir(Pane *p)
 BOOL fileops_progress(char *buf, ULONG len)
 {
     ZJob *j = zjob;
-    static const char *verbs[] = { "Copying", "Moving", "Deleting", "Extracting", "Compressing", "Syncing" };
+    static const char *verbs[] = { "Copying", "Moving", "Deleting", "Extracting", "Compressing", "Syncing", "Undoing" };
     ULONG pct = 0;
     if (!j)
         return FALSE;

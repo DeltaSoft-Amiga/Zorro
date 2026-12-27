@@ -228,8 +228,10 @@ static BOOL do_one(Pane *p, const char *from, const char *to, char *err, ULONG e
     }
     if (!path_join(a, sizeof(a), p->path, from) || !path_join(b, sizeof(b), p->path, to))
         SetIoErr(ERROR_OBJECT_TOO_LARGE);
-    else if (Rename((STRPTR)a, (STRPTR)b))
+    else if (Rename((STRPTR)a, (STRPTR)b)) {
+        undo_add(a, b);
         return TRUE;
+    }
     if (err) Fault(IoErr(), NULL, (STRPTR)err, elen);
     return FALSE;
 }
@@ -275,6 +277,7 @@ static BOOL run(Batch *b, char *err, ULONG elen)
 
     /* a new name that another file in the batch still has (1->2, 2->3):
      * all go through temporary names */
+    undo_begin();
     clear_hash(b);
     for (i = 0; i < b->n; i++)
         insert(b, b->it[i].old, i);
@@ -326,6 +329,9 @@ static BOOL run(Batch *b, char *err, ULONG elen)
         snprintf(err, elen, "Cannot rename \"%.60s\":\n%s\n\n%s", which, why,
                  bad ? "Some files could not get their old name back."
                      : "All files have their old names.");
+    for (i = k = 0; i < b->n; i++)
+        k += !b->it[i].same;
+    undo_end(ok, k);
     return ok;
 }
 

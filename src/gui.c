@@ -172,6 +172,8 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Quit",             (STRPTR)"Q", 0, 0, (APTR)CMD_QUIT },
     { NM_TITLE, (STRPTR)"Edit",              0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Undo",             (STRPTR)"Z", 0, 0, (APTR)CMD_UNDO },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Cut",              (STRPTR)"X", 0, 0, (APTR)CMD_CUT },
     {  NM_ITEM, (STRPTR)"Copy",             (STRPTR)"C", 0, 0, (APTR)CMD_COPY },
     {  NM_ITEM, (STRPTR)"Paste",            (STRPTR)"V", 0, 0, (APTR)CMD_PASTE },
@@ -2085,6 +2087,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_REQS:       deps_report(); break;
     case CMD_NEWVERSION: tool_run("ZorroUpdate", NULL); break;
     case CMD_WEBBROWSER: web_run(); break;
+    case CMD_UNDO:       fileops_undo(); break;
     case CMD_BOOKMARK:   add_bookmark(p->virt ? "" : p->path); break;
     case CMD_RENAME:     fileops_rename(p); break;
     case CMD_MKDIR:      fileops_mkdir(p); break;
@@ -2301,6 +2304,7 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         case 'c': return gui_command(CMD_COPY);
         case 'x': return gui_command(CMD_CUT);
         case 'v': return gui_command(CMD_PASTE);
+        case 'z': return gui_command(CMD_UNDO);
         case 'n': return gui_command(shift || ramiga ? CMD_MKDIR : CMD_NEWWINDOW);
         case 'h': return gui_command(CMD_TOGGLEINFO);
         case 'p': return gui_command(shift ? CMD_PALETTE : CMD_PREVIEW);
@@ -2672,6 +2676,7 @@ static void context_menu(Pane *p)
         SEP();
         ADD("New Folder...", "Ctrl+Shift+N", CMD_MKDIR, p->virt || p->arc ? CTX_OFF : 0);
         ADD("Paste", "Ctrl+V", CMD_PASTE, clip_count() && !p->virt && !p->arc ? 0 : CTX_OFF);
+        ADD(fileops_undo_text() ? fileops_undo_text() : "Undo", "Ctrl+Z", CMD_UNDO, fileops_undo_text() ? 0 : CTX_OFF);
         SEP();
         ADD("Select All", "Ctrl+A", CMD_SELALL, 0);
         ADD("Find...", "Ctrl+F", CMD_FIND, 0);

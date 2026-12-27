@@ -119,7 +119,7 @@ enum {
     DM_ABOUT, DM_QUIT, DM_FORMAT, DM_EMPTYTRASH, DM_SHELL,
     DM_WALLPAPER, DM_SETWALL,
     DM_BYNAME, DM_BYTYPE, DM_BYDATE, DM_BYSIZE,     /* Clean Up By */
-    DM_NETWORK, DM_NEWVERSION, DM_EDITPROGRAMS, DM_WEB,
+    DM_NETWORK, DM_NEWVERSION, DM_EDITPROGRAMS, DM_WEB, DM_UNDO,
     DM_APPBASE = 1000,          /* + index in toolserial[]: a Tools menu item */
     DM_PROGBASE = 2000          /* + line of the Programs menu (programs.c) */
 };
@@ -133,6 +133,7 @@ static struct NewMenu dnewmenu[] = {
     {  NM_ITEM, (STRPTR)"File Manager",         (STRPTR)"N", 0, 0, (APTR)DM_BROWSER },
     {  NM_ITEM, (STRPTR)"Web Browser",          (STRPTR)"B", 0, 0, (APTR)DM_WEB },
     {  NM_ITEM, (STRPTR)"Execute Command...",   (STRPTR)"E", 0, 0, (APTR)DM_EXECUTE },
+    {  NM_ITEM, (STRPTR)"Undo",                 (STRPTR)"Z", 0, 0, (APTR)DM_UNDO },
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Redraw All",           0, 0, 0, (APTR)DM_REDRAW },
     {  NM_ITEM, (STRPTR)"Update All",           0, 0, 0, (APTR)DM_UPDATE },
@@ -1360,6 +1361,7 @@ static BOOL menu_pick(ULONG id)
     case DM_NETWORK:  tool_run("ZorroNet", NULL); break;
     case DM_WEB:      web_run(); break;
     case DM_EDITPROGRAMS: programs_edit(); break;
+    case DM_UNDO:       fileops_undo(); break;
     case DM_NEWVERSION: tool_run("ZorroUpdate", NULL); break;
     case DM_SETWALL:
         for (i = 0; i < nic; i++)
@@ -1418,6 +1420,8 @@ static BOOL desk_menu(void)
     ADD("Open Shell", DM_SHELL, 0);
     ADD("Execute Command...", DM_EXECUTE, 0);
     ADD("", 0, CTX_SEP);
+    if (fileops_undo_text())
+        ADD(fileops_undo_text(), DM_UNDO, 0);
     ADD("Select All Icons", DM_SELALL, 0);
     ADD("Clean Up", DM_CLEANUP, 0);
     ADD("Clean Up by Name", DM_BYNAME, 0);

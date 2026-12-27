@@ -2,7 +2,8 @@
 #ifndef ZORRO_FILEOPS_H
 #define ZORRO_FILEOPS_H
 
-enum { OP_COPY, OP_MOVE, OP_DELETE, OP_EXTRACT, OP_PACK, OP_SYNC };
+enum { OP_COPY, OP_MOVE, OP_DELETE, OP_EXTRACT, OP_PACK, OP_SYNC, OP_UNDO };
+enum { U_MOVE, U_TRASH, U_RENAME };
 enum { POL_ASK, POL_REPLACE_ALL, POL_SKIP_ALL };
 enum { PHASE_SCAN, PHASE_WORK };
 
@@ -28,6 +29,10 @@ typedef struct ZJob {
     char    sbuf[ZPATH_MAX], dbuf[ZPATH_MAX];   /* the paths being worked on */
     struct ZArc *arc;            /* archive being read (worker side) */
     struct ZRemote *rem;         /* server connection (worker side) */
+    int     ukind;               /* OP_MOVE, OP_UNDO: U_xxx */
+    struct UPair *undo;          /* what was moved and can go back, the last one first */
+    ULONG   nundo;               /* ... so many things (an icon with its file is one) */
+    BOOL    unsure;              /* something was done that cannot be undone */
     LONG    rc;                  /* OP_PACK: return code of the packer */
     APTR    buf;
     ULONG   bufsize;
@@ -55,6 +60,11 @@ void  fileops_delete(Pane *p);
 void  fileops_rename(Pane *p);
 BOOL  rename_window(Pane *p);                               /* rename.c: several at once */
 BOOL  rename_batch(Pane *p, const char *tmpl, const char *find, const char *repl, LONG start);
+void  fileops_undo(void);
+const char *fileops_undo_text(void);                        /* "Undo Move"; NULL: nothing to undo */
+void  undo_begin(void);                                     /* renames: begin, each one, end */
+void  undo_add(const char *from, const char *to);
+void  undo_end(BOOL ok, ULONG n);
 void  fileops_mkdir(Pane *p);
 void  fileops_extract(Pane *p);
 void  fileops_compress(Pane *p);

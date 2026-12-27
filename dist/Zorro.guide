@@ -202,6 +202,8 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
 @{b}Keyboard@{ub}
 
   Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste files
+  Ctrl+Z                    undo the last move, rename or Move to Trash
+                            (the last ten, one after the other)
   Del                       move to the Trashcan of the disk
   Shift+Del                 delete for good (asks first)
   F2                        rename
@@ -307,7 +309,7 @@ Port: ZORRO
                       REOPENWINDOWS, WALLPAPER (the selected picture),
                       CLOSETAB, NEXTTAB, PREVTAB, FIND, OPENWITH,
                       EDITOPENWITH, TRASH, COMPARE, LARGERICONS,
-                      SMALLERICONS, NORMALICONS, PALETTE, WEBBROWSER,
+                      SMALLERICONS, NORMALICONS, PALETTE, WEBBROWSER, UNDO,
                       INFO, HELP, REQUIREMENTS,
                       THEME0..THEME16, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
