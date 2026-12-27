@@ -2,7 +2,7 @@
  * Zorro - icon view: a BOOPSI gadget that shows the pane's entries as a
  * grid of Workbench icons with labels.
  *
- * The selection model is the pane's listbrowser node list (LBNA_Selected),
+ * The selection model is the pane's rows (ZEntry.sel),
  * the same one the list view uses, so every command works unchanged.
  *
  * Icons: the object's own .info when there is one (loaded lazily, a few
@@ -29,10 +29,9 @@
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
+#include <proto/layers.h>
 #include <proto/icon.h>
 #include <proto/utility.h>
-#include <proto/listbrowser.h>
-#include <gadgets/listbrowser.h>
 #include <gadgets/scroller.h>
 #include <clib/alib_protos.h>
 #include <string.h>
@@ -174,12 +173,11 @@ static BOOL draw_scaled(struct RastPort *rp, struct DrawInfo *dri, struct DiskOb
     return ok;
 }
 
-static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
+static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, Pane *p,
                       LONG idx, WORD x, WORD y, WORD ch, BOOL cursor)
 {
-    struct Node *n = s->nodes[idx];
-    ZEntry *e = NULL;
-    ULONG sel = 0;
+    ZEntry *e = p->rows[idx];
+    BOOL sel = e->sel;
     struct DiskObject *dob;
     struct Rectangle r;
     char label[64];
@@ -188,10 +186,6 @@ static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
     BOOL wide;
     UWORD *pens = dri->dri_Pens;
     struct TextFont *tf = rp->Font;
-
-    GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, LBNA_Selected, (ULONG)&sel, TAG_DONE);
-    if (!e)
-        return;
 
     SetAPen(rp, pens[BACKGROUNDPEN]);
     RectFill(rp, x, y, x + CELL_W - 1, y + ch - 1);
@@ -226,7 +220,7 @@ static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
     } else if (dob && GetIconRectangle(rp, dob, NULL, &r, ICONDRAWA_Borderless, TRUE, TAG_DONE)) {
         WORD iw = r.MaxX - r.MinX + 1, ih = r.MaxY - r.MinY + 1;
         WORD ix = x + (CELL_W - iw) / 2, iy = y + 2 + (ih < ICON_H ? ICON_H - ih : 0);
-        if (ZOOM == 100 || !draw_scaled(rp, dri, dob, sel != 0, iw, ih, x + CELL_W / 2, y + 2 + ICON_H))
+        if (ZOOM == 100 || !draw_scaled(rp, dri, dob, sel, iw, ih, x + CELL_W / 2, y + 2 + ICON_H))
           DrawIconState(rp, dob, NULL, ix - r.MinX, iy - r.MinY,
                       sel ? IDS_SELECTED : IDS_NORMAL,
                       ICONDRAWA_Frameless, TRUE,
@@ -276,27 +270,7 @@ static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
     }
 }
 
-/* the wheel draws from input.device: not while the nodes are replaced.
- * Whoever draws has the layer first and this second, and who replaces has
- * only this, so they cannot wait for each other */
-static struct SignalSemaphore nodesem;
-
-static void nodes_lock(void)
-{
-    static BOOL made;
-    if (!made) {
-        InitSemaphore(&nodesem);
-        made = TRUE;
-    }
-    ObtainSemaphore(&nodesem);
-}
-
-void grid_empty(Pane *p)
-{
-    nodes_lock();
-    p->gst.count = 0;
-    ReleaseSemaphore(&nodesem);
-}
+/* the wheel draws from input.device: the rows are guarded as in flist.c */
 
 static void render(struct Gadget *g, struct RastPort *rp, struct DrawInfo *dri, Pane *p)
 {
@@ -308,15 +282,17 @@ static void render(struct Gadget *g, struct RastPort *rp, struct DrawInfo *dri, 
     WORD x0 = g->LeftEdge, y0 = g->TopEdge;
     WORD pad = (g->Width - cols * CELL_W) / 2;
 
+    if (rp->Layer) LockLayerRom(rp->Layer);
     SetAPen(rp, dri->dri_Pens[BACKGROUNDPEN]);
     RectFill(rp, x0, y0, x0 + g->Width - 1, y0 + g->Height - 1);
-    nodes_lock();
-    for (i = first; i < last && i < s->count; i++) {
+    zl_lock();
+    for (i = first; i < last && i < p->nrows; i++) {
         LONG c = (i - first) % cols, r = (i - first) / cols;
-        draw_cell(rp, dri, s, i, x0 + pad + c * CELL_W, y0 + r * ch, ch,
+        draw_cell(rp, dri, p, i, x0 + pad + c * CELL_W, y0 + r * ch, ch,
                   i == p->cursor && p->id == p->ctx->active);
     }
-    ReleaseSemaphore(&nodesem);
+    zl_unlock();
+    if (rp->Layer) UnlockLayerRom(rp->Layer);
 }
 
 /* ------------------------------------------------------------------ */
@@ -385,7 +361,7 @@ static ULONG grid_dispatch(register Class *cl __asm("a0"), register Object *o __
         r = in->gpi_Mouse.Y / ch;
         if (in->gpi_Mouse.X >= pad && c < cols && r < rows) {
             idx = (s->top + r) * cols + c;
-            if (idx >= s->count)
+            if (idx >= gi->pane->nrows)
                 idx = -1;
         }
         s->click_dbl = idx >= 0 && idx == s->lidx &&
@@ -454,7 +430,7 @@ static ULONG grid_dispatch(register Class *cl __asm("a0"), register Object *o __
         tf = in->gpi_GInfo && in->gpi_GInfo->gi_Window ? in->gpi_GInfo->gi_Window->RPort->Font : gfont();
         cols = cols_of(g);
         rows = rows_of(g, tf);
-        total = (s->count + cols - 1) / cols;
+        total = (gi->pane->nrows + cols - 1) / cols;
         top = s->top + d;
         if (top > total - rows) top = total - rows;
         if (top < 0) top = 0;
@@ -521,7 +497,7 @@ static void update_scroller(Pane *p)
         return;
     cols = cols_of(g);
     rows = rows_of(g, gfont());
-    total = (s->count + cols - 1) / cols;
+    total = (p->nrows + cols - 1) / cols;
     {
         struct Gadget *sg = (struct Gadget *)p->gscroll;
         /* render only once the layout has placed it */
@@ -551,35 +527,15 @@ static void clamp_top(Pane *p)
     GridState *s = &p->gst;
     struct Gadget *g = (struct Gadget *)p->grid;
     LONG cols = cols_of(g), rows = rows_of(g, gfont());
-    LONG total = (s->count + cols - 1) / cols;
+    LONG total = (p->nrows + cols - 1) / cols;
     if (s->top > total - rows) s->top = total - rows;
     if (s->top < 0) s->top = 0;
 }
 
-/* take the pane's (new) node list */
+/* the pane's rows are others */
 void grid_reload(Pane *p, BOOL totop)
 {
     GridState *s = &p->gst;
-    struct Node *n;
-    LONG c = 0;
-    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ)
-        c++;
-    nodes_lock();
-    if (c > s->cap) {
-        LONG ncap = c + 64;
-        struct Node **v = AllocVec(ncap * sizeof(*v), MEMF_ANY);
-        if (!v)
-            c = s->cap;             /* show what fits */
-        else {
-            if (s->nodes) FreeVec(s->nodes);
-            s->nodes = v;
-            s->cap = ncap;
-        }
-    }
-    s->count = 0;
-    for (n = p->lbnodes.lh_Head; n->ln_Succ && s->count < c; n = n->ln_Succ)
-        s->nodes[s->count++] = n;
-    ReleaseSemaphore(&nodesem);
     if (totop)
         s->top = 0;
     if (p->grid) {
@@ -692,7 +648,7 @@ LONG grid_hit(Pane *p, WORD x, WORD y)
     if (x < pad || c >= cols || r >= rows)
         return -1;
     idx = (s->top + r) * cols + c;
-    return idx < s->count ? idx : -1;
+    return idx < p->nrows ? idx : -1;
 }
 
 /* draw one cell straight into the window, if it is visible: an icon
@@ -714,7 +670,7 @@ static void draw_index(Pane *p, LONG idx)
     cols = cols_of(g);
     rows = rows_of(g, tf);
     first = s->top * cols;
-    if (idx < first || idx >= first + cols * rows || idx >= s->count)
+    if (idx < first || idx >= first + cols * rows || idx >= p->nrows)
         return;
     if (!(dri = GetScreenDrawInfo(w->WScreen)))
         return;
@@ -725,7 +681,7 @@ static void draw_index(Pane *p, LONG idx)
     pad = (g->Width - cols * CELL_W) / 2;
     c = (idx - first) % cols;
     r = (idx - first) / cols;
-    draw_cell(rp, dri, s, idx, g->LeftEdge + pad + c * CELL_W, g->TopEdge + r * ch, ch,
+    draw_cell(rp, dri, p, idx, g->LeftEdge + pad + c * CELL_W, g->TopEdge + r * ch, ch,
               idx == p->cursor && p->id == p->ctx->active);
     SetFont(rp, old);
     FreeScreenDrawInfo(w->WScreen, dri);
@@ -741,9 +697,8 @@ void grid_redraw_entry(Pane *p, ZEntry *e)
         return;
     first = s->top * cols_of(g);
     last = first + cols_of(g) * rows_of(g, gfont());
-    for (i = first; i < last && i < s->count; i++) {
-        ZEntry *x = NULL;
-        GetListBrowserNodeAttrs(s->nodes[i], LBNA_UserData, (ULONG)&x, TAG_DONE);
+    for (i = first; i < last && i < p->nrows; i++) {
+        ZEntry *x = p->rows[i];
         if (x == e) {
             draw_index(p, i);
             return;
@@ -762,9 +717,8 @@ BOOL grid_pending(Pane *p)
         return FALSE;
     first = s->top * cols_of(g);
     last = first + cols_of(g) * rows_of(g, gfont());
-    for (i = first; i < last && i < s->count; i++) {
-        ZEntry *e = NULL;
-        GetListBrowserNodeAttrs(s->nodes[i], LBNA_UserData, (ULONG)&e, TAG_DONE);
+    for (i = first; i < last && i < p->nrows; i++) {
+        ZEntry *e = p->rows[i];
         if (e && (e->flags & ZEF_HASINFO) && !(e->flags & ZEF_ICONTRIED))
             return TRUE;
     }
@@ -784,9 +738,8 @@ static ZEntry *thumb_missing(Pane *p)
         return NULL;
     first = s->top * cols_of(g);
     last = first + cols_of(g) * rows_of(g, gfont());
-    for (i = first; i < last && i < s->count; i++) {
-        ZEntry *e = NULL;
-        GetListBrowserNodeAttrs(s->nodes[i], LBNA_UserData, (ULONG)&e, TAG_DONE);
+    for (i = first; i < last && i < p->nrows; i++) {
+        ZEntry *e = p->rows[i];
         if (e && e->kind == KIND_IMAGE && e->dtype < 0 && e->size && !(e->flags & ZEF_THUMBTRIED))
             return e;
     }
@@ -811,14 +764,14 @@ BOOL grid_thumbs_pending(Pane *p)
 void grid_thumbs_drop(Pane *p)
 {
     ULONG i;
-    nodes_lock();
+    zl_lock();
     for (i = 0; i < p->lst.count; i++) {
         ZEntry *e = p->lst.ent[i];
         thumb_free(e->thumb);
         e->thumb = NULL;
         e->flags &= ~ZEF_THUMBTRIED;
     }
-    ReleaseSemaphore(&nodesem);
+    zl_unlock();
 }
 
 /* all the pictures of all panes: how much they are */
@@ -857,12 +810,11 @@ static void thumbs_trim(Pane *p, ULONG max)
                     struct Gadget *g = (struct Gadget *)q->grid;
                     first = q->gst.top * cols_of(g);
                     last = first + cols_of(g) * rows_of(g, gfont());
-                    if (last > q->gst.count)
-                        last = q->gst.count;
+                    if (last > q->nrows)
+                        last = q->nrows;
                     for (; first < last; first++) {     /* a mark for those in sight */
-                        ZEntry *e = NULL;
-                        GetListBrowserNodeAttrs(q->gst.nodes[first], LBNA_UserData, (ULONG)&e, TAG_DONE);
-                        if (e && e->thumb)
+                        ZEntry *e = q->rows[first];
+                        if (e->thumb)
                             e->thumb->seen = TRUE;
                     }
                 }
@@ -892,11 +844,11 @@ void grid_thumb(Pane *p, ZEntry *e, ZThumb *t, UWORD tw)
         return;
     }
     thumbs_room(&max);
-    nodes_lock();
+    zl_lock();
     thumb_free(e->thumb);
     e->thumb = t;
     thumbs_trim(p, max);
-    ReleaseSemaphore(&nodesem);
+    zl_unlock();
     grid_redraw_entry(p, e);
 }
 
@@ -919,9 +871,8 @@ BOOL grid_idle(Pane *p)
         return FALSE;
     first = s->top * cols_of(g);
     last = first + cols_of(g) * rows_of(g, gfont());
-    for (i = first; i < last && i < s->count && zmillis() - t0 < IDLE_MS; i++) {
-        ZEntry *e = NULL;
-        GetListBrowserNodeAttrs(s->nodes[i], LBNA_UserData, (ULONG)&e, TAG_DONE);
+    for (i = first; i < last && i < p->nrows && zmillis() - t0 < IDLE_MS; i++) {
+        ZEntry *e = p->rows[i];
         if (!e || !(e->flags & ZEF_HASINFO) || (e->flags & ZEF_ICONTRIED))
             continue;
         e->flags |= ZEF_ICONTRIED;

@@ -9,7 +9,7 @@
 #define ZORRO_MODAPI_H
 
 #define ZMOD_MAGIC 0x5A4D4F44UL         /* "ZMOD" */
-#define ZMOD_API   2                    /* with every change here or in the lists */
+#define ZMOD_API   3                    /* with every change here or in the lists */
 
 struct ZModImp {
     ULONG  size;                        /* of the table that follows */

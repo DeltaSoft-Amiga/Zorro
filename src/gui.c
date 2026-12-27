@@ -10,7 +10,6 @@
 #include <intuition/sghooks.h>
 #include <classes/window.h>
 #include <gadgets/layout.h>
-#include <gadgets/listbrowser.h>
 #include <gadgets/button.h>
 #include <gadgets/string.h>
 #include <images/bevel.h>
@@ -27,7 +26,6 @@
 #include <proto/utility.h>
 #include <proto/window.h>
 #include <proto/layout.h>
-#include <proto/listbrowser.h>
 #include <proto/button.h>
 #include <proto/string.h>
 #include <proto/input.h>
@@ -94,9 +92,7 @@ struct GuiWin {
     /* typeahead */
     char    tabuf[32];
     ULONG   talast;
-    struct ColumnInfo cols[ZPANES][6];
-    LONG    lbname[ZPANES];     /* name column width (see fit_columns) */
-    LONG    lbgw[ZPANES];       /* pane width it was computed for */
+    LONG    panew[ZPANES];      /* pane width the filter bar was made for */
     Pane   *dragsrc;            /* files being dragged out of this pane */
     struct MsgPort *appport;    /* iconified: the AppIcon's messages */
     WORD    zoombox[4];         /* the zoom gadget's other box: the whole screen */
@@ -114,17 +110,10 @@ static void add_bookmark(const char *path);
 static void show_help(void);
 
 
-/* per-pane column layout (the listbrowser updates widths when dragged) */
-static struct ColumnInfo colsrc[] = {
-    { 22,  (STRPTR)"",      CIF_FIXED },
-    { 50,  (STRPTR)"Name",  CIF_WEIGHTED | CIF_DRAGGABLE | CIF_SORTABLE },
-    { 70,  (STRPTR)"Size",  CIF_FIXED | CIF_DRAGGABLE | CIF_SORTABLE | CIF_RIGHT },
-    { 80,  (STRPTR)"Type",  CIF_FIXED | CIF_DRAGGABLE | CIF_SORTABLE },
-    { 130, (STRPTR)"Modified", CIF_FIXED | CIF_DRAGGABLE | CIF_SORTABLE },
-    { -1,  (STRPTR)~0, -1 }
-};
+/* the usual widths of a list's columns, from the screen's font: nothing gets
+ * clipped. (The name takes what they leave, see flist.c.) */
+static WORD listw[ZLCOLS] = { 22, 0, 70, 80, 130 };
 
-/* fixed column widths from the screen font, so nothing gets clipped */
 static void measure_columns(void)
 {
     struct RastPort rp;
@@ -142,7 +131,7 @@ static void measure_columns(void)
             WORD l = TextLength(&rp, (STRPTR)samples[c][i], strlen(samples[c][i]));
             if (l > w) w = l;
         }
-        colsrc[2 + c].ci_Width = w + (zcompact ? 14 : 28);
+        listw[2 + c] = w + (zcompact ? 14 : 28);
     }
 }
 
@@ -431,61 +420,12 @@ static const ZTool tools_right[] = {
     { GID_HIDDEN, ZI_TB_HIDDEN }, { 0 }
 };
 
-/* a 3.2 listbrowser wider than its place that is made with an empty list
- * shows no titles but the last, whatever comes later: it starts with a list
- * of one empty row, and blank_off() gives it the real one when laid out */
-static struct List blanks;
-
-static struct List *start_list(Pane *p)
-{
-    struct Node *n;
-    if (p->lbnodes.lh_Head->ln_Succ)
-        return &p->lbnodes;
-    if (!blanks.lh_Head)
-        NewList(&blanks);
-    if (!blanks.lh_Head->ln_Succ && (n = AllocListBrowserNode(5, TAG_DONE)))
-        AddTail(&blanks, n);
-    return &blanks;
-}
-
-static void blank_off(void)
-{
-    int i;
-    for (i = 0; i < ZPANES; i++)
-        if (zpane[i].lb && !zpane[i].lbnodes.lh_Head->ln_Succ)
-            pane_attach(&zpane[i]);
-}
-
 static Object *make_lb(int i)
 {
     Pane *p = &zpane[i];
-    LONG virt, gw;
-    memcpy(G->cols[i], colsrc, sizeof(colsrc));
-    G->cols[i][1].ci_Flags = CIF_FIXED | CIF_DRAGGABLE | CIF_SORTABLE;
-    G->cols[i][1].ci_Width = G->lbname[i];
-    virt = 22 + G->lbname[i] + G->cols[i][2].ci_Width + G->cols[i][3].ci_Width + G->cols[i][4].ci_Width;
-    /* only scroll sideways when the columns do not fit */
-    gw = G->lbgw[i];
-    if (gw && virt <= gw - 34)
-        virt = 0;
-    p->lb = dnd_listbrowser(p,
-        LISTBROWSER_VirtualWidth, virt,
-        GA_ID, GID_LB0 + i,
-        GA_RelVerify, TRUE,
-        GA_Immediate, TRUE,
-        LISTBROWSER_ColumnInfo, (ULONG)G->cols[i],
-        LISTBROWSER_ColumnTitles, TRUE,
-        LISTBROWSER_TitleClickable, TRUE,
-        LISTBROWSER_SortColumn, p->sortby + 1,
-        LISTBROWSER_Labels, (ULONG)start_list(p),
-        LISTBROWSER_MultiSelect, TRUE,
-        LISTBROWSER_ShowSelected, TRUE,
-        LISTBROWSER_Striping, LBS_ROWS,
-        LISTBROWSER_AutoWheel, TRUE,
-        LISTBROWSER_HorizontalProp, TRUE,
-        LISTBROWSER_Spacing, 1,
-        TAG_DONE);
-    return p->lb;
+    pane_list_init(p);
+    memcpy(p->ls.defw, listw, sizeof(listw));
+    return p->lb = zl_create(&p->ls, GID_LB0 + i);
 }
 
 static Object *make_view(int i)
@@ -559,7 +499,7 @@ static Object *make_tabbar(int i)
 static Object *make_filterbar(int i)
 {
     Pane *p = &zpane[i];
-    BOOL two = G->lbgw[i] && G->lbgw[i] < 480;
+    BOOL two = G->panew[i] && G->panew[i] < 480;
     Object *names, *inside;
     p->fstr = p->ftext = NULL;
     if (!p->fshow)
@@ -655,7 +595,7 @@ static void forget_gadgets(void)
 {
     int i;
     for (i = 0; i < ZPANES; i++) {
-        zpane[i].lb = NULL;
+        zpane[i].lb = zpane[i].ls.o = NULL;
         zpane[i].grid = NULL;
         zpane[i].gscroll = NULL;
         zpane[i].header = NULL;
@@ -681,54 +621,39 @@ static Object *make_panes(void)
     End;
 }
 
-/* Column layout: when a pane is too narrow for all columns, the name
- * column gets a fixed width (at least half the pane) and the list scrolls
- * sideways. The 3.2 listbrowser only honours widths given at creation, so
- * a change rebuilds the pane gadgets. G->lbname[i] is 0 for "fit to width". */
-
-static LONG name_width(LONG gw)
-{
-    LONG avail = gw - 22 - 34;              /* icon column, scroller, borders */
-    LONG fixed = colsrc[2].ci_Width + colsrc[3].ci_Width + colsrc[4].ci_Width;
-    LONG name = avail - fixed;
-    if (name < avail / 2)
-        name = avail / 2;                   /* narrow: scroll sideways */
-    return name < 120 ? 120 : name;
-}
-
-/* estimate pane widths before the layout exists */
-static void estimate_columns(LONG inner)
+/* The filter bar has two rows in a narrow pane: how wide the panes will be,
+ * before the layout exists */
+static void estimate_panes(LONG inner)
 {
     LONG w = inner * 8 / 10 - 8;
     int i;
     if (zsplit == SPLIT_VERT)
         w /= 2;
-    for (i = 0; i < ZPANES; i++) {
-        G->lbname[i] = name_width(w);
-        G->lbgw[i] = w;
-    }
+    for (i = 0; i < ZPANES; i++)
+        G->panew[i] = w;
 }
 
 static void rebuild_panes(void);
 
-/* after a resize: rebuild if a pane changed between fit and scroll mode */
-static void fit_columns(void)
+/* TRUE: it wants another form than it was made with */
+static BOOL panes_differ(void)
 {
     int i;
     BOOL change = FALSE;
     for (i = 0; i < ZPANES; i++) {
         struct Gadget *g = (struct Gadget *)zpane[i].lb;
-        LONG n;
         if (!g || g->Width <= 0)
             continue;
-        n = name_width(g->Width);
-        if (n - G->lbname[i] > 6 || G->lbname[i] - n > 6) {
-            G->lbname[i] = n;
-            G->lbgw[i] = g->Width;
-            change = TRUE;
-        }
+        change |= zpane[i].fshow && (G->panew[i] < 480) != (g->Width < 480);
+        G->panew[i] = g->Width;
     }
-    if (change)
+    return change;
+}
+
+/* after a resize */
+static void fit_panes(void)
+{
+    if (panes_differ())
         rebuild_panes();
 }
 
@@ -1043,7 +968,6 @@ static void rebuild_panes2(void)
     int i;
     for (i = 0; i < ZPANES; i++) {
         STRPTR t = NULL;
-        pane_detach(&zpane[i]);
         if (zpane[i].ftext) {
             GetAttr(STRINGA_TextVal, zpane[i].ftext, (ULONG *)&t);
             xstrlcpy(zpane[i].inside, zpane[i].fshow && t ? (char *)t : "", sizeof(zpane[i].inside));
@@ -1058,35 +982,19 @@ static void rebuild_panes2(void)
     }
     SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)old, CHILD_ReplaceObject, (ULONG)np, TAG_DONE);
     forget_clicks();
-    /* the new listbrowsers were created with their lists attached */
     DoMethod(zwinobj, WM_RETHINK);
-    blank_off();
     for (i = 0; i < ZPANES; i++)
         if (zpane[i].grid)
             grid_show(&zpane[i], zpane[i].cursor);
     /* the estimate may be off: correct once with the real widths */
-    for (i = 0; i < ZPANES; i++) {
-        struct Gadget *g = (struct Gadget *)zpane[i].lb;
-        if (g && g->Width > 0) {
-            LONG n = name_width(g->Width);
-            if (n - G->lbname[i] > 6 || G->lbname[i] - n > 6) {
-                G->lbname[i] = n;
-                G->lbgw[i] = g->Width;
-                rebuild_panes2();
-                return;
-            }
-        }
-    }
+    if (panes_differ())
+        rebuild_panes2();
 }
 
 void gui_set_split(int mode)
 {
-    int i;
-
     if (mode == zsplit || !zwin)
         return;
-    for (i = 0; i < ZPANES; i++)
-        pane_detach(&zpane[i]);
     zsplit = mode;
 
     /* the second pane starts where the first one is */
@@ -1096,7 +1004,7 @@ void gui_set_split(int mode)
             pane_go(&zpane[other], zpane[zactive].path, TRUE);
     }
 
-    estimate_columns(zwin->Width - zwin->BorderLeft - zwin->BorderRight);
+    estimate_panes(zwin->Width - zwin->BorderLeft - zwin->BorderRight);
     rebuild_panes();
     menu_check(CMD_UNSPLIT, mode == SPLIT_NONE);
     menu_check(CMD_SPLITV, mode == SPLIT_VERT);
@@ -1116,8 +1024,6 @@ void gui_tabs_changed(Pane *p, BOOL relayout)
             rebuild_panes();
         else
             refresh_tabbar(p);
-        if (p->lb)
-            SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL, LISTBROWSER_SortColumn, p->sortby + 1, TAG_DONE);
         gui_update_location();
         gui_update_status();
     }
@@ -1127,6 +1033,17 @@ void gui_tabs_changed(Pane *p, BOOL relayout)
 /* ------------------------------------------------------------------ */
 
 static void toggle_preview(void);
+
+/* listbrowser.gadget: the seldom seen windows have one, so it is not opened
+ * before the first of them */
+struct Library *ListBrowserBase;
+
+BOOL lb_need(void)
+{
+    if (!ListBrowserBase)
+        ListBrowserBase = OpenLibrary((STRPTR)"gadgets/listbrowser.gadget", 44);
+    return ListBrowserBase != NULL;
+}
 
 /* the screen and what all windows share */
 BOOL gui_open(BOOL show)
@@ -1251,7 +1168,7 @@ BOOL gui_new_window(const char *path, BOOL split)
         x = x + off + zprefs.w <= zscr->Width ? x + off : x - off > 0 ? x - off : 0;
         y = y + off + zprefs.h <= zscr->Height ? y + off : y - off > zscr->BarHeight ? y - off : zscr->BarHeight + 1;
     }
-    estimate_columns(w);
+    estimate_panes(w);
 
     /* the zoom gadget maximizes: its other box is the screen below the
      * title bar (or, if the window already fills it, 3/4 of it) */
@@ -1364,7 +1281,6 @@ BOOL gui_new_window(const char *path, BOOL split)
         gui_close_window(c);
         return no_window();
     }
-    blank_off();
     /* window.class opens it some lines higher than asked (9 on 3.2), so it
      * would grow each time it is opened where it was: put it right, and ask
      * for that much less from now on */
@@ -1374,7 +1290,7 @@ BOOL gui_new_window(const char *path, BOOL split)
             extra += d;
         ChangeWindowBox(zwin, x, y, zprefs.w, zprefs.h);
     }
-    fit_columns();
+    fit_panes();
 
     if (path && path[0]) {
         if (!zpane[0].path[0] && !pane_go(&zpane[0], path, TRUE))
@@ -1422,8 +1338,6 @@ void gui_close_window(ZWinCtx *c)
     zcur = c;
     if (zwin)
         gui_save_state();
-    for (i = 0; i < ZPANES; i++)
-        pane_detach(&zpane[i]);
     if (zwinobj)
         DisposeObject(zwinobj);
     zwinobj = NULL;
@@ -1519,10 +1433,10 @@ void gui_close(void)
     ioreq.io_Device = NULL;
     if (vi) FreeVisualInfo(vi);
     vi = NULL;
+    if (ListBrowserBase) CloseLibrary(ListBrowserBase);
+    ListBrowserBase = NULL;
     icons_free();
     ut_free();
-    if (blanks.lh_Head)
-        FreeListBrowserList(&blanks);
     if (zdri) FreeScreenDrawInfo(zscr, zdri);
     if (zscr) UnlockPubScreen(NULL, zscr);
     zscr = NULL;
@@ -1641,7 +1555,7 @@ static void toggle_preview(void)
         preview_free();
     }
     DoMethod(zwinobj, WM_RETHINK);
-    fit_columns();
+    fit_panes();
     if (held)
         EndRequest(&rq, w);
     menu_check(CMD_PREVIEW, zpreview_on);
@@ -1765,10 +1679,11 @@ void gui_use_theme(const char *name)
             for (i = 0; i < ZPANES; i++)
                 if (zpane[i].grid)
                     grid_redraw(&zpane[i]);
-                else if (zpane[i].lb && zwin)
-                    RefreshGList((struct Gadget *)zpane[i].lb, zwin, NULL, 1);
-            if (zplaces && zwin)
-                RefreshGList((struct Gadget *)zplaces, zwin, NULL, 1);
+                else {
+                    pane_warm(&zpane[i]);
+                    zl_sync(&zpane[i].ls, TRUE);
+                }
+            places_sync();
             /* the check mark in every window's menu */
             if (zwin)
                 ClearMenuStrip(zwin);
@@ -2202,14 +2117,7 @@ static UBYTE key_char(UWORD code, UWORD qual)
 
 static LONG page_rows(Pane *p)
 {
-    ULONG vis = 10;
-    struct Gadget *g = (struct Gadget *)p->lb;
-    struct TextFont *tf = zwin->RPort->Font;
-    if (p->grid)
-        return grid_page(p);
-    if (g && tf && g->Height > 0)
-        vis = g->Height / ((tf->tf_YSize > ZICONH ? tf->tf_YSize : ZICONH) + 1);
-    return vis > 2 ? vis - 2 : 1;
+    return p->grid ? grid_page(p) : zl_page(&p->ls);
 }
 
 BOOL gui_rawkey(UWORD code, UWORD qual)
@@ -2428,23 +2336,15 @@ static void wheel_scroll(Pane *p, LONG d)
         return;
     if (p->grid)
         grid_scroll(p, d);
-    else if (p->lb) {
-        LONG top = 0, total = 0;
-        GetAttr(LISTBROWSER_Top, p->lb, (ULONG *)&top);
-        GetAttr(LISTBROWSER_TotalNodes, p->lb, (ULONG *)&total);
-        top += d * 3;
-        if (top > total - 1) top = total - 1;
-        if (top < 0) top = 0;
-        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL, LISTBROWSER_Top, top, TAG_DONE);
-    }
+    else if (p->lb)
+        zl_scroll(&p->ls, d * 3, 0);
 }
 
 /* scroll a list sideways by d notches: Shift+wheel, or a wheel that tilts */
 static void wheel_side(Pane *p, LONG d)
 {
-    LONG left;
-    if (p && p->lb && (left = dnd_list_left(p->lb, d)) >= 0)
-        SetGadgetAttrs((struct Gadget *)p->lb, zwin, NULL, LISTBROWSER_Left, left, TAG_DONE);
+    if (p && p->lb)
+        zl_scroll(&p->ls, 0, d * 40);
 }
 
 /* another size for the icons, in all windows */
@@ -2472,22 +2372,7 @@ static void icon_zoom(int dir)
 /* the entry under the pointer in pane p, or NULL */
 static ZEntry *entry_under_mouse(Pane *p)
 {
-    LONG idx = -1;
-    struct Node *n;
-    ZEntry *e = NULL;
-    if (!zwin)
-        return NULL;
-    if (p->grid)
-        idx = grid_hit(p, zwin->MouseX, zwin->MouseY);
-    else if (p->lb)
-        idx = dnd_list_hit(p, zwin->MouseX, zwin->MouseY);
-    if (idx < 0)
-        return NULL;
-    for (n = p->lbnodes.lh_Head; n->ln_Succ && idx > 0; n = n->ln_Succ)
-        idx--;
-    if (n->ln_Succ)
-        GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
-    return e;
+    return zwin ? pane_row(p, pane_hit(p, zwin->MouseX, zwin->MouseY)) : NULL;
 }
 
 /* middle click on a folder: open it in a new tab, behind the current one,
@@ -2625,17 +2510,9 @@ static void context_menu(Pane *p)
 
     if (p->id != zactive)
         gui_set_active(p->id);
-    if (p->grid)
-        idx = grid_hit(p, mx, my);
-    else if (p->lb)
-        idx = dnd_list_hit(p, mx, my);
+    idx = pane_hit(p, mx, my);
     if (idx >= 0) {
-        struct Node *nd;
-        LONG k = idx;
-        for (nd = p->lbnodes.lh_Head; nd->ln_Succ && k > 0; nd = nd->ln_Succ)
-            k--;
-        if (nd->ln_Succ)
-            GetListBrowserNodeAttrs(nd, LBNA_UserData, (ULONG)&e, TAG_DONE);
+        e = pane_row(p, idx);
         /* as elsewhere: a row outside the selection becomes the selection */
         if (e && !pane_row_selected(p, idx))
             pane_select_only(p, idx);
@@ -2951,17 +2828,9 @@ BOOL gui_drop_target(struct Window *w, WORD sx, WORD sy, char *dest, ULONG len, 
                 tab_path(p, k >= 0 ? k : p->curtab, dest, len);
                 return TRUE;
             }
-            if (p->grid)
-                idx = grid_hit(p, x, y);
-            else if (p->lb)
-                idx = dnd_list_hit(p, x, y);
+            idx = pane_hit(p, x, y);
             if (idx >= 0) {
-                struct Node *n = p->lbnodes.lh_Head;
-                ZEntry *e = NULL;
-                while (idx-- > 0 && n->ln_Succ)
-                    n = n->ln_Succ;
-                if (n->ln_Succ)
-                    GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
+                ZEntry *e = pane_row(p, idx);
                 if (e && (e->dtype > 0 || e->kind == KIND_DIR || e->kind == KIND_LINKDIR ||
                           e->kind == KIND_VOLUME)) {
                     pane_entry_path(p, e, dest, len);
@@ -3003,15 +2872,11 @@ static BOOL drop_bookmarks(Pane *src, struct Window *w, WORD sx, WORD sy)
         return TRUE;
     }
     {
-        struct Node *nd;
-        LONG k = 0;
+        LONG k;
         char path[ZPATH_MAX];
-        for (nd = src->lbnodes.lh_Head; nd->ln_Succ; nd = nd->ln_Succ, k++) {
-            ZEntry *e = NULL;
-            if (!pane_row_selected(src, k))
-                continue;
-            GetListBrowserNodeAttrs(nd, LBNA_UserData, (ULONG)&e, TAG_DONE);
-            if (!e || !(e->dtype > 0 || e->kind == KIND_DIR || e->kind == KIND_LINKDIR ||
+        for (k = 0; k < src->nrows; k++) {
+            ZEntry *e = src->rows[k];
+            if (!e->sel || !(e->dtype > 0 || e->kind == KIND_DIR || e->kind == KIND_LINKDIR ||
                         e->kind == KIND_VOLUME))
                 continue;
             pane_entry_path(src, e, path, sizeof(path));
@@ -3095,32 +2960,32 @@ static void drag_drop(void)
     }
 }
 
-static void listbrowser_event(int i)
+/* what the mouse did in a pane's list; the rows have changed already */
+static void list_event(int i, UWORD code)
 {
     Pane *p = &zpane[i];
-    ULONG ev = 0, col = 0;
+    LONG row = p->ls.ev_row;
+    /* (other rows meanwhile: only the pane is made the active one) */
+    BOOL ok = p->ls.ev_ord == p->ls.ord && row >= 0 && row < p->nrows;
 
-    if (zsplit != SPLIT_NONE && i != zactive)
-        gui_set_active(i);
-    GetAttr(LISTBROWSER_RelEvent, p->lb, &ev);
-    {
-        ULONG qual = 0;
-        GetAttr(WINDOW_Qualifier, zwinobj, &qual);
-        pane_clicked(p, (qual & Q_SHIFT) != 0);
+    gui_set_active(i);
+    if (code == ZTITLE_CODE) {
+        if (row >= 1 && row <= 4)
+            pane_set_sort(p, row - 1);
+        return;
     }
-    switch (ev) {
-    case LBRE_DOUBLECLICK:
-        pane_open_selected(p);
-        break;
-    case LBRE_TITLECLICK:
-        GetAttr(LISTBROWSER_RelColumn, p->lb, &col);
-        if (col >= 1 && col <= 4)
-            pane_set_sort(p, col - 1);
-        break;
-    default:
-        gui_update_status();
-        break;
+    if (ok && code != ZACTIVE_CODE) {
+        p->cursor = row;
+        if (code != ZTOGGLE_CODE)
+            p->anchor = code == ZSWEEP_CODE ? p->ls.ev_from : row;
+        if (code == ZDOUBLE_CODE) {
+            pane_open_selected(p);
+            return;
+        }
     }
+    gui_update_status();
+    if (ok && code == ZDRAG_CODE)
+        drag_start(p);
 }
 
 BOOL gui_handle(ULONG result, UWORD code)
@@ -3185,9 +3050,10 @@ BOOL gui_handle(ULONG result, UWORD code)
         }
         case GID_PLACES: {
             char path[ZPATH_MAX];
-            if (places_path(code, path, sizeof(path)))
+            LONG row = code == ZCLICK_CODE ? places_event() : -1;
+            if (row >= 0 && places_path(row, path, sizeof(path)))
                 pane_go(&zpane[zactive], path, TRUE);
-            SetGadgetAttrs((struct Gadget *)zplaces, zwin, NULL, LISTBROWSER_Selected, -1, TAG_DONE);
+            places_highlight(-1);
             break;
         }
         case GID_HDR0:
@@ -3242,37 +3108,7 @@ BOOL gui_handle(ULONG result, UWORD code)
         }
         case GID_LB0:
         case GID_LB1:
-            if (code == ZACTIVE_CODE) {
-                gui_set_active(id - GID_LB0);
-                gui_update_status();
-                break;
-            }
-            if (code == ZCLICK_CODE) {
-                /* a plain click on one of the selected rows: as elsewhere,
-                 * it leaves just that row selected */
-                Pane *cp = &zpane[id - GID_LB0];
-                gui_set_active(id - GID_LB0);
-                pane_select_only(cp, cp->gst.click_idx);
-                gui_update_status();
-                break;
-            }
-            if (code == ZSWEEP_CODE) {
-                Pane *sp = &zpane[id - GID_LB0];
-                gui_set_active(id - GID_LB0);
-                sp->anchor = sp->gst.sweep_a;
-                sp->cursor = sp->gst.sweep_b;
-                gui_update_status();
-                break;
-            }
-            if (code == ZDRAG_CODE) {
-                Pane *dp = &zpane[id - GID_LB0];
-                gui_set_active(id - GID_LB0);
-                dnd_list_restore(dp);
-                gui_update_status();
-                drag_start(dp);
-                break;
-            }
-            listbrowser_event(id - GID_LB0);
+            list_event(id - GID_LB0, code);
             break;
         case GID_GRID0:
         case GID_GRID1:
@@ -3370,7 +3206,7 @@ BOOL gui_handle(ULONG result, UWORD code)
         break;
 
     case WMHI_NEWSIZE:
-        fit_columns();
+        fit_panes();
         preview_resized();
         {
             int k;

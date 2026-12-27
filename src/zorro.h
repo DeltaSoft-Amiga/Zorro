@@ -44,15 +44,18 @@ enum {
 #define ZEF_ICONTRIED 0x10      /* icon view tried to load its .info */
 #define ZEF_LONEICON  0x40      /* a .info with no file of its name: games often have that */
 #define ZEF_THUMBTRIED 0x80     /* the small picture was asked for */
-#define ZEF_PRESEL    0x20      /* was selected when a drag began (list view) */
 
 /* GADGETUP code of a pane gadget whose items start being dragged */
 #define ZDRAG_CODE    0xFFFE
 /* ... and of a press in a pane that did nothing else (empty space) */
 #define ZACTIVE_CODE  0xFFFD
-/* ... and of rows selected by dragging up or down (sweep_a..sweep_b) */
-#define ZCLICK_CODE  0xFFFB   /* list: a click on a selected row */
+/* the list view (flist.c): rows selected by dragging up or down, a click on
+ * a row, a double click, one with Shift or Ctrl, one on a column's title */
 #define ZSWEEP_CODE   0xFFFC
+#define ZCLICK_CODE   0xFFFB
+#define ZDOUBLE_CODE  0xFFFA
+#define ZTOGGLE_CODE  0xFFF9
+#define ZTITLE_CODE   0xFFF8
 
 typedef struct ZEntry {
     STRPTR name;
@@ -65,8 +68,8 @@ typedef struct ZEntry {
     ULONG  prot;
     UBYTE  kind;
     UBYTE  flags;
-    UWORD  retyped;             /* kind found since the Type column was drawn */
-    struct Node *lbnode;        /* listbrowser node (list view) */
+    UBYTE  sel;                 /* selected (of its own: input.device writes it too) */
+    UBYTE  shown;               /* it is one of the pane's rows */
     struct DiskObject *icon;    /* its .info, loaded by the icon view */
     STRPTR target;              /* full path, in virtual views (Devices, Desktop) */
     struct ZThumb *thumb;       /* an image's small picture, for the icon view */
@@ -90,17 +93,55 @@ typedef struct ZListing {
 enum { VIEW_LIST, VIEW_ICONS };
 enum { SORT_NAME, SORT_SIZE, SORT_TYPE, SORT_DATE };
 
+/* a list (flist.c): what it shows comes from its owner through op */
+#define ZLCOLS 5
+struct RastPort;
+typedef struct ZLook { ULONG a, b; } ZLook;     /* what a row looks like: two equal ones look the same */
+struct ZList;
+struct ZListOps {
+    const char *const *titles;  /* NULL: no titles, and one row can be selected */
+    const UBYTE *right;         /* these columns are set to the right */
+    LONG (*height)(struct ZList *l, LONG row);          /* NULL: all are l->rowh */
+    BOOL (*selected)(struct ZList *l, LONG row);
+    void (*select)(struct ZList *l, LONG a, LONG b, BOOL only);         /* a..b in any order; only: no others */
+    void (*deselect)(struct ZList *l, LONG row);
+    BOOL (*fixed)(struct ZList *l, LONG row);           /* cannot be selected; may be NULL */
+    void (*look)(struct ZList *l, LONG row, ZLook *k);
+    void (*cell)(struct ZList *l, struct RastPort *rp, LONG row, WORD col, WORD x, WORD y, WORD w, WORD h, BOOL sel);
+};
+typedef struct ZList {
+    Object *o;                  /* its gadget */
+    struct ZWinCtx *ctx;
+    const struct ZListOps *op;
+    void   *owner;
+    LONG    n;                  /* rows */
+    ULONG   ord;                /* counts the changes of the rows */
+    WORD    rowh, minh;         /* a row's height; the smallest, if they differ */
+    LONG    top, left;          /* first row, pixels to the right */
+    WORD    ncols, sortcol;     /* sortcol: with the arrow, -1: none */
+    BOOL    sortrev, titlechg, remeasure, stale;
+    WORD    defw[ZLCOLS], ucw[ZLCOLS], cw[ZLCOLS];      /* columns: usual, set with the mouse (0: not), now */
+    LONG    virt;               /* all of them */
+    BOOL    hs;                 /* they do not fit: a scroller */
+    WORD    fh, th, bx, by, bw, bh;     /* font, titles, the box of the rows */
+    /* what is on the screen */
+    ZLook  *look;
+    LONG    maxlook, nlook, dtop, dleft, resty;
+    /* the last click, written by the input.device task */
+    volatile LONG  ev_row, ev_from;
+    volatile ULONG ev_ord;
+    ULONG   lsecs, lmics;
+    LONG    lrow;
+} ZList;
+
 /* icon view state of a pane (grid.c) */
 typedef struct ZGridState {
-    struct Node **nodes;
-    LONG   count, cap;
     LONG   top;                        /* first visible row */
     /* the last click, written by the input.device task */
     volatile LONG  click_idx;
     volatile UWORD click_qual;
     volatile BOOL  click_dbl;
     volatile BOOL  click_drag;         /* the press turned into a drag */
-    volatile LONG  sweep_a, sweep_b;   /* list view: rows selected by dragging */
     volatile BOOL  wheeled;            /* scrolled by the wheel: scroller to update */
     WORD   px, py;                     /* where the press was */
     ULONG  lsecs, lmics;
@@ -130,8 +171,10 @@ typedef struct Pane {
     char     path[ZPATH_MAX];   /* AmigaDOS path, e.g. "SYS:Prefs" */
     ZListing lst;
     ULONG    gen;               /* counts the listings shown: entries of an old one are gone */
-    struct List lbnodes;        /* nodes shown by the listbrowser */
-    Object  *lb;                /* listbrowser gadget (list view) */
+    ZEntry **rows;              /* the entries shown, in order (both views) */
+    LONG     nrows, rowcap;
+    ZList    ls;                /* the list view */
+    Object  *lb;                /* its gadget */
     Object  *grid;              /* icon gadget (icon view) */
     Object  *gscroll;           /* its scroller */
     Object  *header;            /* path label above the pane (split) */
@@ -151,8 +194,6 @@ typedef struct Pane {
     ULONG    read_at, read_cost;    /* when it was read again last (ticks), and how long that took (ms) */
     /* lazy kind detection progress */
     ULONG    sniffpos;
-    ULONG    typepos;                  /* the Type column is right up to here */
-    ULONG    typetime;                 /* when it was drawn */
     LONG     cursor, anchor;    /* keyboard cursor and shift-select anchor (row) */
     /* inside an archive: path is "<archive>/<inner>" for display */
     struct ZArc *arc;
@@ -349,7 +390,6 @@ BOOL   grid_init(void);
 void   grid_cleanup(void);
 Object *grid_create(Pane *p, ULONG id);
 void   grid_reload(Pane *p, BOOL totop);
-void   grid_empty(Pane *p);     /* before its nodes or entries are freed */
 BOOL   gui_have_window(void);
 void   grid_redraw(Pane *p);
 void   grid_show(Pane *p, LONG idx);
@@ -378,15 +418,25 @@ void   web_run(void);                /* the web browser, through C:zweb */
 void   update_check(void);     /* the weekly one */
 
 /* dnd.c */
-BOOL   dnd_init(void);
 void   dnd_cleanup(void);
-Object *dnd_listbrowser(Pane *p, ULONG tag1, ...);
 Object *dnd_pointer(void);
-void   dnd_list_restore(Pane *p);
-LONG   dnd_list_hit(Pane *p, WORD x, WORD y);
-LONG   dnd_list_left(Object *o, LONG d);
-struct Hook *icon_hook(void);
-struct Hook *name_hook(void);
+
+BOOL   lb_need(void);          /* gui.c: listbrowser.gadget, for the windows that have one */
+
+/* flist.c: lists */
+BOOL   zl_init(void);
+void   zl_cleanup(void);
+Object *zl_create(ZList *l, ULONG id);
+void   zl_free(ZList *l);
+void   zl_lock(void);           /* the rows of any list are changed: no waiting meanwhile */
+void   zl_unlock(void);
+void   zl_rows(ZList *l, LONG n, WORD rowh);            /* inside of it: how many, how high */
+void   zl_sync(ZList *l, BOOL all);                     /* draws what looks different now */
+void   zl_show(ZList *l, LONG i);
+void   zl_scroll(ZList *l, LONG rows, LONG side);
+LONG   zl_page(ZList *l);
+LONG   zl_hit(ZList *l, WORD x, WORD y);                /* -1: none, -2: below the last row */
+void   zl_text(struct RastPort *rp, const char *s, WORD x, WORD y, WORD w, BOOL right);
 Object *name_image(void);
 void   name_image_set(Object *o, const char *text, WORD width, WORD pen, BOOL bold);   /* BOOPSI image for buttons */
 
@@ -402,8 +452,11 @@ void   pane_parent(Pane *p);
 void   pane_open_selected(Pane *p);
 void   pane_open_wb(Pane *p);
 void   pane_remote_path(Pane *p, const char *name, char *out, ULONG len);
-void   pane_attach(Pane *p);
-void   pane_detach(Pane *p);
+void   pane_list_init(Pane *p);
+LONG   pane_hit(Pane *p, WORD x, WORD y);               /* the row at a window position, or -1 */
+ZEntry *pane_row(Pane *p, LONG idx);
+void   pane_sync(Pane *p);      /* the selection changed */
+void   pane_warm(Pane *p);      /* the theme's icons, before they are drawn */
 void   pane_select_all(Pane *p, BOOL on);
 void   pane_select_only(Pane *p, LONG idx);   /* just this row */
 ZEntry *pane_cursor(Pane *p);
@@ -508,6 +561,8 @@ void   places_free(void);
 ULONG  places_volhash(void);
 enum { PLK_NONE, PLK_HEADER, PLK_BMHEADER, PLK_STANDARD, PLK_VOLUME, PLK_BOOKMARK };
 LONG   places_hit(ZWinCtx *c, WORD x, WORD y);
+LONG   places_event(void);     /* the row clicked, or -1 */
+void   places_sync(void);
 int    places_kind(ZWinCtx *c, LONG index, char *path, ULONG len, char *label, ULONG llen);
 int    places_bookmark_add(const char *path);
 BOOL   places_bookmark_remove(const char *path);

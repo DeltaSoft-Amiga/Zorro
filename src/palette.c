@@ -263,7 +263,7 @@ ULONG palette_pick(struct Menu *menus)
     int n, k, sel = 0;
     LONG wd, ht;
 
-    if (!zscr || !menus || !ListBrowserBase)
+    if (!zscr || !menus || !lb_need())
         return 0;
     if (!(v = AllocVec(sizeof(Item) * ITEMS_MAX, MEMF_ANY)))
         return 0;

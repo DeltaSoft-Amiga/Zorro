@@ -1,18 +1,18 @@
 /*
- * Zorro - a pane: one location shown in a listbrowser.
+ * Zorro - a pane: one location, shown as a list or as icons.
  */
 #include <exec/memory.h>
 #include <dos/dos.h>
 #include <dos/dosextens.h>
 #include <dos/notify.h>
 #include <workbench/workbench.h>
-#include <gadgets/listbrowser.h>
 #include <devices/inputevent.h>
+#include <gadgets/string.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/utility.h>
-#include <proto/listbrowser.h>
+#include <proto/graphics.h>
 #include <proto/wb.h>
 #include <clib/alib_protos.h>
 #include <string.h>
@@ -23,7 +23,6 @@
 #include "archive.h"
 #include "net.h"
 
-#define NCOLS 5
 
 /* ------------------------------------------------------------------ */
 
@@ -31,33 +30,19 @@ void pane_init(Pane *p, int id)
 {
     memset(p, 0, sizeof(*p));
     p->id = id;
-    NewList(&p->lbnodes);
     listing_init(&p->lst);
     p->view = VIEW_LIST;
     p->sortby = SORT_NAME;
     tabs_init(p);
 }
 
-static void free_nodes(Pane *p)
+/* no rows, before their entries are freed */
+static void rows_none(Pane *p)
 {
-    struct Node *n;
-    grid_empty(p);
-    while ((n = RemHead(&p->lbnodes)))
-        FreeListBrowserNode(n);
-}
-
-void pane_detach(Pane *p)
-{
-    if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
-                       LISTBROWSER_Labels, ~0UL, TAG_DONE);
-}
-
-void pane_attach(Pane *p)
-{
-    if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
-                       LISTBROWSER_Labels, (ULONG)&p->lbnodes, TAG_DONE);
+    zl_lock();
+    p->nrows = 0;
+    zl_rows(&p->ls, 0, p->ls.rowh);
+    zl_unlock();
 }
 
 void pane_free(Pane *p)
@@ -66,10 +51,12 @@ void pane_free(Pane *p)
     tabs_free(p);
     search_free(p);
     pane_notify_stop(p);
-    pane_detach(p);
-    free_nodes(p);
-    if (p->gst.nodes)
-        FreeVec(p->gst.nodes);
+    rows_none(p);
+    if (p->rows)
+        FreeVec(p->rows);
+    p->rows = NULL;
+    p->rowcap = 0;
+    zl_free(&p->ls);
     memset(&p->gst, 0, sizeof(p->gst));
     listing_free(&p->lst);
     if (p->arc) {
@@ -85,29 +72,112 @@ void pane_free(Pane *p)
     p->hcount = p->hpos = 0;
 }
 
-static struct Node *make_node(ZEntry *e)
+/* ------------------------------------------------------------------ */
+/* the list view: what flist.c asks for                                */
+
+static const char *const titles[] = { "", "Name", "Size", "Type", "Modified" };
+static const UBYTE toright[] = { 0, 0, 1, 0, 0 };
+
+static BOOL ls_selected(ZList *l, LONG i)
 {
-    /* a name of another alphabet is drawn by us (utext.c), its letters made now */
-    BOOL wide = e->name && ut_wide(e->name, strlen(e->name));
-    if (wide)
-        ut_prepare(zdri && zdri->dri_Font ? zdri->dri_Font : zscr->RastPort.Font, e->name, strlen(e->name));
-    return AllocListBrowserNode(NCOLS,
-            LBNA_UserData, (ULONG)e,
-            LBNA_Column, 0,
-                LBNCA_RenderHook, (ULONG)icon_hook(),
-                LBNCA_HookHeight, ZICONH,
-            LBNA_Column, 1,
-                wide ? LBNCA_RenderHook : LBNCA_Text, wide ? (ULONG)name_hook() : (ULONG)e->name,
-                wide ? LBNCA_HookHeight : TAG_IGNORE, UT_LINE(zdri && zdri->dri_Font ? zdri->dri_Font->tf_YSize : 8),
-            LBNA_Column, 2,
-                LBNCA_Text, (ULONG)e->sizetxt,
-                LBNCA_Justification, LCJ_RIGHT,
-            LBNA_Column, 3,
-                LBNCA_Text, (ULONG)kind_name(e->kind),
-            LBNA_Column, 4,
-                LBNCA_Text, (ULONG)e->datetxt,
-            TAG_DONE);
+    return ((Pane *)l->owner)->rows[i]->sel != 0;
 }
+
+static void ls_select(ZList *l, LONG a, LONG b, BOOL only)
+{
+    Pane *p = l->owner;
+    LONG i;
+    if (a > b) { i = a; a = b; b = i; }
+    for (i = only ? 0 : a; i < (only ? p->nrows : b + 1); i++)
+        p->rows[i]->sel = i >= a && i <= b;
+}
+
+static void ls_deselect(ZList *l, LONG i)
+{
+    ((Pane *)l->owner)->rows[i]->sel = FALSE;
+}
+
+/* the texts themselves: after the folder was read again the entries are
+ * others, but look the same */
+static void ls_look(ZList *l, LONG i, ZLook *k)
+{
+    ZEntry *e = ((Pane *)l->owner)->rows[i];
+    ULONG h = 5381, n = 0;
+    const UBYTE *s;
+    for (s = (const UBYTE *)e->name; *s; s++, n++) h = h * 33 + *s;
+    for (s = (const UBYTE *)e->sizetxt; *s; s++) h = h * 33 + *s;
+    for (s = (const UBYTE *)e->datetxt; *s; s++) h = h * 33 + *s;
+    k->a = h;
+    k->b = (n << 16) | (e->kind << 8) | (e->sel ? 2 : 0) | 1;
+}
+
+static void ls_cell(ZList *l, struct RastPort *rp, LONG i, WORD col, WORD x, WORD y, WORD w, WORD h, BOOL sel)
+{
+    ZEntry *e = ((Pane *)l->owner)->rows[i];
+    WORD base = y + (h - l->fh) / 2 + rp->Font->tf_Baseline;
+    switch (col) {
+    case 0: {
+        WORD ix = x + 2, iy = y + (h - ZICONH) / 2;
+        const char *key = !ztheme[0] ? NULL : e->kind == KIND_VOLUME && e->target ? theme_volume_known(e->target)
+                                                                                 : theme_kind_key(e->kind);
+        if (!key || !theme_draw16(rp, key, ix, iy))
+            icon_draw(rp, kind_icon(e->kind), ix, iy);
+        break;
+    }
+    case 1: {
+        LONG n = strlen(e->name);
+        if (ut_wide(e->name, n)) {
+            n = ut_fit(rp, e->name, n, w - 6);
+            Move(rp, x + 2, base);
+            ut_text(rp, e->name, n);
+        } else
+            zl_text(rp, e->name, x, base, w, FALSE);
+        break;
+    }
+    case 2: zl_text(rp, e->sizetxt, x, base, w, TRUE); break;
+    case 3: zl_text(rp, kind_name(e->kind), x, base, w, FALSE); break;
+    case 4: zl_text(rp, e->datetxt, x, base, w, FALSE); break;
+    }
+}
+
+static const struct ZListOps ls_ops = {
+    titles, toright, NULL, ls_selected, ls_select, ls_deselect, NULL, ls_look, ls_cell
+};
+
+/* what the list view needs before its gadget is made */
+void pane_list_init(Pane *p)
+{
+    ZList *l = &p->ls;
+    l->owner = p;
+    l->ctx = p->ctx;
+    l->op = &ls_ops;
+    l->ncols = 5;
+    l->sortcol = p->sortby + 1;
+    l->sortrev = p->sortrev;
+    if (!l->rowh)
+        l->rowh = ZICONH + 1;
+}
+
+/* the theme's small icons of the kinds shown: from the disk now, and not
+ * while drawing */
+void pane_warm(Pane *p)
+{
+    ULONG have = 0;
+    LONG i;
+    if (!ztheme[0] || zcompact)
+        return;
+    for (i = 0; i < p->nrows; i++) {
+        ZEntry *e = p->rows[i];
+        if (e->kind == KIND_VOLUME && e->target)
+            theme_icon16(theme_volume_known(e->target));
+        else if (!(have & (1UL << e->kind))) {
+            have |= 1UL << e->kind;
+            theme_icon16(theme_kind_key(e->kind));
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
 
 /* shown: not an icon file (unless they are wanted), and through the filter */
 static BOOL entry_shown(Pane *p, ZEntry *e)
@@ -117,47 +187,132 @@ static BOOL entry_shown(Pane *p, ZEntry *e)
     return filter_match(p, e->name);
 }
 
-/* (re)create the listbrowser nodes from the sorted listing */
-static void build_nodes(Pane *p)
+/* room for n rows; FALSE: no memory, what was there stays */
+static BOOL rows_room(Pane *p, LONG n)
+{
+    ZEntry **v, **old = p->rows;
+    if (n <= p->rowcap)
+        return TRUE;
+    n += n / 8 + 16;
+    if (!(v = AllocVec(n * sizeof(*v), MEMF_ANY)))
+        return FALSE;
+    memcpy(v, old, p->nrows * sizeof(*v));
+    zl_lock();
+    p->rows = v;
+    p->rowcap = n;
+    zl_unlock();
+    if (old)
+        FreeVec(old);
+    return TRUE;
+}
+
+static LONG rows_height(BOOL wide)
+{
+    LONG fh = zdri && zdri->dri_Font ? zdri->dri_Font->tf_YSize : zscr->RastPort.TxHeight;
+    if (wide)
+        fh = UT_LINE(fh);
+    return (fh > ZICONH ? fh : ZICONH) + 1;
+}
+
+/* a name of another alphabet is drawn by us (utext.c), its letters made now */
+static BOOL name_wide(ZEntry *e)
+{
+    LONG n = strlen(e->name);
+    if (!ut_wide(e->name, n))
+        return FALSE;
+    ut_prepare(zdri && zdri->dri_Font ? zdri->dri_Font : zscr->RastPort.Font, e->name, n);
+    return TRUE;
+}
+
+/* the rows from the sorted listing */
+static void build_rows(Pane *p)
 {
     ULONG i;
+    LONG n = 0;
+    BOOL wide = FALSE;
 
-    free_nodes(p);
     for (i = 0; i < p->lst.count; i++) {
         ZEntry *e = p->lst.ent[i];
-        struct Node *n;
-        e->lbnode = NULL;
-        if (!entry_shown(p, e))
-            continue;
-        if (!(n = make_node(e)))
-            break;
-        AddTail(&p->lbnodes, n);
-        e->lbnode = n;
+        if ((e->shown = entry_shown(p, e))) {
+            n++;
+            wide |= name_wide(e);
+        } else
+            e->sel = FALSE;
     }
+    if (n < p->rowcap / 4 || !rows_room(p, n)) {
+        /* much smaller than the last one, or no memory: begin again */
+        ZEntry **old = p->rows;
+        rows_none(p);
+        zl_lock();
+        p->rows = NULL;
+        p->rowcap = 0;
+        zl_unlock();
+        if (old)
+            FreeVec(old);
+        rows_room(p, n);
+    }
+    zl_lock();
+    for (i = 0, n = 0; i < p->lst.count; i++) {
+        ZEntry *e = p->lst.ent[i];
+        if (e->shown && n < p->rowcap)
+            p->rows[n++] = e;
+        else
+            e->shown = e->sel = FALSE;
+    }
+    p->nrows = n;
+    zl_rows(&p->ls, n, rows_height(wide));
+    if (p->ls.sortcol != p->sortby + 1 || p->ls.sortrev != p->sortrev) {
+        p->ls.sortcol = p->sortby + 1;
+        p->ls.sortrev = p->sortrev;
+        p->ls.titlechg = TRUE;
+    }
+    zl_unlock();
+    pane_warm(p);
+}
+
+/* show the rows as they are now, from the first or from where it was */
+static void view_new(Pane *p, BOOL totop)
+{
+    if (totop)
+        p->ls.top = p->ls.left = 0;
+    grid_reload(p, totop);
+    zl_sync(&p->ls, FALSE);
+}
+
+/* the selection changed */
+void pane_sync(Pane *p)
+{
+    if (p->grid)
+        grid_show(p, -1);
+    zl_sync(&p->ls, FALSE);
 }
 
 /* entries from..count were added to the listing (a search going on) */
 void pane_add_nodes(Pane *p, ULONG from)
 {
-    ULONG i, top = 0;
-    if (p->lb)
-        GetAttr(LISTBROWSER_Top, p->lb, &top);
-    pane_detach(p);
+    ULONG i;
+    LONG n = 0;
+    BOOL wide = p->ls.rowh > rows_height(FALSE);
+    /* a sort in between may have made them rows already */
+    for (i = from; i < p->lst.count; i++)
+        n += !p->lst.ent[i]->shown;
+    if (!n || !rows_room(p, p->nrows + n))
+        return;
     for (i = from; i < p->lst.count; i++) {
         ZEntry *e = p->lst.ent[i];
-        struct Node *n;
-        /* a sort in between may have made its node already */
-        if (e->lbnode || !entry_shown(p, e) || !(n = make_node(e)))
+        if (e->shown || !entry_shown(p, e))
             continue;
-        AddTail(&p->lbnodes, n);
-        e->lbnode = n;
+        wide |= name_wide(e);
+        e->shown = TRUE;
+        zl_lock();
+        p->rows[p->nrows++] = e;
+        zl_unlock();
     }
-    grid_reload(p, FALSE);
-    if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
-                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
-                       LISTBROWSER_Top, top,
-                       TAG_DONE);
+    zl_lock();
+    zl_rows(&p->ls, p->nrows, rows_height(wide));
+    zl_unlock();
+    pane_warm(p);
+    view_new(p, FALSE);
 }
 
 /* show only the names that match f ("" = all) */
@@ -174,158 +329,88 @@ void pane_set_filter(Pane *p, const char *f)
             SetGadgetAttrs((struct Gadget *)p->fstr, p->ctx->win, NULL,
                            STRINGA_TextVal, (ULONG)p->filter, TAG_DONE);
     }
-    pane_detach(p);
-    build_nodes(p);
+    build_rows(p);
     p->cursor = p->anchor = -1;
-    grid_reload(p, TRUE);
-    if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
-                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
-                       LISTBROWSER_Top, 0,
-                       LISTBROWSER_Selected, -1,
-                       TAG_DONE);
+    view_new(p, TRUE);
     gui_update_status();
 }
 
-static struct Node *node_at(Pane *p, LONG idx)
+ZEntry *pane_row(Pane *p, LONG idx)
 {
-    struct Node *n;
-    LONG i = 0;
-    if (idx < 0)
-        return NULL;
-    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++)
-        if (i == idx)
-            return n;
-    return NULL;
-}
-
-static LONG node_count(Pane *p)
-{
-    struct Node *n;
-    LONG i = 0;
-    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ)
-        i++;
-    return i;
-}
-
-static BOOL node_selected(struct Node *n)
-{
-    ULONG s = 0;
-    GetListBrowserNodeAttrs(n, LBNA_Selected, (ULONG)&s, TAG_DONE);
-    return s != 0;
-}
-
-static ZEntry *node_entry(struct Node *n)
-{
-    ZEntry *e = NULL;
-    if (n)
-        GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
-    return e;
+    return idx >= 0 && idx < p->nrows ? p->rows[idx] : NULL;
 }
 
 /* the keyboard cursor; follows the last clicked row */
 ZEntry *pane_cursor(Pane *p)
 {
-    return node_entry(node_at(p, p->cursor));
+    return pane_row(p, p->cursor);
 }
 
 /* is row idx selected? */
 BOOL pane_row_selected(Pane *p, LONG idx)
 {
-    struct Node *n = node_at(p, idx);
-    return n && node_selected(n);
+    ZEntry *e = pane_row(p, idx);
+    return e && e->sel;
+}
+
+/* the row at a window position, or -1 */
+LONG pane_hit(Pane *p, WORD x, WORD y)
+{
+    LONG i = p->grid ? grid_hit(p, x, y) : p->lb ? zl_hit(&p->ls, x, y) : -1;
+    return i < 0 ? -1 : i;
 }
 
 ULONG pane_selected_count(Pane *p)
 {
-    struct Node *n;
     ULONG c = 0;
-    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ)
-        if (node_selected(n))
-            c++;
+    LONG i;
+    for (i = 0; i < p->nrows; i++)
+        c += p->rows[i]->sel != 0;
     return c;
 }
 
 /* the selected entries, in list order */
 ULONG pane_selected_entries(Pane *p, ZEntry **v, ULONG max)
 {
-    struct Node *n;
     ULONG c = 0;
-    for (n = p->lbnodes.lh_Head; n->ln_Succ && c < max; n = n->ln_Succ)
-        if (node_selected(n) && (v[c] = node_entry(n)))
-            c++;
+    LONG i;
+    for (i = 0; i < p->nrows && c < max; i++)
+        if (p->rows[i]->sel)
+            v[c++] = p->rows[i];
     return c;
-}
-
-/* called after a mouse click in the listbrowser */
-void pane_clicked(Pane *p, BOOL shift)
-{
-    LONG sel = -1;
-    GetAttr(LISTBROWSER_Selected, p->lb, (ULONG *)&sel);
-    if (sel >= 0) {
-        p->cursor = sel;
-        if (!shift)
-            p->anchor = sel;
-    }
 }
 
 /* ------------------------------------------------------------------ */
 /* selection helpers                                                   */
 
-/* re-show the list with the top row chosen so that 'idx' is visible */
+/* show the selection as it is now, and row idx (-1: any) */
 static void show_row(Pane *p, LONG idx)
 {
-    LONG top = 0, vis = 0, total = node_count(p);
-
-    if (p->grid) {
+    if (p->grid)
         grid_show(p, idx);
-        return;
-    }
-    if (!p->lb)
-        return;
-    GetAttr(LISTBROWSER_Top, p->lb, (ULONG *)&top);
-    GetAttr(LISTBROWSER_VPropVisible, p->lb, (ULONG *)&vis);
-    if (vis <= 0)
-        vis = 1;
-    if (idx >= 0) {
-        if (idx < top)
-            top = idx;
-        else if (idx >= top + vis)
-            top = idx - vis + 1;
-    }
-    if (top > total - vis) top = total - vis;
-    if (top < 0) top = 0;
-    SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
-                   LISTBROWSER_Labels, (ULONG)&p->lbnodes,
-                   LISTBROWSER_Top, top,
-                   TAG_DONE);
+    else
+        zl_show(&p->ls, idx);
 }
 
 void pane_select_all(Pane *p, BOOL on)
 {
-    struct Node *n;
-    pane_detach(p);
-    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ)
-        SetListBrowserNodeAttrs(n, LBNA_Selected, on, TAG_DONE);
+    LONG i;
+    for (i = 0; i < p->nrows; i++)
+        p->rows[i]->sel = on;
     show_row(p, -1);
 }
 
 /* select rows [a..b] (any order) and nothing else; the cursor goes to 'cur' */
 static void select_range(Pane *p, LONG a, LONG b, LONG cur)
 {
-    struct Node *n;
-    LONG i = 0;
-    if (a > b) { LONG t = a; a = b; b = t; }
-    pane_detach(p);
-    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++)
-        SetListBrowserNodeAttrs(n, LBNA_Selected, i >= a && i <= b, TAG_DONE);
+    ls_select(&p->ls, a, b, TRUE);
     p->cursor = cur;
     show_row(p, cur);
 }
 
 void pane_select_only(Pane *p, LONG idx)
 {
-    if (idx < 0 || idx >= node_count(p))
+    if (idx < 0 || idx >= p->nrows)
         return;
     p->anchor = idx;
     select_range(p, idx, idx, idx);
@@ -333,20 +418,17 @@ void pane_select_only(Pane *p, LONG idx)
 
 static void select_name(Pane *p, const char *name)
 {
-    struct Node *n;
-    LONG i = 0;
-    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++) {
-        ZEntry *e = node_entry(n);
-        if (e && !Stricmp(e->name, name)) {
+    LONG i;
+    for (i = 0; i < p->nrows; i++)
+        if (!Stricmp(p->rows[i]->name, name)) {
             pane_select_only(p, i);
             return;
         }
-    }
 }
 
 void pane_move_cursor(Pane *p, LONG delta, BOOL extend)
 {
-    LONG idx, cnt = node_count(p);
+    LONG idx, cnt = p->nrows;
 
     if (!cnt || (!p->lb && !p->grid))
         return;
@@ -373,9 +455,9 @@ void pane_grid_click(Pane *p)
     LONG idx = grid_last_click(p, &qual, &dbl);
     if (grid_dragging(p)) {
         /* dragging an icon that was not selected takes it alone */
-        if (idx >= 0 && idx < node_count(p) && !node_selected(node_at(p, idx))) {
+        if (idx >= 0 && idx < p->nrows && !p->rows[idx]->sel) {
             if (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT | IEQUALIFIER_CONTROL)) {
-                SetListBrowserNodeAttrs(node_at(p, idx), LBNA_Selected, TRUE, TAG_DONE);
+                p->rows[idx]->sel = TRUE;
                 p->cursor = idx;
                 grid_redraw(p);
             } else
@@ -383,7 +465,7 @@ void pane_grid_click(Pane *p)
         }
         return;
     }
-    if (idx < 0 || idx >= node_count(p)) {
+    if (idx < 0 || idx >= p->nrows) {
         if (!(qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)))
             pane_select_all(p, FALSE);
         return;
@@ -396,8 +478,7 @@ void pane_grid_click(Pane *p)
             p->anchor = p->cursor >= 0 ? p->cursor : idx;
         select_range(p, p->anchor, idx, idx);
     } else if (qual & (IEQUALIFIER_CONTROL | IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)) {
-        struct Node *n = node_at(p, idx);
-        SetListBrowserNodeAttrs(n, LBNA_Selected, !node_selected(n), TAG_DONE);
+        p->rows[idx]->sel = !p->rows[idx]->sel;
         p->cursor = p->anchor = idx;
         grid_redraw(p);
     } else
@@ -407,15 +488,12 @@ void pane_grid_click(Pane *p)
 /* jump to the first entry whose name starts with prefix */
 void pane_typeahead(Pane *p, const char *prefix)
 {
-    struct Node *n;
-    LONG i = 0, len = strlen(prefix);
-    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++) {
-        ZEntry *e = node_entry(n);
-        if (e && !Strnicmp(e->name, prefix, len)) {
+    LONG i, len = strlen(prefix);
+    for (i = 0; i < p->nrows; i++)
+        if (!Strnicmp(p->rows[i]->name, prefix, len)) {
             pane_select_only(p, i);
             return;
         }
-    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -460,21 +538,17 @@ static void read_volume(Pane *p)
 
 void pane_status(Pane *p, char *buf, ULONG len)
 {
-    struct Node *n;
+    LONG i;
     ULONG nsel = 0, selsize = 0, nshown = 0, ndirs = 0, nfiles = 0, total = 0;
     char a[24], b[24];
 
-    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ) {
-        ZEntry *e = NULL;
-        ULONG sel = 0;
-        GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, LBNA_Selected, (ULONG)&sel, TAG_DONE);
+    for (i = 0; i < p->nrows; i++) {
+        ZEntry *e = p->rows[i];
         nshown++;
-        if (e) {
-            if (e->dtype > 0) ndirs++; else { nfiles++; total = total + e->size < total ? ~0UL : total + e->size; }
-        }
-        if (sel) {
+        if (e->dtype > 0) ndirs++; else { nfiles++; total = total + e->size < total ? ~0UL : total + e->size; }
+        if (e->sel) {
             nsel++;
-            if (e) selsize = selsize + e->size < selsize ? ~0UL : selsize + e->size;
+            selsize = selsize + e->size < selsize ? ~0UL : selsize + e->size;
         }
     }
     if (p->lst.error) {
@@ -590,14 +664,12 @@ static BOOL canonical(const char *in, char *out, ULONG len, BOOL *isdir)
 
 static void apply_listing(Pane *p, ZListing *nl)
 {
-    pane_detach(p);
-    free_nodes(p);
+    rows_none(p);
     listing_free(&p->lst);
     p->lst = *nl;
     listing_sort(&p->lst, p->sortby, p->sortrev);
-    build_nodes(p);
-    p->sniffpos = p->typepos = 0;
-    p->typetime = zmillis();
+    build_rows(p);
+    p->sniffpos = 0;
     p->cursor = p->anchor = -1;
     p->gen++;
 }
@@ -714,13 +786,7 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
     if (addhist)
         hist_push(p, p->path);
     read_volume(p);
-    grid_reload(p, TRUE);
-    if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
-                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
-                       LISTBROWSER_Top, 0,
-                       LISTBROWSER_Selected, -1,
-                       TAG_DONE);
+    view_new(p, TRUE);
     p->dirty = FALSE;
     gui_busy(FALSE);
     gui_update_location();
@@ -799,13 +865,7 @@ static BOOL go_virtual(Pane *p, int kind, BOOL addhist, const char *path)
     if (addhist)
         hist_push(p, p->path);
     read_volume(p);
-    grid_reload(p, TRUE);
-    if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
-                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
-                       LISTBROWSER_Top, 0,
-                       LISTBROWSER_Selected, -1,
-                       TAG_DONE);
+    view_new(p, TRUE);
     p->dirty = FALSE;
     gui_busy(FALSE);
     gui_update_location();
@@ -940,13 +1000,7 @@ static BOOL pane_go_local(Pane *p, const char *path, BOOL addhist)
     if (addhist)
         hist_push(p, p->path);
     read_volume(p);
-    grid_reload(p, TRUE);
-    if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
-                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
-                       LISTBROWSER_Top, 0,
-                       LISTBROWSER_Selected, -1,
-                       TAG_DONE);
+    view_new(p, TRUE);
     memset(&p->ddate, 0, sizeof(p->ddate));
     pane_notify_start(p);
     p->dirty = FALSE;
@@ -1019,9 +1073,9 @@ static void keep_thumbs(ZListing *old, ZListing *nl)
 void pane_refresh(Pane *p, BOOL keepsel)
 {
     ZListing nl;
-    struct Node *n;
     char **sel = NULL;
-    ULONG nsel = 0, i, top = 0;
+    ULONG nsel = 0, i;
+    LONG top = p->ls.top, left = p->ls.left, k2;
     char curname[ZNAME_MAX] = "";
     ZEntry *cur;
     ULONG t0 = zmillis();
@@ -1048,20 +1102,16 @@ void pane_refresh(Pane *p, BOOL keepsel)
     }
 
     if (keepsel) {
-        if (p->lb)
-            GetAttr(LISTBROWSER_Top, p->lb, &top);
         if ((cur = pane_cursor(p)))
             xstrlcpy(curname, cur->name, sizeof(curname));
         nsel = pane_selected_count(p);
         if (nsel && (sel = AllocVec(nsel * sizeof(char *), MEMF_ANY | MEMF_CLEAR))) {
             i = 0;
-            for (n = p->lbnodes.lh_Head; n->ln_Succ && i < nsel; n = n->ln_Succ)
-                if (node_selected(n)) {
-                    ZEntry *e = NULL;
-                    GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
-                    if (e && (sel[i] = AllocVec(strlen(e->name) + 1, MEMF_ANY)))
-                        strcpy(sel[i++], e->name);
-                }
+            for (k2 = 0; k2 < p->nrows && i < nsel; k2++) {
+                ZEntry *e = p->rows[k2];
+                if (e->sel && (sel[i] = AllocVec(strlen(e->name) + 1, MEMF_ANY)))
+                    strcpy(sel[i++], e->name);
+            }
             nsel = i;
         } else
             nsel = 0;
@@ -1077,12 +1127,12 @@ void pane_refresh(Pane *p, BOOL keepsel)
         ULONG at = 0, k;
         for (i = 0; i < p->lst.count; i++) {
             ZEntry *e = p->lst.ent[i];
-            if (!e->lbnode)
+            if (!e->shown)
                 continue;
             for (k = 0; k < nsel; k++) {
                 char *s = sel[at];
                 if (s[0] == e->name[0] && !strcmp(s, e->name)) {
-                    SetListBrowserNodeAttrs(e->lbnode, LBNA_Selected, TRUE, TAG_DONE);
+                    e->sel = TRUE;
                     at = (at + 1) % nsel;
                     break;
                 }
@@ -1097,18 +1147,12 @@ void pane_refresh(Pane *p, BOOL keepsel)
 
     read_volume(p);
     if (curname[0]) {
-        LONG i2 = 0;
-        for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i2++) {
-            ZEntry *e = node_entry(n);
-            if (e && !strcmp(e->name, curname)) { p->cursor = p->anchor = i2; break; }
-        }
+        for (k2 = 0; k2 < p->nrows; k2++)
+            if (!strcmp(p->rows[k2]->name, curname)) { p->cursor = p->anchor = k2; break; }
     }
-    grid_reload(p, FALSE);
-    if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
-                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
-                       LISTBROWSER_Top, top,
-                       TAG_DONE);
+    p->ls.top = top;
+    p->ls.left = left;
+    view_new(p, FALSE);
     p->dirty = FALSE;
     gui_update_status();
     p->read_at = zticks;
@@ -1221,36 +1265,23 @@ BOOL pane_reveal(Pane *p, const char *full)
 
 void pane_set_sort(Pane *p, int by)
 {
+    ZEntry *cur = pane_cursor(p);
+    LONG i;
     if (p->sortby == by)
         p->sortrev = !p->sortrev;
     else {
         p->sortby = by;
         p->sortrev = FALSE;
     }
-    pane_detach(p);
     listing_sort(&p->lst, p->sortby, p->sortrev);
-    p->sniffpos = p->typepos = 0;       /* another order: look for unknown ones from the top */
-    {
-        /* reorder the existing nodes to match, keeping their selection */
-        ULONG i;
-        struct List tmp;
-        NewList(&tmp);
-        for (i = 0; i < p->lst.count; i++) {
-            struct Node *n = p->lst.ent[i]->lbnode;
-            if (n) {
-                Remove(n);
-                AddTail(&tmp, n);
-            }
+    p->sniffpos = 0;                    /* another order: look for unknown ones from the top */
+    build_rows(p);
+    for (i = 0; cur && i < p->nrows; i++)       /* the cursor stays on its file */
+        if (p->rows[i] == cur) {
+            p->cursor = p->anchor = i;
+            break;
         }
-        while (!IsListEmpty(&tmp))
-            AddTail(&p->lbnodes, RemHead(&tmp));
-    }
-    grid_reload(p, FALSE);
-    if (p->lb)
-        SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
-                       LISTBROWSER_Labels, (ULONG)&p->lbnodes,
-                       LISTBROWSER_SortColumn, p->sortby + 1,
-                       TAG_DONE);
+    view_new(p, FALSE);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1464,18 +1495,16 @@ void pane_open_wb(Pane *p)
 
 void pane_open_selected(Pane *p)
 {
-    struct Node *n;
+    LONG k;
     ZEntry *files[16];
     int nf = 0, i;
     ULONG gen;
     ZEntry *dir = NULL, *cur = pane_cursor(p);
 
-    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ) {
-        ZEntry *e = NULL;
-        if (!node_selected(n))
+    for (k = 0; k < p->nrows; k++) {
+        ZEntry *e = p->rows[k];
+        if (!e->sel)
             continue;
-        GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&e, TAG_DONE);
-        if (!e) continue;
         if (e->dtype > 0) { if (!dir) dir = e; }
         else if (nf < 16) files[nf++] = e;
     }
@@ -1517,51 +1546,21 @@ void pane_idle(Pane *p)
             /* virtual view: sniff in the entry's own folder */
             char d[ZPATH_MAX];
             xstrlcpy(d, e->target, sizeof(d));
-            if (!path_parent(d) || !sniff_kind(e, d) || e->kind == KIND_FILE || !e->lbnode)
+            if (!path_parent(d) || !sniff_kind(e, d) || e->kind == KIND_FILE || !e->shown)
                 continue;
             changed[nchanged++] = e;
-        } else if (sniff_kind(e, p->path) && e->kind != KIND_FILE && e->lbnode)
+        } else if (sniff_kind(e, p->path) && e->kind != KIND_FILE && e->shown)
             changed[nchanged++] = e;
     }
-    {
-        ULONG i;
-        for (i = 0; i < nchanged; i++)
-            changed[i]->retyped = TRUE;
-    }
+    if (!nchanged)
+        return;
+    pane_warm(p);
     if (p->grid) {
         ULONG i;
         for (i = 0; i < nchanged; i++)
             grid_redraw_entry(p, changed[i]);
     }
-    /* the Type column, also while the icon view shows: a switch to the
-     * list view uses these nodes. The list is drawn whole, so not at
-     * every tick: when all are known, or each second */
-    if (p->typepos < p->sniffpos &&
-        (p->sniffpos >= p->lst.count || zmillis() - p->typetime > 1000)) {
-        ULONG top = 0, i = p->typepos;
-        BOOL off = FALSE;
-        for (; i < p->sniffpos && i < p->lst.count; i++) {
-            ZEntry *e = p->lst.ent[i];
-            if (!e->retyped)
-                continue;
-            e->retyped = FALSE;
-            if (!e->lbnode)
-                continue;
-            if (p->lb && !off) {
-                GetAttr(LISTBROWSER_Top, p->lb, &top);
-                pane_detach(p);
-                off = TRUE;
-            }
-            SetListBrowserNodeAttrs(e->lbnode, LBNA_Column, 3,
-                                    LBNCA_Text, (ULONG)kind_name(e->kind), TAG_DONE);
-        }
-        p->typepos = p->sniffpos;
-        if (off)
-            SetGadgetAttrs((struct Gadget *)p->lb, p->ctx->win, NULL,
-                           LISTBROWSER_Labels, (ULONG)&p->lbnodes,
-                           LISTBROWSER_Top, top, TAG_DONE);
-        p->typetime = zmillis();
-    }
+    zl_sync(&p->ls, FALSE);
 }
 
 /* ------------------------------------------------------------------ */

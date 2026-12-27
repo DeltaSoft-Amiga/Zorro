@@ -200,6 +200,10 @@ PROTO(M_SMB, smb, ZSmb)
 /* The windows of Zorro.tools */
 static BOOL tools(char *err, ULONG len)
 {
+    if (!lb_need()) {
+        xstrlcpy(err, "gadgets/listbrowser.gadget 44 is missing.", len);
+        return FALSE;
+    }
     if (!load(M_TOOLS, err, len))
         return FALSE;
     CALL(M_TOOLS, ZX_ENTER, void (*)(void))();

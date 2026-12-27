@@ -20,8 +20,6 @@
 #include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/utility.h>
-#include <proto/listbrowser.h>
-#include <gadgets/listbrowser.h>
 #include <proto/icon.h>
 #include <workbench/workbench.h>
 #include <stdarg.h>
@@ -68,17 +66,11 @@ ULONG clip_count(void)
 /* collect the full paths of the selected entries (or the cursor entry) */
 static char **collect_selected(Pane *p, ULONG *count)
 {
-    struct Node *n;
-    ULONG c = 0, i = 0;
+    ULONG c = pane_selected_count(p), i = 0;
+    LONG k;
     char **v;
-    ZEntry *cur;
+    ZEntry *cur = pane_cursor(p);
 
-    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ) {
-        ULONG s = 0;
-        GetListBrowserNodeAttrs(n, LBNA_Selected, (ULONG)&s, TAG_DONE);
-        if (s) c++;
-    }
-    cur = pane_cursor(p);
     if (!c && !cur) {
         *count = 0;
         return NULL;
@@ -86,13 +78,9 @@ static char **collect_selected(Pane *p, ULONG *count)
     if (!(v = AllocVec((c ? c : 1) * sizeof(char *), MEMF_ANY | MEMF_CLEAR)))
         return NULL;
     if (c) {
-        for (n = p->lbnodes.lh_Head; n->ln_Succ && i < c; n = n->ln_Succ) {
-            ULONG s = 0;
-            ZEntry *e = NULL;
-            GetListBrowserNodeAttrs(n, LBNA_Selected, (ULONG)&s, LBNA_UserData, (ULONG)&e, TAG_DONE);
-            if (s && e && (v[i] = AllocVec(ZPATH_MAX, MEMF_ANY)))
-                pane_entry_path(p, e, v[i++], ZPATH_MAX);
-        }
+        for (k = 0; k < p->nrows && i < c; k++)
+            if (p->rows[k]->sel && (v[i] = AllocVec(ZPATH_MAX, MEMF_ANY)))
+                pane_entry_path(p, p->rows[k], v[i++], ZPATH_MAX);
     } else if ((v[0] = AllocVec(ZPATH_MAX, MEMF_ANY)))
         pane_entry_path(p, cur, v[i++], ZPATH_MAX);
     *count = i;

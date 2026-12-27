@@ -4,7 +4,7 @@
  * Icons are stored as horizontal colour runs (see tools/mkicons.py) and
  * drawn with pens obtained once per screen, so they look right on RTG and
  * on native chipset screens alike. Used by:
- *   - the listbrowser icon column (render hook)
+ *   - the lists (flist.c)
  *   - toolbar buttons and the sidebar (BOOPSI image class "zicon")
  */
 #include <exec/memory.h>
@@ -13,13 +13,11 @@
 #include <intuition/imageclass.h>
 #include <intuition/classes.h>
 #include <intuition/classusr.h>
-#include <gadgets/listbrowser.h>
 #include <utility/hooks.h>
 #include <proto/exec.h>
 #include <proto/graphics.h>
 #include <proto/intuition.h>
 #include <proto/utility.h>
-#include <proto/listbrowser.h>
 #include <proto/icon.h>
 #include <workbench/icon.h>
 #include <workbench/workbench.h>
@@ -34,7 +32,6 @@ static LONG ipen[ZI_PALETTE];
 static BOOL igot[ZI_PALETTE];
 static struct ColorMap *icm;
 static BOOL ipens_ok;
-static struct Hook lb_hook;
 static Class *zicon_class;
 
 #define ZIA_Icon (TAG_USER + 0x5A0001)
@@ -127,7 +124,7 @@ void icon_draw_off(struct RastPort *rp, int icon, WORD x, WORD y)
 }
 
 /* ------------------------------------------------------------------ */
-/* listbrowser render hook: column 0 of every row                      */
+/* the theme's small icons                                             */
 
 /* the theme name of one of Zorro's own small icons */
 const char *zi_theme_key(int zi)
@@ -174,64 +171,6 @@ BOOL theme_draw16(struct RastPort *rp, const char *key, WORD x, WORD y)
                   ICONDRAWA_DrawInfo, (ULONG)zdri,
                   TAG_DONE);
     return TRUE;
-}
-
-static ULONG lb_render(struct Hook *h, struct Node *node, struct LBDrawMsg *msg)
-{
-    ZEntry *e = NULL;
-    struct Rectangle *b;
-    WORD x, y;
-
-    if (msg->lbdm_MethodID != LB_DRAW)
-        return LBCB_UNKNOWN;
-    b = &msg->lbdm_Bounds;
-    GetListBrowserNodeAttrs(node, LBNA_UserData, (ULONG)&e, TAG_DONE);
-    x = b->MinX + ((b->MaxX - b->MinX + 1) - 16) / 2;
-    y = b->MinY + ((b->MaxY - b->MinY + 1) - ZICONH) / 2;
-    SetDrMd(msg->lbdm_RastPort, JAM1);
-    if (ztheme[0] && e) {
-        const char *key = e->kind == KIND_VOLUME && e->target ? theme_volume_known(e->target)
-                                                              : theme_kind_key(e->kind);
-        if (theme_draw16(msg->lbdm_RastPort, key, x, y))
-            return LBCB_OK;
-    }
-    icon_draw(msg->lbdm_RastPort, e ? kind_icon(e->kind) : ZI_FILE, x, y);
-    return LBCB_OK;
-}
-
-/* the name's column, when the system's font cannot write the name */
-static ULONG name_render(struct Hook *h, struct Node *node, struct LBDrawMsg *msg)
-{
-    struct RastPort *rp = msg->lbdm_RastPort;
-    struct Rectangle *b = &msg->lbdm_Bounds;
-    ZEntry *e = NULL;
-    LONG fit;
-    BOOL sel = msg->lbdm_State == LBR_SELECTED;
-
-    if (msg->lbdm_MethodID != LB_DRAW)
-        return LBCB_UNKNOWN;
-    GetListBrowserNodeAttrs(node, LBNA_UserData, (ULONG)&e, TAG_DONE);
-    if (!e || !e->name)
-        return LBCB_OK;
-    SetAPen(rp, zdri ? zdri->dri_Pens[sel ? FILLTEXTPEN : TEXTPEN] : 1);
-    SetDrMd(rp, JAM1);
-    fit = ut_fit(rp, e->name, strlen(e->name), b->MaxX - b->MinX + 1);
-    Move(rp, b->MinX, b->MinY + (b->MaxY - b->MinY + 1 - rp->TxHeight) / 2 + rp->TxBaseline);
-    ut_text(rp, e->name, fit);
-    return LBCB_OK;
-}
-
-struct Hook *name_hook(void)
-{
-    static struct Hook nh;
-    nh.h_Entry = lb_hook.h_Entry;
-    nh.h_SubEntry = (ULONG (*)())name_render;
-    return &nh;
-}
-
-struct Hook *icon_hook(void)
-{
-    return &lb_hook;
 }
 
 /* ------------------------------------------------------------------ */
@@ -332,9 +271,6 @@ BOOL icons_init(struct Screen *s)
             ipen[i] = 1;
     }
     ipens_ok = TRUE;
-
-    lb_hook.h_Entry = (APTR)HookEntry;
-    lb_hook.h_SubEntry = (APTR)lb_render;
 
     if ((zicon_class = MakeClass(NULL, IMAGECLASS, NULL, sizeof(struct ZIconData), 0))) {
         zicon_class->cl_Dispatcher.h_Entry = (APTR)HookEntry;

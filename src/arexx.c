@@ -241,11 +241,7 @@ RXF(rx_select)
 RXF(rx_count)
 {
     Pane *p = arg_pane((ULONG *)ac->ac_ArgList[0]);
-    struct Node *n;
-    ULONG c = 0;
-    for (n = p->lbnodes.lh_Head; n->ln_Succ; n = n->ln_Succ)
-        c++;
-    snprintf(rxresult, sizeof(rxresult), "%u", c);
+    snprintf(rxresult, sizeof(rxresult), "%lu", (unsigned long)p->nrows);
     ac->ac_Result = rxresult;
 }
 

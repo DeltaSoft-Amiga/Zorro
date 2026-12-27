@@ -5,15 +5,11 @@
 #include <dos/dos.h>
 #include <dos/dosextens.h>
 #include <graphics/text.h>
-#include <gadgets/listbrowser.h>
-#include <reaction/reaction_macros.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
-#include <proto/listbrowser.h>
 #include <proto/utility.h>
-#include <utility/hooks.h>
 #include <clib/alib_protos.h>
 #include <string.h>
 #include <stdio.h>
@@ -36,56 +32,94 @@ struct Place {
 
 /* each window has its own list */
 struct PlState {
-    struct Place places[MAX_PLACES];
+    struct Place *places;
     LONG nplaces;
-    struct List pnodes;
+    LONG sel;                   /* the row shown as selected, -1: none */
+    ZList l;
 };
 #define PS ((struct PlState *)zcur->pl)
-static struct Hook phook;
 
-static struct ColumnInfo pcols[] = {
-    { 22, (STRPTR)"", CIF_FIXED },
-    { 100, (STRPTR)"", CIF_WEIGHTED },
-    { -1, (STRPTR)~0, -1 }
+/* the list that is being made: the one shown is only changed at its end */
+static struct Place *made;
+static LONG nmade;
+
+/* ------------------------------------------------------------------ */
+/* what flist.c asks for                                               */
+
+static struct Place *at(ZList *l, LONG i) { return &((struct PlState *)l->owner)->places[i]; }
+
+static LONG pl_height(ZList *l, LONG i)
+{
+    struct Place *pl = at(l, i);
+    LONG h = l->fh ? l->fh : 8;
+    if (ut_wide(pl->label, strlen(pl->label)))
+        h = UT_LINE(h);
+    /* section headers are text only, the others have an icon */
+    return (pl->icon >= 0 && h < ZICONH ? ZICONH : h) + PL_SPACE;
+}
+
+static BOOL pl_selected(ZList *l, LONG i) { return ((struct PlState *)l->owner)->sel == i; }
+static void pl_select(ZList *l, LONG a, LONG b, BOOL only) { ((struct PlState *)l->owner)->sel = b; }
+static void pl_deselect(ZList *l, LONG i) { ((struct PlState *)l->owner)->sel = -1; }
+static BOOL pl_fixed(ZList *l, LONG i) { return !at(l, i)->path[0]; }
+
+static void pl_look(ZList *l, LONG i, ZLook *k)
+{
+    struct Place *pl = at(l, i);
+    const UBYTE *s;
+    ULONG h = 5381;
+    for (s = (const UBYTE *)pl->label; *s; s++) h = h * 33 + *s;
+    k->a = h;
+    k->b = ((ULONG)(UWORD)pl->icon << 8) | (pl_selected(l, i) ? 2 : 0) | 1;
+}
+
+static const char *pl_key(struct Place *pl)
+{
+    LONG n = strlen(pl->path);
+    if ((pl->icon == ZI_DRIVE || pl->icon == ZI_FLOPPY || pl->icon == ZI_RAM) && n && pl->path[n - 1] == ':')
+        return theme_volume_known(pl->path);
+    if (!strcmp(pl->path, VIRT_DESKTOP_PATH))
+        return "user-desktop";
+    return zi_theme_key(pl->icon);
+}
+
+static void pl_cell(ZList *l, struct RastPort *rp, LONG i, WORD col, WORD x, WORD y, WORD w, WORD h, BOOL sel)
+{
+    struct Place *pl = at(l, i);
+    if (!col) {
+        WORD iy = y + (h - ZICONH) / 2;
+        if (pl->icon >= 0 && (!ztheme[0] || !theme_draw16(rp, pl_key(pl), x + 2, iy)))
+            icon_draw(rp, pl->icon, x + 2, iy);
+        return;
+    }
+    if (pl->icon < 0 && !sel && zdri)
+        SetAPen(rp, zdri->dri_Pens[HIGHLIGHTTEXTPEN]);
+    y += (h - l->fh) / 2 + rp->Font->tf_Baseline;
+    if (ut_wide(pl->label, strlen(pl->label))) {
+        Move(rp, x + 2, y);
+        ut_text(rp, pl->label, ut_fit(rp, pl->label, strlen(pl->label), w - 4));
+    } else
+        zl_text(rp, pl->label, x, y, w + 2, FALSE);
+}
+
+static const struct ZListOps pl_ops = {
+    NULL, NULL, pl_height, pl_selected, pl_select, pl_deselect, pl_fixed, pl_look, pl_cell
 };
 
-static ULONG place_render(struct Hook *h, struct Node *node, struct LBDrawMsg *msg)
-{
-    struct Place *pl = NULL;
-    struct Rectangle *b = &msg->lbdm_Bounds;
-    if (msg->lbdm_MethodID != LB_DRAW)
-        return LBCB_UNKNOWN;
-    GetListBrowserNodeAttrs(node, LBNA_UserData, (ULONG)&pl, TAG_DONE);
-    if (pl && pl->icon >= 0) {
-        WORD x = b->MinX + ((b->MaxX - b->MinX + 1) - 16) / 2;
-        WORD y = b->MinY + ((b->MaxY - b->MinY + 1) - ZICONH) / 2;
-        const char *key = zi_theme_key(pl->icon);
-        LONG l = strlen(pl->path);
-        SetDrMd(msg->lbdm_RastPort, JAM1);
-        if (ztheme[0]) {
-            if ((pl->icon == ZI_DRIVE || pl->icon == ZI_FLOPPY || pl->icon == ZI_RAM) &&
-                l && pl->path[l - 1] == ':')
-                key = theme_volume_known(pl->path);
-            else if (!strcmp(pl->path, VIRT_DESKTOP_PATH))
-                key = "user-desktop";
-        }
-        if (!theme_draw16(msg->lbdm_RastPort, key, x, y))
-            icon_draw(msg->lbdm_RastPort, pl->icon, x, y);
-    }
-    return LBCB_OK;
-}
+/* ------------------------------------------------------------------ */
 
 static void add_place(const char *label, const char *path, WORD icon)
 {
     struct Place *pl;
-    if (PS->nplaces >= MAX_PLACES)
+    if (nmade >= MAX_PLACES)
         return;
-    pl = &PS->places[PS->nplaces++];
+    pl = &made[nmade++];
+    memset(pl, 0, sizeof(*pl));
     xstrlcpy(pl->label, label, sizeof(pl->label));
     xstrlcpy(pl->path, path, sizeof(pl->path));
     pl->icon = icon;
     if (icon == ZI_DRIVE || icon == ZI_FLOPPY || icon == ZI_RAM)
-        theme_volume_key(pl->path);     /* looked up now, for place_render */
+        theme_volume_key(pl->path);     /* looked up now, for the drawing */
 }
 
 static BOOL exists(const char *path)
@@ -107,7 +141,7 @@ static void collect(void)
     int nv = 0, i;
     BPTR fh;
 
-    PS->nplaces = 0;
+    nmade = 0;
     add_place("Places", "", -1);
     add_place("System", "SYS:", ZI_HOME);
     add_place("Desktop", VIRT_DESKTOP_PATH, ZI_FOLDER);
@@ -169,90 +203,88 @@ static void collect(void)
     }
 }
 
-/* a name that the system's font cannot write */
-static ULONG name_draw(struct Hook *h, struct Node *node, struct LBDrawMsg *msg)
+/* what is needed before a row can be drawn: letters and icons */
+static void warm(struct Place *v, LONG n)
 {
-    struct RastPort *rp = msg->lbdm_RastPort;
-    struct Rectangle *b = &msg->lbdm_Bounds;
-    struct Place *pl = NULL;
-    (void)h;
-    if (msg->lbdm_MethodID != LB_DRAW)
-        return LBCB_UNKNOWN;
-    GetListBrowserNodeAttrs(node, LBNA_UserData, (ULONG)&pl, TAG_DONE);
-    if (!pl)
-        return LBCB_OK;
-    SetAPen(rp, zdri ? zdri->dri_Pens[msg->lbdm_State == LBR_SELECTED ? FILLTEXTPEN : TEXTPEN] : 1);
-    SetDrMd(rp, JAM1);
-    Move(rp, b->MinX, b->MinY + (b->MaxY - b->MinY + 1 - rp->TxHeight) / 2 + rp->TxBaseline);
-    ut_text(rp, pl->label, ut_fit(rp, pl->label, strlen(pl->label), b->MaxX - b->MinX + 1));
-    return LBCB_OK;
+    LONG i;
+    for (i = 0; i < n; i++) {
+        if (ut_wide(v[i].label, strlen(v[i].label)))
+            ut_prepare(zdri && zdri->dri_Font ? zdri->dri_Font : zscr->RastPort.Font, v[i].label, strlen(v[i].label));
+        if (v[i].icon >= 0 && ztheme[0] && !zcompact)
+            theme_icon16(pl_key(&v[i]));
+    }
 }
-static struct Hook nhook = { { NULL, NULL }, (ULONG (*)())HookEntry, (ULONG (*)())name_draw, NULL };
 
+/* read the places again; the list changes only if they are others */
 static void build(void)
 {
-    struct Node *n;
-    LONG i;
-
-    while ((n = RemHead(&PS->pnodes)))
-        FreeListBrowserNode(n);
-    for (i = 0; i < PS->nplaces; i++) {
-        struct Place *pl = &PS->places[i];
-        BOOL wide = ut_wide(pl->label, strlen(pl->label));
-        if (wide)
-            ut_prepare(zdri && zdri->dri_Font ? zdri->dri_Font : zscr->RastPort.Font, pl->label, strlen(pl->label));
-        if (pl->icon < 0)
-            n = AllocListBrowserNode(2,
-                    LBNA_UserData, (ULONG)pl,
-                    LBNA_Flags, pl->path[0] ? 0 : LBFLG_READONLY,
-                    LBNA_Column, 0, LBNCA_Text, (ULONG)"",
-                    LBNA_Column, 1, LBNCA_Text, (ULONG)pl->label,
-                                    LBNCA_FGPen, zdri ? zdri->dri_Pens[HIGHLIGHTTEXTPEN] : 2,
-                    TAG_DONE);
-        else
-            n = AllocListBrowserNode(2,
-                    LBNA_UserData, (ULONG)pl,
-                    LBNA_Column, 0, LBNCA_RenderHook, (ULONG)&phook,
-                                    LBNCA_HookHeight, ZICONH,
-                    LBNA_Column, 1, wide ? LBNCA_RenderHook : LBNCA_Text, wide ? (ULONG)&nhook : (ULONG)pl->label,
-                                    wide ? LBNCA_HookHeight : TAG_IGNORE, ZICONH,
-                    TAG_DONE);
-        if (n)
-            AddTail(&PS->pnodes, n);
+    struct PlState *ps = PS;
+    struct Place *old = ps->places, *v;
+    LONG i, fh = zdri && zdri->dri_Font ? zdri->dri_Font->tf_YSize : zscr->RastPort.TxHeight, h = UT_LINE(fh);
+    if (!(made = AllocVec(MAX_PLACES * sizeof(*made), MEMF_ANY)))
+        return;
+    collect();
+    if (nmade == ps->nplaces && !memcmp(made, old, nmade * sizeof(*made))) {
+        FreeVec(made);
+        made = NULL;
+        return;
     }
+    if ((v = AllocVec(nmade * sizeof(*v), MEMF_ANY))) {        /* only as big as it must be */
+        memcpy(v, made, nmade * sizeof(*v));
+        FreeVec(made);
+    } else
+        v = made;
+    made = NULL;
+    warm(v, nmade);
+    for (i = 0; i < nmade && !ut_wide(v[i].label, strlen(v[i].label)); i++)
+        ;
+    if (i == nmade)
+        h = fh;
+    zl_lock();
+    ps->places = v;
+    ps->nplaces = nmade;
+    ps->sel = -1;
+    zl_rows(&ps->l, nmade, (h > ZICONH ? h : ZICONH) + PL_SPACE);
+    zl_unlock();
+    if (old)
+        FreeVec(old);
 }
 
 Object *places_create(void)
 {
+    ZList *l;
     if (!zcur->pl && !(zcur->pl = AllocVec(sizeof(struct PlState), MEMF_ANY | MEMF_CLEAR)))
         return NULL;
-    NewList(&PS->pnodes);
-    phook.h_Entry = (APTR)HookEntry;
-    phook.h_SubEntry = (APTR)place_render;
-    collect();
-    DBG("places %d", PS->nplaces);
+    l = &PS->l;
+    l->owner = PS;
+    l->ctx = zcur;
+    l->op = &pl_ops;
+    l->ncols = 2;
+    l->sortcol = -1;
+    l->defw[0] = 22;
+    l->fh = zdri && zdri->dri_Font ? zdri->dri_Font->tf_YSize : zscr->RastPort.TxHeight;
+    l->minh = l->fh + PL_SPACE;
+    PS->sel = -1;
     build();
-    return zplaces = ListBrowserObject,
-        GA_ID, 100,                     /* GID_PLACES, see gui.c */
-        GA_RelVerify, TRUE,
-        LISTBROWSER_ColumnInfo, (ULONG)pcols,
-        LISTBROWSER_Labels, (ULONG)&PS->pnodes,
-        LISTBROWSER_ShowSelected, TRUE,
-        LISTBROWSER_AutoWheel, TRUE,
-        LISTBROWSER_Spacing, PL_SPACE,
-    End;
+    DBG("places %d", PS->nplaces);
+    return zplaces = zl_create(l, 100);         /* GID_PLACES, see gui.c */
 }
 
 static void refresh_one(void)
 {
     if (!zplaces || !zcur->pl)
         return;
-    SetGadgetAttrs((struct Gadget *)zplaces, zwin, NULL, LISTBROWSER_Labels, ~0UL, TAG_DONE);
-    collect();
     build();
-    SetGadgetAttrs((struct Gadget *)zplaces, zwin, NULL,
-                   LISTBROWSER_Labels, (ULONG)&PS->pnodes,
-                   LISTBROWSER_Selected, -1, TAG_DONE);
+    zl_sync(&PS->l, FALSE);
+}
+
+/* another icon theme */
+void places_sync(void)
+{
+    if (!zplaces || !zcur->pl)
+        return;
+    warm(PS->places, PS->nplaces);
+    zl_sync(&PS->l, TRUE);
 }
 
 /* all windows */
@@ -266,30 +298,35 @@ void places_refresh(void)
     zcur = cur;
 }
 
+static struct Place *place_at(ZWinCtx *c, LONG index)
+{
+    struct PlState *ps = (struct PlState *)c->pl;
+    return ps && index >= 0 && index < ps->nplaces ? &ps->places[index] : NULL;
+}
+
 BOOL places_path(LONG index, char *buf, ULONG len)
 {
-    struct Node *n;
-    LONG i = 0;
-    for (n = PS->pnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++)
-        if (i == index) {
-            struct Place *pl = NULL;
-            GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&pl, TAG_DONE);
-            if (!pl || !pl->path[0])
-                return FALSE;
-            xstrlcpy(buf, pl->path, len);
-            return TRUE;
-        }
-    return FALSE;
+    struct Place *pl = place_at(zcur, index);
+    if (!pl || !pl->path[0])
+        return FALSE;
+    xstrlcpy(buf, pl->path, len);
+    return TRUE;
+}
+
+/* the row that was clicked, or -1 */
+LONG places_event(void)
+{
+    return PS && PS->l.ev_ord == PS->l.ord ? PS->l.ev_row : -1;
 }
 
 /* the current window's list */
 void places_free(void)
 {
-    struct Node *n;
     if (!zcur->pl)
         return;
-    while ((n = RemHead(&PS->pnodes)))
-        FreeListBrowserNode(n);
+    zl_free(&PS->l);
+    if (PS->places)
+        FreeVec(PS->places);
     FreeVec(zcur->pl);
     zcur->pl = NULL;
 }
@@ -320,50 +357,9 @@ ULONG places_volhash(void)
  * -2 for the list's empty space below the last row */
 LONG places_hit(ZWinCtx *c, WORD x, WORD y)
 {
-    struct Gadget *g;
-    struct Window *w;
-    struct PlState *ps = (struct PlState *)c->pl;
-    struct Node *n;
-    LONG top = 0, row = 0, fh, yy;
-    if (!c || !c->places || !ps || !(w = c->win))
+    if (!c || !c->places || !c->pl || !c->win)
         return -1;
-    g = (struct Gadget *)c->places;
-    if (x < g->LeftEdge || x >= g->LeftEdge + g->Width - 18 ||
-        y < g->TopEdge + 2 || y >= g->TopEdge + g->Height - 2)
-        return -1;
-    fh = w->RPort->Font ? w->RPort->Font->tf_YSize : 8;
-    GetAttr(LISTBROWSER_Top, (Object *)g, (ULONG *)&top);
-    /* rows differ: section headers are text only, the others have a
-     * 16 pixel icon (ZICONH); spacing PL_SPACE */
-    yy = g->TopEdge + 2;
-    for (n = ps->pnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, row++) {
-        struct Place *pl = NULL;
-        LONG h;
-        if (row < top)
-            continue;
-        GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&pl, TAG_DONE);
-        h = (pl && pl->icon < 0 ? fh : (fh > ZICONH ? fh : ZICONH)) + PL_SPACE;
-        if (y < yy + h)
-            return row;
-        yy += h;
-    }
-    return -2;
-}
-
-static struct Place *place_at(ZWinCtx *c, LONG index)
-{
-    struct Node *n;
-    struct PlState *ps = (struct PlState *)c->pl;
-    LONG i = 0;
-    if (!ps || index < 0)
-        return NULL;
-    for (n = ps->pnodes.lh_Head; n->ln_Succ; n = n->ln_Succ, i++)
-        if (i == index) {
-            struct Place *pl = NULL;
-            GetListBrowserNodeAttrs(n, LBNA_UserData, (ULONG)&pl, TAG_DONE);
-            return pl;
-        }
-    return NULL;
+    return zl_hit(&((struct PlState *)c->pl)->l, x, y);
 }
 
 /* what row index of window c is: PLK_xxx; path (may be "") and label */
@@ -525,10 +521,8 @@ LONG places_bookmark_pos(const char *path, LONG *count)
 /* select row index of the current window (-1: none), e.g. while dragging */
 void places_highlight(LONG index)
 {
-    LONG cur = -1;
-    if (!zplaces || !zwin)
+    if (!zplaces || !zwin || PS->sel == index)
         return;
-    GetAttr(LISTBROWSER_Selected, zplaces, (ULONG *)&cur);
-    if (cur != index)
-        SetGadgetAttrs((struct Gadget *)zplaces, zwin, NULL, LISTBROWSER_Selected, index, TAG_DONE);
+    PS->sel = index;
+    zl_sync(&PS->l, FALSE);
 }
