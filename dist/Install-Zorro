@@ -1,4 +1,4 @@
-; $VER: Install-Zorro 1.75 (27.12.2026)
+; $VER: Install-Zorro 1.76 (27.12.2026)
 ; Installer script for Zorro, a file manager for AmigaOS 3.2+
 
 (set @app-name "Zorro")
@@ -6,7 +6,7 @@
 (if (< (/ (getversion "intuition.library" (resident)) 65536) 47)
     (abort "Zorro needs AmigaOS 3.2 or newer.\n\nOn CaffeineOS, use Install-on-CaffeineOS."))
 
-(welcome "Welcome to the installation of Zorro 1.75, a modern file manager and desktop for AmigaOS 3.2.")
+(welcome "Welcome to the installation of Zorro 1.76, a modern file manager and desktop for AmigaOS 3.2.")
 
 (set #dest
     (askdir
@@ -148,11 +148,15 @@
             (source "Extras/Fonts")
             (dest "FONTS:Unicode")
             (all))
+        ; seven had names in 1.75 that an ordinary Amiga disk cuts at 30 characters,
+        ; without their .ttf: nobody found them. They have shorter ones now
+        (foreach "FONTS:Unicode" "#?-NotoSans(Armenian|Georgian|Devanagari|Gujarati|Gurmukhi|Malayalam|Ethiopic)-#?"
+            (delete (tackon "FONTS:Unicode" @each-name) (optional "force")))
         (if (and (exists "Extras/Fonts-Asian" (noreq))
                  (not (exists "FONTS:Unicode/90-DroidSansFallbackFull.ttf" (noreq))))
             (if (askbool
                     (prompt "Install the letters of Chinese, Japanese\nand Korean too?\n\nFor file names and web pages (Tachyon).\nThey take 6 MB.")
-                    (help "All other alphabets (Greek, Cyrillic, Hebrew, Arabic, Thai, the Indian ones and more) are always installed and take 4 MB. Zorro and Tachyon show every name and page with the letters it is written in; there is no language to choose.\n\nThe fonts are in FONTS:Unicode. They need memory only when a name or page uses them; the Asian ones about 6 MB then.")
+                    (help "All other alphabets (Greek, Cyrillic, Hebrew, Arabic, Thai, the Indian ones and more), emoji and signs are always installed and take 6 MB. Zorro and Tachyon show every name and page with the letters it is written in; there is no language to choose.\n\nThe fonts are in FONTS:Unicode. They need memory only when a name or page uses them; the Asian ones about 6 MB then.")
                     (choices "Yes" "No")
                     (default 0))
                 (copyfiles

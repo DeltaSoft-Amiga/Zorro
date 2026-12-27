@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.75 (27.12.2026)
+@$VER: Zorro.guide 1.76 (28.12.2026)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.75@{ub}
+                    @{b}Zorro 1.76@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -558,13 +558,13 @@ It needs:
   - MUI 3.8 or 5 (muidev.de); it is not in the package
   - a TCP/IP stack, and AmiSSL 5 for https
 
-The installer asks if you want it. Later, or on CaffeineOS: copy the drawer Extras/Tachyon to SYS:Internet, and C/zweb to C:. For another browser, put its full path in ENVARC:Zorro/Browser. Tachyon looks for new versions of itself at github.com/DeltaSoft-Amiga/tachyon-zorro: a green icon in its toolbar installs them, and the program before stays as Tachyon.old. ZorroUpdate brings only Zorro.
+The installer asks if you want it. Later, or on CaffeineOS: tick it in @{"ZorroUpdate" link ZorroUpdate}, which also keeps it up to date (without the Internet: copy the drawer Extras/Tachyon to SYS:Internet, and C/zweb to C:). For another browser, put its full path in ENVARC:Zorro/Browser. The program before an update stays next to it as Tachyon.old.
 @endnode
 
 @node Alphabets "Other alphabets"
 @{b}Other alphabets@{ub}
 
-Names of files in UTF-8, as other computers and the net write them, are shown with their own letters: Greek, Cyrillic, Hebrew, Arabic, Thai, Hindi, Chinese, Japanese, Korean and more. There is no language to choose. The letters come from the TrueType fonts in FONTS:Unicode, which the installer puts there (Chinese, Japanese and Korean if you say so); for one more alphabet copy its .ttf file there. Names in the Amiga's own letters are shown as always.
+Names of files in UTF-8, as other computers and the net write them, are shown with their own letters: Greek, Cyrillic, Hebrew, Arabic, Thai, Hindi, Chinese, Japanese, Korean and more, and emoji and other signs in black and white. There is no language to choose. The letters come from the TrueType fonts in FONTS:Unicode, which the installer or @{"ZorroUpdate" link ZorroUpdate} puts there (Chinese, Japanese and Korean if you say so); for one more alphabet copy its .ttf file there. Names in the Amiga's own letters are shown as always.
 
 @{b}Typing@{ub}: Rename and New Folder take what your keyboard writes. With a Greek, Cyrillic, central European or Turkish keymap (known by its name) the name is stored in UTF-8, and the line below the field shows how it will look. Other programs, like Workbench, show such names with strange letters: AmigaOS itself has no UTF-8. The filter finds the names with the keyboard's letters.
 
@@ -572,32 +572,42 @@ Titles of windows and messages are written by the system: there the names are in
 @endnode
 
 @node ZorroUpdate "ZorroUpdate"
-@{b}ZorroUpdate: new versions of Zorro@{ub}
+@{b}ZorroUpdate: new versions and parts@{ub}
 
-ZorroUpdate looks on GitHub for a newer Zorro, shows what is new in it, and installs it. Open it from Zorro (Project > Check for New Version..., the same in the menu of the desktop) or with its own icon. It must be in the drawer of Zorro.
+ZorroUpdate looks on GitHub for a newer Zorro and for its parts: Tachyon, the web browser, and the letters of other alphabets. It shows what there is, what you have and what is new, and installs what you tick. Open it from Zorro (Project > Check for New Version..., the same in the menu of the desktop) or with its own icon. It must be in the drawer of Zorro.
 
-  Check Now      asks for the latest version. Nothing is asked before
+  Check Now      asks for the latest versions. Nothing is asked before
                  that, unless you switch on the weekly look
-  Update...      fetches the package and installs it, after your yes
+  The list       Zorro and the parts. New versions of what you have are
+                 ticked, parts that you do not have are not: tick the ones
+                 you want. Click a line to read what it is
+  Install...     fetches what is ticked and installs it, after your yes
   From File...   installs a package (Zorro-....lha) that you have
                  already, without the Internet
-  Go Back...     brings back the version that was there before the last
+  Go Back...     brings back the Zorro that was there before the last
                  update
-  Look for a new version every week   when Zorro starts; you hear of it
-                 only when there is one. It is off until you want it
+  Look for new versions every week   when Zorro starts; you hear of it
+                 only when there is something new. It is off until you
+                 want it
 
 @{b}What it needs@{ub}
-AmiSSL 5 and a connection to the Internet, and the right date in the Amiga: with a wrong one the certificate of the server looks invalid. The package is unpacked by ZorroUpdate itself, so LhA is not needed. A 68020 at 14 MHz needs about three minutes for all of it, most of them for the encrypted connection.
+AmiSSL 5 and a connection to the Internet, and the right date in the Amiga: with a wrong one the certificate of the server looks invalid. The packages are unpacked by ZorroUpdate itself, so LhA is not needed. A 68020 at 14 MHz needs about three minutes for a new Zorro, most of them for the encrypted connection. Tachyon can only be ticked on an Amiga with MUI and an FPU.
 
 @{b}What it changes@{ub}
-Only the files of Zorro: Zorro, Zorro.sftp, Zorro.smb, ZorroMeter, ZorroNet, ZorroTheme, ZorroUpdate, the manual, and the shell commands where they are installed. Settings, bookmarks, themes and icons stay as they are. Zorro and ZorroMeter are closed for the change and started again after it; not while files are being copied.
+Zorro: only Zorro, Zorro.sftp, Zorro.smb, ZorroMeter, ZorroNet, ZorroTheme, ZorroUpdate, the manual, and the shell commands where they are installed. Settings, bookmarks, themes and icons stay as they are. Zorro and ZorroMeter are closed for the change and started again after it; not while files are being copied. The old files go to the drawer Zorro-old, next to Zorro.
+Tachyon: its drawer, where it is; for a new one you are asked where. The old program stays as Tachyon.old, and its settings and bookmarks stay.
+The letters: the drawer FONTS:Unicode.
 
-The package must have the size and the checksum (SHA-256) that GitHub gives for it, and every file is read back from the disk before an old one is touched. The old files go to the drawer Zorro-old, next to Zorro. If the Amiga goes off in the middle of the change, start ZorroUpdate again: it finishes it first.
+@{b}Is it really from us?@{ub}
+The list of versions is signed (Ed25519) with a key that is not on GitHub, and has the size and the checksum (SHA-256) of each package. ZorroUpdate takes nothing that does not agree with it, and no list older than the last one it saw. Every file is read back from the disk before an old one is touched. If the Amiga goes off in the middle of the change, start ZorroUpdate again: it finishes it first.
 
 @{b}From a Shell@{ub}
-  ZorroUpdate CHECK          says if there is a newer version
-  ZorroUpdate UPDATE         and installs it, without asking
-  ZorroUpdate FILE name.lha  installs a package
+  ZorroUpdate CHECK          says what there is and what you have
+  ZorroUpdate UPDATE         installs a newer Zorro, without asking
+  ZorroUpdate PART name      installs a part or its newer version: the
+                             names are in what CHECK says
+  ZorroUpdate PART tachyon TO drawer   a new Tachyon, in that drawer
+  ZorroUpdate FILE name.lha  installs a package of Zorro
   ZorroUpdate RESTORE        goes back to the version before
 @endnode
 
@@ -615,6 +625,18 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 
 @node History "History"
 @{b}History@{ub}
+
+1.76 (28.12.2026)
+  - ZorroUpdate has a list now: besides Zorro also Tachyon and the letters of
+    other alphabets, to tick what you want. What it takes from the net is
+    signed by Zorro's makers
+  - Emoji, symbols and five more alphabets: Oriya, Thaana, Cherokee, Inuktitut
+    and Yi
+  - Seven alphabets (Armenian, Georgian, Devanagari, Gujarati, Gurmukhi,
+    Malayalam, Ethiopic) were not found on ordinary Amiga disks, which keep 30
+    characters of a file's name: their fonts have shorter names
+  - Tachyon 0.14.3.2: GitHub opens and no longer closes it, CNN looks right,
+    heavy pages are ready up to 40 % sooner and freeze it much less, emoji
 
 1.75 (27.12.2026)
   - File names in every alphabet (UTF-8): Greek, Cyrillic, Hebrew, Arabic,

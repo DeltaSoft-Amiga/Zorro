@@ -1,14 +1,19 @@
 /*
  * ZorroUpdate - new versions of Zorro from its releases on GitHub
  *
- * Asks api.github.com for the latest release over HTTPS (AmiSSL), fetches
- * the small package, compares its size and SHA-256 with what GitHub says,
- * and puts the programs in the place of the old ones. Runs from the Zorro
- * menus, its icon, or a Shell:
+ * Reads the catalogue (catalogue.h) from Zorro's repository on GitHub over
+ * HTTPS (AmiSSL): the versions of Zorro and of its parts - Tachyon, the fonts -
+ * with the size and SHA-256 of each package. It is signed with a key that is
+ * not on GitHub (keys.h has its public half), so that nobody who gets into
+ * the account there can hand out something else. Fetches what is ticked and
+ * puts it in the place of the old. Runs from the Zorro menus, its icon, or a
+ * Shell:
  *
  *   CHECK      only say whether there is a new version (RC 5: there is)
  *   UPDATE     install it
  *   FILE name  install a package that is here already
+ *   PART id    install a part, or bring it up to date (CHECK shows them)
+ *   TO drawer  with PART tachyon: where its drawer goes when it is new
  *   RESTORE    the programs of before the last update
  *   AUTO       check if a week has passed; a window only if there is news
  *
@@ -17,8 +22,11 @@
  * the old ones are copied to Zorro-old. Then the list of the names goes to
  * Zorro-old/swap, and each .new takes its place. Should the Amiga stop in
  * the middle, the next start of ZorroUpdate finds the list and goes on.
+ * The parts go the same way (install_part), but of them only the old Tachyon
+ * is kept, as Tachyon.old in its drawer.
  */
 #include <exec/memory.h>
+#include <exec/execbase.h>
 #include <dos/dos.h>
 #include <dos/dostags.h>
 #include <dos/dosextens.h>
@@ -68,10 +76,12 @@
 
 #include "../zcmd/zcmd.h"
 #include "unlha.h"
-#include "release.h"
+#include "catalogue.h"
+#include "keys.h"
+#include "../webpaths.h"
 
-#define VERSION "1.0"
-static const char ver[] __attribute__((used)) = "$VER: ZorroUpdate " VERSION " (24.12.2026)";
+#define VERSION "1.1"
+static const char ver[] __attribute__((used)) = "$VER: ZorroUpdate " VERSION " (27.12.2026)";
 
 extern void __stkinit(void);        /* a stack of our own, as in ZorroNet */
 void *__stkinit_ref = __stkinit;
@@ -79,15 +89,16 @@ unsigned long __stack = 65536;      /* OpenSSL's certificates need it */
 
 struct Library *SocketBase, *AmiSSLMasterBase, *AmiSSLBase, *AmiSSLExtBase;
 
-#ifndef API_HOST
-#define API_HOST "api.github.com"
+#define RAW_HOST "raw.githubusercontent.com"
+#ifndef CATALOGUE_URL
+#define CATALOGUE_URL "https://" RAW_HOST "/DeltaSoft-Amiga/Zorro/master/update/catalogue"
 #endif
-#define API_URL  "https://" API_HOST "/repos/DeltaSoft-Amiga/Zorro/releases/latest"
 #define OLDDIR   "PROGDIR:Zorro-old"
 #define JOURNAL  OLDDIR "/swap"
 #define PACKAGE  "PROGDIR:ZorroUpdate.lha"
 #define PREFS    "ENVARC:Zorro/Update.prefs"
-#define MAXFILES 40
+#define FONTDIR  "FONTS:Unicode"
+#define MAXFILES 120
 
 #ifdef TRACE            /* where the time goes: make EXTRA=-DTRACE ZorroUpdate */
 static void tr(const char *what)
@@ -106,15 +117,28 @@ static void tr(const char *what)
 static char err[240];               /* why the last thing did not work */
 static BOOL cancel;
 static char have[16] = "";          /* the version installed */
-static Release rel;
+static Catalogue cat;
+static char *cat_text;              /* cat points into it */
+static ULONG serial;                /* of the newest catalogue seen: an older one is not taken */
+
+/* what can be had, as the window shows it: Zorro first (part NULL), then the parts */
+enum { NOT_HERE, OLDER, UP_TO_DATE, OTHERS };       /* OTHERS: a Tachyon that is not ours; it is left alone */
+static struct Item {
+    const CatPart *part;
+    int state;
+    BOOL can, tick;
+    char here[24], size[12];
+} item[CAT_PARTS + 1];
+static int nitems;
+static char seen[200];              /* the ids of the parts that were shown once: ",tachyon,fonts," */
 
 /* ------------------------------------------------------------------ */
 /* the window                                                          */
 
-enum { G_HAVE = 1, G_LATEST, G_NOTES, G_GAUGE, G_STATUS, G_AUTO, G_CHECK, G_UPDATE, G_FILE, G_RESTORE, G_CLOSE, G_MAX };
+enum { G_HAVE = 1, G_LATEST, G_PARTS, G_NOTES, G_GAUGE, G_STATUS, G_AUTO, G_CHECK, G_UPDATE, G_FILE, G_RESTORE, G_CLOSE, G_MAX };
 static Object *win, *gad[G_MAX];
 static struct Window *w;
-static struct List notes;
+static struct List notes, parts;
 static struct MsgPort *myport;
 static ULONG winsig;
 static BOOL working, quit;
@@ -190,6 +214,7 @@ static BOOL there(const char *path)
 }
 
 /* the version in "$VER: <name> 1.52 (...)" */
+static char ver_rest[24];           /* and what follows its number: "-beta-zorro" */
 static BOOL file_version(const char *path, const char *name, char *out, int len)
 {
     char want[48], *buf;
@@ -201,20 +226,21 @@ static BOOL file_version(const char *path, const char *name, char *out, int len)
         return FALSE;
     snprintf(want, sizeof(want), "$VER: %s ", name);
     wl = strlen(want);
-    if ((buf = AllocVec(16384 + 64, MEMF_ANY))) {
+    if ((buf = AllocVec(16384 + 160, MEMF_ANY))) {
         while (!ok && (n = Read(fh, buf + keep, 16384)) > 0) {
             n += keep;
-            for (i = 0; i < n - wl - 16; i++)
+            for (i = 0; i < n - wl - 40; i++)
                 if (buf[i] == '$' && !memcmp(buf + i, want, wl)) {
                     int o = 0;
                     char *p = buf + i + wl;
                     while (o < len - 1 && ((*p >= '0' && *p <= '9') || *p == '.'))
                         out[o++] = *p++;
                     out[o] = 0;
+                    snprintf(ver_rest, sizeof(ver_rest), "%.20s", p);
                     ok = o > 0;
                     break;
                 }
-            keep = n < wl + 16 ? n : wl + 16;
+            keep = n < wl + 40 ? n : wl + 40;
             memmove(buf, buf + n - keep, keep);
         }
         FreeVec(buf);
@@ -282,17 +308,25 @@ static BOOL copy_file(const char *from, const char *to)
 /* ------------------------------------------------------------------ */
 /* installing                                                          */
 
-static struct { char target[64]; char old[40]; } files[MAXFILES];
+/* old: its name in Zorro-old. A file of a part has "@" there, or "@!" when the
+ * one it replaces stays next to it as <name>.old */
+static struct { char target[160]; char old[40]; } files[MAXFILES];
 static int nfiles;
 
+/* where the new file waits. Those of the parts have short names: an ordinary
+ * Amiga disk keeps only 30 characters */
 static void new_name(int i, char *b, int len)
 {
-    snprintf(b, len, "%s.new", files[i].target);
+    if (files[i].old[0] == '@') {
+        int n = (char *)FilePart((STRPTR)files[i].target) - files[i].target;
+        snprintf(b, len, "%.*sz%03d.new", n, files[i].target, i);
+    } else
+        snprintf(b, len, "%s.new", files[i].target);
 }
 
 static void drop_new(void)
 {
-    char b[80];
+    char b[180];
     int i;
     for (i = 0; i < nfiles; i++) {
         new_name(i, b, sizeof(b));
@@ -303,13 +337,20 @@ static void drop_new(void)
 /* the .new files of the list take their places; can be done again */
 static BOOL do_swap(void)
 {
-    char n[80];
+    char n[180];
     int i;
     BOOL ok = TRUE;
     for (i = 0; i < nfiles; i++) {
         new_name(i, n, sizeof(n));
         if (!there(n))
             continue;                   /* done before */
+        if (!strcmp(files[i].old, "@!") && there(files[i].target)) {
+            char k[180];
+            snprintf(k, sizeof(k), "%s.old", files[i].target);
+            SetProtection((STRPTR)k, 0);
+            DeleteFile((STRPTR)k);
+            Rename((STRPTR)files[i].target, (STRPTR)k);
+        }
         SetProtection((STRPTR)files[i].target, 0);
         DeleteFile((STRPTR)files[i].target);
         if (!Rename((STRPTR)n, (STRPTR)files[i].target)) {
@@ -320,6 +361,8 @@ static BOOL do_swap(void)
     }
     if (ok) {
         flush_disk("PROGDIR:");
+        if (nfiles)
+            flush_disk(files[nfiles - 1].target);
         DeleteFile((STRPTR)JOURNAL);
         flush_disk("PROGDIR:");
     }
@@ -329,7 +372,7 @@ static BOOL do_swap(void)
 /* an update that was cut short is finished: 1 = there was one, 0 = none */
 static int resume(void)
 {
-    char line[120];
+    char line[180];
     BPTR fh = Open((STRPTR)JOURNAL, MODE_OLDFILE);
     BOOL whole = FALSE;
     if (!fh)
@@ -341,8 +384,14 @@ static int resume(void)
             whole = TRUE;
             break;
         }
-        if (nfiles < MAXFILES && (!strncmp(line, "PROGDIR:", 8) || !strncmp(line, "C:", 2)))
+        if (nfiles < MAXFILES && line[0] == '@') {
+            BOOL keep = line[1] == '!';
+            strcpy(files[nfiles].old, keep ? "@!" : "@");
+            snprintf(files[nfiles++].target, sizeof(files[0].target), "%s", line + 1 + keep);
+        } else if (nfiles < MAXFILES && (!strncmp(line, "PROGDIR:", 8) || !strncmp(line, "C:", 2))) {
+            files[nfiles].old[0] = 0;
             snprintf(files[nfiles++].target, sizeof(files[0].target), "%s", line);
+        }
     }
     Close(fh);
     if (!whole) {                       /* the list itself was cut: nothing has moved yet */
@@ -453,11 +502,36 @@ static BOOL in_use(void)
     return FALSE;
 }
 
+/* the list of what goes where: from here on the change can be finished */
+static BOOL write_journal(void)
+{
+    char b[180];
+    BPTR fh;
+    int i;
+    BOOL ok = FALSE;
+    if ((fh = CreateDir((STRPTR)OLDDIR)))
+        UnLock(fh);
+    if ((fh = Open((STRPTR)JOURNAL, MODE_NEWFILE))) {
+        ok = TRUE;
+        for (i = 0; i < nfiles; i++) {
+            snprintf(b, sizeof(b), "%s%s\n", files[i].old[0] == '@' ? files[i].old : "", files[i].target);
+            ok = ok && FPuts(fh, (STRPTR)b) == 0;
+        }
+        ok = ok && FPuts(fh, (STRPTR)"end\n") == 0;
+        ok = Close(fh) && ok;
+    }
+    if (!ok) {
+        DeleteFile((STRPTR)JOURNAL);
+        snprintf(err, sizeof(err), "The disk of Zorro cannot be written.");
+    }
+    return ok;
+}
+
 /* every target has its .new: keep the old ones, then swap.
  * keep: FALSE when it is the old ones that come back */
 static BOOL finish_install(BOOL keep)
 {
-    char b[80], p[80];
+    char p[80];
     BPTR fh;
     int i;
     BOOL ok = TRUE;
@@ -485,22 +559,8 @@ static BOOL finish_install(BOOL keep)
     }
     if (ok)
         ok = stop_them();
-    if (ok) {
-        if ((fh = Open((STRPTR)JOURNAL, MODE_NEWFILE))) {
-            ok = TRUE;
-            for (i = 0; i < nfiles; i++) {
-                snprintf(b, sizeof(b), "%s\n", files[i].target);
-                ok = ok && FPuts(fh, (STRPTR)b) == 0;
-            }
-            ok = ok && FPuts(fh, (STRPTR)"end\n") == 0;
-            ok = Close(fh) && ok;
-        } else
-            ok = FALSE;
-        if (!ok) {
-            DeleteFile((STRPTR)JOURNAL);
-            snprintf(err, sizeof(err), "The disk of Zorro cannot be written.");
-        }
-    }
+    if (ok)
+        ok = write_journal();
     if (!ok) {
         drop_new();
         start_them();
@@ -584,16 +644,62 @@ static BOOL pick(const char *name, BOOL cmds, char *target, char *old)
     return TRUE;
 }
 
+/* the entries at at[] become the new files, each read back */
+static BOOL unpack_files(Arc *a, const long *at)
+{
+    LhaEntry e;
+    char b[180];
+    int i;
+    BOOL ok = TRUE;
+    for (i = 0; ok && i < nfiles; i++) {
+        OutF o;
+        const char *x;
+        new_name(i, b, sizeof(b));
+        o.bad = FALSE;
+        if (lha_entry(arc_read, a, at[i], &e) != 1 || !(o.fh = Open((STRPTR)b, MODE_NEWFILE))) {
+            snprintf(err, sizeof(err), "%s cannot be written.", b);
+            ok = FALSE;
+            break;
+        }
+        x = lha_unpack(arc_read, a, &e, out_write, &o);
+        if (!Close(o.fh))
+            o.bad = TRUE;
+        if (cancel)
+            snprintf(err, sizeof(err), "Stopped. Nothing was changed.");
+        else if (o.bad)
+            snprintf(err, sizeof(err), "%s could not be written. Is the disk full?", b);
+        else if (x)
+            snprintf(err, sizeof(err), "%s: %s.", e.name, x);
+        else {
+            /* read it back */
+            UBYTE *t = AllocVec(32768, MEMF_ANY);
+            unsigned short c = 0;
+            LONG n = -1;
+            BPTR fh = t ? Open((STRPTR)b, MODE_OLDFILE) : 0;
+            if (fh) {
+                while ((n = Read(fh, t, 32768)) > 0)
+                    c = lha_crc(c, t, n);
+                Close(fh);
+            }
+            if (t) FreeVec(t);
+            if (n == 0 && c == e.crc)
+                continue;
+            snprintf(err, sizeof(err), "%s was not written right.", b);
+        }
+        ok = FALSE;
+    }
+    return ok;
+}
+
 static BOOL install_package(const char *path, char *newver)
 {
     Arc a;
     LhaEntry e;
     long pos = 0;
-    int r, i;
+    int r;
     ULONG need = 0;
     BOOL cmds = there("C:zopen") || there("C:zdel") || there("C:zsel"), prog = FALSE, ok = TRUE;
     static long at[MAXFILES];
-    char b[80];
 
     newver[0] = 0;
     if (!(a.fh = Open((STRPTR)path, MODE_OLDFILE))) {
@@ -623,43 +729,7 @@ static BOOL install_package(const char *path, char *newver)
     }
     if (ok && in_use())                 /* now, and not after the unpacking */
         ok = FALSE;
-    for (i = 0; ok && i < nfiles; i++) {
-        OutF o;
-        const char *x;
-        new_name(i, b, sizeof(b));
-        o.bad = FALSE;
-        if (lha_entry(arc_read, &a, at[i], &e) != 1 || !(o.fh = Open((STRPTR)b, MODE_NEWFILE))) {
-            snprintf(err, sizeof(err), "%s cannot be written.", b);
-            ok = FALSE;
-            break;
-        }
-        x = lha_unpack(arc_read, &a, &e, out_write, &o);
-        if (!Close(o.fh))
-            o.bad = TRUE;
-        if (cancel)
-            snprintf(err, sizeof(err), "Stopped. Nothing was changed.");
-        else if (o.bad)
-            snprintf(err, sizeof(err), "%s could not be written. Is the disk full?", b);
-        else if (x)
-            snprintf(err, sizeof(err), "%s: %s.", e.name, x);
-        else {
-            /* read it back */
-            UBYTE *t = AllocVec(32768, MEMF_ANY);
-            unsigned short c = 0;
-            LONG n = -1;
-            BPTR fh = t ? Open((STRPTR)b, MODE_OLDFILE) : 0;
-            if (fh) {
-                while ((n = Read(fh, t, 32768)) > 0)
-                    c = lha_crc(c, t, n);
-                Close(fh);
-            }
-            if (t) FreeVec(t);
-            if (n == 0 && c == e.crc)
-                continue;
-            snprintf(err, sizeof(err), "%s was not written right.", b);
-        }
-        ok = FALSE;
-    }
+    ok = ok && unpack_files(&a, at);
     Close(a.fh);
     if (ok && !file_version("PROGDIR:Zorro.new", "Zorro", newver, 16)) {
         snprintf(err, sizeof(err), "This is no package of Zorro.");
@@ -825,7 +895,7 @@ static BOOL good_host(const char *h)
 {
     static const char tail[] = ".githubusercontent.com";
     size_t n = strlen(h), t = sizeof(tail) - 1;
-    return !strcmp(h, API_HOST) || !strcmp(h, "github.com") || (n > t && !strcmp(h + n - t, tail));
+    return !strcmp(h, "github.com") || (n > t && !strcmp(h + n - t, tail));
 }
 
 typedef struct { LONG s; SSL *ssl; BIO *out; } Conn;
@@ -1007,7 +1077,7 @@ static LONG get_part(const char *url0, char *mem, BPTR fh, ULONG size, LONG from
             goto fail;
         n = snprintf(req, sizeof(req), "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: ZorroUpdate/" VERSION
                      "\r\nAccept: %s\r\n%sConnection: close\r\n\r\n", p, host,
-                     mem ? "application/vnd.github+json" : "*/*", range);
+                     "*/*", range);
         {
             /* into memory: all of it, at once */
             if (SSL_write(c.ssl, req, n) != n) {
@@ -1116,6 +1186,36 @@ static LONG https_get(const char *url, char *mem, BPTR fh, ULONG size, char *sha
     EVP_MD_CTX *md = NULL;
     LONG n = -1, have_now = 0;
     int tries;
+#ifdef TEST_FILES       /* for tools/farm/parts.py: Work:net/<name> is what the net would give */
+    {
+        char t[160];
+        BPTR in;
+        snprintf(t, sizeof(t), "Work:net/%s", (char *)FilePart((STRPTR)url));
+        if ((in = Open((STRPTR)t, MODE_OLDFILE))) {
+            unsigned char d[EVP_MAX_MD_SIZE];
+            char *b = mem ? mem : AllocVec(32768, MEMF_ANY);
+            unsigned int i;
+            if (!net_open()) return -1;
+            md = EVP_MD_CTX_new();
+            EVP_DigestInit_ex(md, EVP_sha256(), NULL);
+            while ((n = Read(in, b, mem ? size - 1 : 32768)) > 0) {
+                have_now += n;
+                if (mem) { b[n] = 0; break; }
+                Write(fh, b, n);
+                EVP_DigestUpdate(md, b, n);
+                progress(have_now, size);
+                if (cancel) break;
+            }
+            Close(in);
+            EVP_DigestFinal_ex(md, d, &i);
+            for (i = 0; sha && i < 32; i++) snprintf(sha + i * 2, 3, "%02x", d[i]);
+            EVP_MD_CTX_free(md);
+            if (!mem) FreeVec(b);
+            if (cancel) { snprintf(err, sizeof(err), "Stopped."); return -1; }
+            return have_now;
+        }
+    }
+#endif
     if (!net_open())
         return -1;
     if (mem)
@@ -1150,43 +1250,179 @@ static LONG https_get(const char *url, char *mem, BPTR fh, ULONG size, char *sha
 
 static BOOL newer(void)
 {
-    return rel.version[0] && version_num(rel.version) > version_num(have);
+    return cat.program.version && version_num(cat.program.version) > version_num(have);
 }
 
-#define ANSWER 131072
+/* the bytes of the file, 0 if it is not there; its whole name must be there too: an ordinary Amiga disk cuts it at
+ * 30 characters, and a font without its ".ttf" is found by nobody */
+static ULONG file_size(const char *path)
+{
+    struct FileInfoBlock *fib = AllocDosObject(DOS_FIB, NULL);
+    BPTR l = Lock((STRPTR)path, SHARED_LOCK);
+    ULONG n = 0;
+    if (l && fib && Examine(l, fib) && fib->fib_DirEntryType < 0 &&
+        strlen((char *)fib->fib_FileName) == strlen((char *)FilePart((STRPTR)path)))
+        n = fib->fib_Size;
+    if (l) UnLock(l);
+    if (fib) FreeDosObject(DOS_FIB, fib);
+    return n;
+}
+
+/* the Tachyon that is here: its path, or FALSE. ver: its version; ours: it is one of Zorro's makers */
+static BOOL find_tachyon(char *path, int len, char *ver, int vlen, BOOL *ours)
+{
+    static const char *usual[] = { WEB_USUAL, NULL };
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR wp = me->pr_WindowPtr;
+    BOOL ok = FALSE;
+    int i;
+    LONG n;
+    me->pr_WindowPtr = (APTR)-1;        /* no "please insert volume" */
+    n = GetVar((STRPTR)"Zorro/Browser", (STRPTR)path, len, 0);
+    while (n > 0 && (path[n - 1] == '\n' || path[n - 1] == ' '))
+        path[--n] = 0;
+    if (n > 0 && !Stricmp(FilePart((STRPTR)path), (STRPTR)"Tachyon"))
+        ok = file_version(path, "Tachyon", ver, vlen);
+    for (i = 0; !ok && usual[i]; i++) {
+        snprintf(path, len, "%s", usual[i]);
+        ok = file_version(path, "Tachyon", ver, vlen);
+    }
+    me->pr_WindowPtr = wp;
+    *ours = ok && strstr(ver_rest, "-zorro") != NULL;
+    return ok;
+}
+
+/* what of the catalogue is here, and in which version */
+static void look_around(void)
+{
+    int i, k;
+    if (!cat.program.version) {
+        nitems = 0;
+        return;
+    }
+    for (i = 0; i <= cat.nparts; i++) {
+        struct Item *t = &item[i];
+        const CatPart *p = i ? &cat.part[i - 1] : NULL;
+        t->part = p;
+        t->can = TRUE;
+        t->here[0] = 0;
+        if (!p) {
+            snprintf(t->here, sizeof(t->here), "%s", have);
+            t->state = !have[0] ? NOT_HERE : newer() ? OLDER : UP_TO_DATE;
+        } else if (p->into == INTO_TACHYON) {
+            char path[256];
+            BOOL ours;
+            t->state = NOT_HERE;
+            if (find_tachyon(path, sizeof(path), t->here, sizeof(t->here), &ours))
+                t->state = !ours ? OTHERS : version_cmp(t->here, p->get.version) < 0 ? OLDER : UP_TO_DATE;
+        } else {
+            int n = 0;
+            for (k = p->file; k < p->file + p->nfiles; k++) {
+                char b[180];
+                snprintf(b, sizeof(b), FONTDIR "/%s", cat.files[k].name);
+                if (file_size(b) == cat.files[k].size) {
+                    n++;
+                    continue;
+                }
+                if (!cat.files[k].old)
+                    continue;
+                snprintf(b, sizeof(b), FONTDIR "/%s", cat.files[k].old);
+                if (file_size(b) == cat.files[k].size)
+                    n++;
+            }
+            t->state = !n ? NOT_HERE : n < p->nfiles ? OLDER : UP_TO_DATE;
+            strcpy(t->here, !n ? "" : n < p->nfiles ? "not all" : "installed");
+        }
+        if (p && (p->needs & NEEDS_LATER)) {
+            t->can = FALSE;
+            strcpy(t->size, "newer Zorro");
+        } else if (p && (p->needs & NEEDS_FPU) && !(SysBase->AttnFlags & (AFF_68881 | AFF_68882 | AFF_FPU40))) {
+            t->can = FALSE;
+            strcpy(t->size, "needs FPU");
+        } else if (p && (p->needs & NEEDS_MUI) && !there("LIBS:muimaster.library")) {
+            t->can = FALSE;
+            strcpy(t->size, "needs MUI");
+        } else
+            snprintf(t->size, sizeof(t->size), "%lu KB", ((p ? p->get.size : cat.program.size) + 1023) / 1024);
+        t->tick = t->can && t->state == OLDER;
+    }
+    nitems = cat.nparts + 1;
+}
+
+static BOOL was_seen(const char *id)
+{
+    char b[32];
+    snprintf(b, sizeof(b), ",%s,", id);
+    return strstr(seen, b) != NULL;
+}
+
+/* is there something to tell? After look_around() */
+static BOOL news(void)
+{
+    int i;
+    for (i = 0; i < nitems; i++)
+        if (item[i].can && (item[i].state == OLDER || (item[i].part && item[i].state == NOT_HERE && !was_seen(item[i].part->id))))
+            return TRUE;
+    return FALSE;
+}
+
+/* is it signed with one of our keys? */
+static BOOL signed_by_us(const char *text, LONG len, const unsigned char *sig)
+{
+    int i;
+    BOOL ok = FALSE;
+    for (i = 0; i < 2 && !ok; i++) {
+        EVP_PKEY *k = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, cat_keys[i], 32);
+        EVP_MD_CTX *m = EVP_MD_CTX_new();
+        ok = k && m && EVP_DigestVerifyInit(m, NULL, NULL, NULL, k) == 1 &&
+             EVP_DigestVerify(m, sig, 64, (const unsigned char *)text, len) == 1;
+        if (m) EVP_MD_CTX_free(m);
+        if (k) EVP_PKEY_free(k);
+    }
+    ERR_clear_error();
+    return ok;
+}
+
+#define ANSWER 65536
 static BOOL ask_github(void)
 {
     char *j = AllocVec(ANSWER, MEMF_ANY);
-    BOOL ok = FALSE;
+    unsigned char sig[64];
+    Catalogue c;
+    LONG n, at;
     if (!j) {
         snprintf(err, sizeof(err), "Not enough memory.");
         return FALSE;
     }
     status("Asking GitHub... (a 68020 needs a while for the secure connection)");
-    if (https_get(API_URL, j, 0, ANSWER, NULL) >= 0) {
-        Release r;
-        if (release_parse(j, &r)) {
-            free(rel.notes);
-            rel = r;
-            ok = TRUE;
-        } else
-            snprintf(err, sizeof(err), "GitHub's answer is not understood.");
+    if ((n = https_get(CATALOGUE_URL, j, 0, ANSWER, NULL)) >= 0) {
+        if ((at = cat_signature(j, n, sig)) < 0 || !signed_by_us(j, at, sig))
+            snprintf(err, sizeof(err), "The list of versions is not signed by Zorro's makers, so it is not used. "
+                     "If this stays so, look at Zorro's page on GitHub.");
+        else if (!cat_parse(j, at, &c))
+            snprintf(err, sizeof(err), "The list of versions is not understood. Fetch the newest Zorro from its page on GitHub.");
+        else if (c.serial < serial)
+            snprintf(err, sizeof(err), "GitHub gave an older list of versions than the last time, so it is not used. Try again later.");
+        else {
+            if (cat_text) FreeVec(cat_text);
+            cat_text = j;
+            cat = c;
+            serial = c.serial;
+            return TRUE;
+        }
     }
     FreeVec(j);
-    return ok;
+    return FALSE;
 }
 
-static BOOL fetch_and_install(char *newver)
+/* the package of f, as PACKAGE in Zorro's drawer; checked */
+static BOOL fetch(const CatFetch *f, const char *what)
 {
-    char sha[65] = "";
+    char sha[65] = "", t[120];
     BPTR fh;
     LONG n;
     BOOL ok;
-    if (!rel.sha256[0]) {
-        snprintf(err, sizeof(err), "GitHub gives no checksum for this package, so it is not used.");
-        return FALSE;
-    }
-    if (rel.size > 32UL << 20 || free_bytes("PROGDIR:") < rel.size + 65536) {
+    if (f->size > 32UL << 20 || free_bytes("PROGDIR:") < f->size + 65536) {
         snprintf(err, sizeof(err), "The disk of Zorro is too full for the package.");
         return FALSE;
     }
@@ -1194,16 +1430,175 @@ static BOOL fetch_and_install(char *newver)
         snprintf(err, sizeof(err), "The drawer of Zorro cannot be written.");
         return FALSE;
     }
-    status("Fetching the package...");
-    n = https_get(rel.url, NULL, fh, rel.size, sha);
+    snprintf(t, sizeof(t), "Fetching %.80s...", what);
+    status(t);
+    n = https_get(f->url, NULL, fh, f->size, sha);
     ok = Close(fh) && n >= 0;
-    if (ok && Stricmp((STRPTR)sha, (STRPTR)rel.sha256)) {
-        snprintf(err, sizeof(err), "The package is not the one GitHub describes (SHA-256). It was thrown away.");
+    if (ok && ((ULONG)n != f->size || strcmp(sha, f->sha256))) {
+        snprintf(err, sizeof(err), "The package is not the one that Zorro's makers signed (SHA-256). It was thrown away.");
         ok = FALSE;
     }
+    if (!ok)
+        DeleteFile((STRPTR)PACKAGE);
+    return ok;
+}
+
+static BOOL fetch_and_install(char *newver)
+{
+    BOOL ok = fetch(&cat.program, "Zorro");
     if (ok)
         ok = install_package(PACKAGE, newver);
     DeleteFile((STRPTR)PACKAGE);
+    return ok;
+}
+
+/* ------------------------------------------------------------------ */
+/* the parts                                                           */
+
+/* the drawers that lead to a file */
+static void make_drawers(const char *path)
+{
+    char b[180];
+    int i;
+    snprintf(b, sizeof(b), "%s", path);
+    for (i = 0; b[i]; i++)
+        if (b[i] == '/') {
+            BPTR l;
+            b[i] = 0;
+            if (!there(b) && (l = CreateDir((STRPTR)b)))
+                UnLock(l);
+            b[i] = '/';
+        }
+}
+
+/* where an entry of a part's package goes; FALSE: it stays out. dir: Tachyon's drawer */
+static BOOL pick_part(const CatPart *p, const LhaEntry *e, const char *dir, char *target, int len, char *old)
+{
+    const char *n = e->name, *q;
+    int k;
+    strcpy(old, "@");
+    if (p->into == INTO_FONTS) {
+        if ((q = strrchr(n, '/')))
+            n = q + 1;
+        snprintf(target, len, FONTDIR "/%s", n);
+        if (!strcmp(n, "LICENCES.txt"))
+            return TRUE;
+        for (k = p->file; k < p->file + p->nfiles; k++)
+            if (!strcmp(n, cat.files[k].name))
+                return cat.files[k].size == e->osize;
+        return FALSE;
+    }
+    if (!strcmp(n, "C/zweb")) {         /* the command that opens it */
+        strcpy(target, "C:zweb");
+        return TRUE;
+    }
+    if (!strcmp(n, "Tachyon.info")) {
+        snprintf(target, len, "%s.info", dir);
+        return !there(target);
+    }
+    if (strncmp(n, "Tachyon/", 8) || strstr(n, "//") || strstr(n, "..") || strlen(dir) + strlen(n) > (ULONG)len)
+        return FALSE;
+    for (q = n; *q; q++)
+        if (*q == ':' || (UBYTE)*q < 32)
+            return FALSE;
+    snprintf(target, len, "%s/%s", dir, n + 8);
+    if (!strcmp(n, "Tachyon/Tachyon"))
+        strcpy(old, "@!");
+    return TRUE;
+}
+
+/* dir: Tachyon's drawer ("...Tachyon"); not for the fonts */
+static BOOL install_part(const CatPart *p, const char *dir)
+{
+    static long at[MAXFILES];
+    char t[180];
+    const char *into = p->into == INTO_FONTS ? "FONTS:" : t;
+    Arc a;
+    LhaEntry e;
+    long pos = 0;
+    int r, i, wanted = 0;
+    BOOL ok;
+
+    if (!(a.fh = Open((STRPTR)PACKAGE, MODE_OLDFILE))) {
+        snprintf(err, sizeof(err), "The package cannot be opened.");
+        return FALSE;
+    }
+    status("Unpacking...");
+    nfiles = 0;
+    un_done = un_total = 0;
+    while ((r = lha_entry(arc_read, &a, pos, &e)) > 0) {
+        if (nfiles < MAXFILES && e.osize && pick_part(p, &e, dir, files[nfiles].target, sizeof(files[0].target), files[nfiles].old)) {
+            if (p->into == INTO_FONTS ? strcmp((char *)FilePart((STRPTR)files[nfiles].target), "LICENCES.txt") != 0 :
+                                        !strcmp(files[nfiles].old, "@!"))
+                wanted++;
+            at[nfiles++] = pos;
+            un_total += e.osize;
+        }
+        pos = e.next;
+    }
+    ok = r == 0 && wanted == (p->into == INTO_FONTS ? p->nfiles : 1);
+    if (!ok)
+        snprintf(err, sizeof(err), "The package is damaged.");
+    if (ok) {
+        for (i = 0; i < nfiles; i++)
+            make_drawers(files[i].target);
+        snprintf(t, sizeof(t), "%s", dir ? dir : "");
+        if (free_bytes(into) < un_total + 65536) {
+            snprintf(err, sizeof(err), "%.60s: the disk needs %lu KB free for this.", into, (unsigned long)(un_total + 65536) / 1024);
+            ok = FALSE;
+        }
+    }
+    ok = ok && !in_use() && unpack_files(&a, at);
+    Close(a.fh);
+    if (!ok) {
+        drop_new();
+        return FALSE;
+    }
+    status("Putting the files in place...");
+    flush_disk(files[0].target);
+    flush_disk("C:");
+    if (!write_journal()) {
+        drop_new();
+        return FALSE;
+    }
+    flush_disk("PROGDIR:");
+    if (!do_swap())
+        return FALSE;
+    for (i = p->file; i < p->file + p->nfiles; i++)     /* the same letters twice are of no use */
+        if (cat.files[i].old) {
+            snprintf(t, sizeof(t), FONTDIR "/%s", cat.files[i].old);
+            DeleteFile((STRPTR)t);
+        }
+    return TRUE;
+}
+
+/* fetches p and installs it. dir: Tachyon's drawer if it is new */
+static BOOL bring_part(const CatPart *p, const char *dir)
+{
+    char path[256] = "", v[24];
+    BOOL ours, ok;
+    if (p->into == INTO_TACHYON) {
+        if (!dir && find_tachyon(path, sizeof(path), v, sizeof(v), &ours)) {
+            /* where it is now */
+            *PathPart((STRPTR)path) = 0;
+            dir = path;
+        }
+        if (!dir || strlen(dir) > 100) {
+            snprintf(err, sizeof(err), dir ? "The path of Tachyon's drawer is too long." : "Tachyon needs a drawer to go to.");
+            return FALSE;
+        }
+    } else
+        dir = NULL;
+    ok = fetch(&p->get, p->name) && install_part(p, dir);
+    DeleteFile((STRPTR)PACKAGE);
+    if (ok && p->into == INTO_TACHYON && !there("ENVARC:Zorro/Browser")) {
+        /* Zorro's Web Browser menu finds it with this; a browser chosen before stays */
+        BPTR l = CreateDir((STRPTR)"ENVARC:Zorro");
+        char b[256];
+        if (l) UnLock(l);
+        snprintf(b, sizeof(b), "%s/Tachyon", dir);
+        SetVar((STRPTR)"Zorro/Browser", (STRPTR)b, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
+    }
     return ok;
 }
 
@@ -1222,7 +1617,7 @@ static LONG today(void)
 
 static void prefs_load(void)
 {
-    char line[64];
+    char line[240];
     BPTR fh = Open((STRPTR)PREFS, MODE_OLDFILE);
     if (!fh)
         return;
@@ -1231,6 +1626,10 @@ static void prefs_load(void)
             autocheck = line[5] == '1';
         else if (!strncmp(line, "last=", 5))
             lastday = atol(line + 5);
+        else if (!strncmp(line, "serial=", 7))
+            serial = strtoul(line + 7, NULL, 10);
+        else if (!strncmp(line, "seen=", 5))
+            snprintf(seen, sizeof(seen), "%.*s", (int)strcspn(line + 5, "\n"), line + 5);
     }
     Close(fh);
 }
@@ -1241,7 +1640,7 @@ static void prefs_save(void)
     if (fh)
         UnLock(fh);
     if ((fh = Open((STRPTR)PREFS, MODE_NEWFILE))) {
-        FPrintf(fh, (STRPTR)"auto=%ld\nlast=%ld\n", (LONG)autocheck, lastday);
+        FPrintf(fh, (STRPTR)"auto=%ld\nlast=%ld\nserial=%lu\nseen=%s\n", (LONG)autocheck, lastday, serial, (ULONG)seen);
         Close(fh);
     }
 }
@@ -1251,28 +1650,103 @@ static BOOL check(void)
     if (!ask_github())
         return FALSE;
     lastday = today();
-    if (autocheck)
-        prefs_save();
+    prefs_save();
     return TRUE;
 }
 
 /* ------------------------------------------------------------------ */
 /* the window's work                                                   */
 
+static struct ColumnInfo part_cols[] = {
+    { 50, (STRPTR)"Program or part", CIF_WEIGHTED }, { 17, (STRPTR)"Installed", CIF_WEIGHTED },
+    { 15, (STRPTR)"Newest", CIF_WEIGHTED }, { 18, (STRPTR)"To fetch", CIF_WEIGHTED },
+    { -1, (STRPTR)~0UL, -1UL } };
+
+/* what the window has shown is no news the next time */
+static void mark_seen(void)
+{
+    int i;
+    BOOL more = FALSE;
+    for (i = 1; i < nitems; i++)
+        if (!was_seen(item[i].part->id) && strlen(seen) + strlen(item[i].part->id) + 3 < sizeof(seen)) {
+            if (!seen[0])
+                strcpy(seen, ",");
+            strcat(seen, item[i].part->id);
+            strcat(seen, ",");
+            more = TRUE;
+        }
+    if (more)
+        prefs_save();
+}
+
+static void show_parts(void)
+{
+    int i;
+    set(G_PARTS, LISTBROWSER_Labels, ~0UL);
+    FreeListBrowserList(&parts);
+    for (i = 0; win && i < nitems; i++) {
+        struct Item *t = &item[i];
+        struct Node *nd = AllocListBrowserNode(4, LBNA_UserData, (ULONG)t,
+            LBNA_CheckBox, t->can && t->state != UP_TO_DATE, LBNA_Checked, t->tick,
+            LBNA_Column, 0, LBNCA_CopyText, TRUE, LBNCA_Text, (ULONG)(t->part ? t->part->name : "Zorro"),
+            LBNA_Column, 1, LBNCA_CopyText, TRUE, LBNCA_Text, (ULONG)(t->here[0] ? t->here : "-"),
+            LBNA_Column, 2, LBNCA_CopyText, TRUE, LBNCA_Text, (ULONG)(t->part ? t->part->get.version : cat.program.version),
+            LBNA_Column, 3, LBNCA_CopyText, TRUE, LBNCA_Text, (ULONG)(t->state == UP_TO_DATE ? "-" : t->size), TAG_DONE);
+        if (nd)
+            AddTail(&parts, nd);
+    }
+    set(G_PARTS, LISTBROWSER_Labels, (ULONG)&parts);
+    if (win)
+        mark_seen();
+}
+
+/* how many are ticked */
+static int ticked(void)
+{
+    int i, n = 0;
+    for (i = 0; i < nitems; i++)
+        n += item[i].tick;
+    return n;
+}
+
+static void buttons(void);
+
+/* a tick, or a line that was clicked: what it is */
+static void part_clicked(void)
+{
+    struct Node *nd;
+    ULONG cur = 0;
+    GetAttr(LISTBROWSER_SelectedNode, gad[G_PARTS], &cur);
+    for (nd = parts.lh_Head; nd->ln_Succ; nd = nd->ln_Succ) {
+        struct Item *t = NULL;
+        ULONG on = 0;
+        GetListBrowserNodeAttrs(nd, LBNA_UserData, (ULONG)&t, LBNA_Checked, (ULONG)&on, TAG_DONE);
+        if (!t)
+            continue;
+        t->tick = on != 0 && t->can && t->state != UP_TO_DATE;
+        if ((ULONG)nd == cur)
+            status(t->part ? (t->state == OTHERS ? "This is another Tachyon than Zorro's; ticked, Zorro's takes its place." : t->part->about) :
+                             "Zorro and the programs that come with it");
+    }
+    buttons();
+}
+
 static void show_versions(void)
 {
     file_version("PROGDIR:Zorro", "Zorro", have, sizeof(have));
     snprintf(have_text, sizeof(have_text), have[0] ? "Installed: Zorro %s" : "Zorro is not in this drawer", have);
-    if (rel.version[0])
-        snprintf(latest_text, sizeof(latest_text), "Latest: Zorro %s", rel.version);
+    if (cat.program.version)
+        snprintf(latest_text, sizeof(latest_text), "Latest: Zorro %s, %.10s", cat.program.version, cat.date);
     set(G_HAVE, GA_Text, (ULONG)have_text);
     set(G_LATEST, GA_Text, (ULONG)latest_text);
+    look_around();
+    show_parts();
 }
 
 /* the news, in lines that fit */
 static void show_notes(void)
 {
-    const char *p = rel.notes ? rel.notes : "";
+    const char *p = cat.notes ? cat.notes : "";
     int width = 64;
     if (w && w->RPort->TxWidth)
         width = (w->Width - 60) / w->RPort->TxWidth;
@@ -1305,7 +1779,8 @@ static void show_notes(void)
 static void buttons(void)
 {
     set(G_CHECK, GA_Disabled, working);
-    set(G_UPDATE, GA_Disabled, working || !newer());
+    set(G_UPDATE, GA_Disabled, working || !ticked());
+    set(G_PARTS, GA_Disabled, working);
     set(G_FILE, GA_Disabled, working || !have[0]);
     set(G_RESTORE, GA_Disabled, working || !there(OLDDIR "/Zorro"));
     set(G_AUTO, GA_Disabled, working);
@@ -1354,27 +1829,88 @@ static void do_check(void)
     ok = check();
     if (ok)
         show_notes();
-    if (newer())
-        snprintf(t, sizeof(t), "Zorro %s is here. Update installs it (%lu KB to fetch).", rel.version, rel.size / 1024);
-    else
-        snprintf(t, sizeof(t), "You have the latest version.");
+    snprintf(t, sizeof(t), !newer() ? "You have the latest version. Parts can be ticked in the list." :
+             "Zorro %s is here. Install puts in what is ticked.", cat.program.version);
     end(ok, t);
 }
 
-static void do_update(const char *file)
+/* a new Tachyon: where? FALSE: nowhere */
+static BOOL ask_drawer(char *dir, int len)
+{
+    struct FileRequester *fr;
+    BOOL ok = FALSE;
+    if (!(fr = AllocAslRequestTags(ASL_FileRequest, ASLFR_Window, (ULONG)w, ASLFR_SleepWindow, TRUE,
+                                   ASLFR_TitleText, (ULONG)"Where should the drawer Tachyon go?",
+                                   ASLFR_DrawersOnly, TRUE,
+                                   ASLFR_InitialDrawer, (ULONG)(there("SYS:Internet") ? "SYS:Internet" : "SYS:"), TAG_DONE)))
+        return FALSE;
+    if (AslRequest(fr, NULL) && fr->fr_Drawer[0]) {
+        snprintf(dir, len, "%s", (char *)fr->fr_Drawer);
+        ok = Stricmp(FilePart((STRPTR)dir), (STRPTR)"Tachyon") ? AddPart((STRPTR)dir, (STRPTR)"Tachyon", len) : TRUE;
+    }
+    FreeAslRequest(fr);
+    return ok;
+}
+
+/* what is ticked: the parts first, then Zorro */
+static void do_install(void)
+{
+    char t[700], nv[16] = "", dir[200] = "";
+    ULONG kb = 0;
+    int i, done = 0;
+    BOOL zorro = nitems && item[0].tick, ok = TRUE, fonts = FALSE, ask = FALSE, job[CAT_PARTS + 1];
+    if (!ticked())
+        return;
+    strcpy(t, "Install these?\n\n");
+    for (i = 0; i < nitems; i++) {
+        int n = strlen(t);
+        if (!(job[i] = item[i].tick))
+            continue;
+        kb += ((i ? item[i].part->get.size : cat.program.size) + 1023) / 1024;
+        if (i && item[i].part->into == INTO_FONTS)
+            fonts = TRUE;
+        if (i && item[i].part->into == INTO_TACHYON && item[i].state == NOT_HERE)
+            ask = TRUE;
+        if (n < 420)
+            snprintf(t + n, sizeof(t) - n, "   %.50s %s\n", i ? item[i].part->name : "Zorro", i ? item[i].part->get.version : cat.program.version);
+    }
+    i = strlen(t);
+    snprintf(t + i, sizeof(t) - i, "\n%lu KB to fetch.%s%s", (unsigned long)kb,
+             zorro || fonts ? " Zorro closes and opens again.\nIts settings stay." : "",
+             zorro ? " The old programs are kept in Zorro-old." : "");
+    if (easy(t, "Install|Cancel") != 1 || (ask && !ask_drawer(dir, sizeof(dir))))
+        return;
+    begin();
+    for (i = 1; ok && i < nitems; i++)
+        if (job[i]) {
+            ok = bring_part(item[i].part, item[i].state == NOT_HERE && dir[0] ? dir : NULL);
+            done += ok;
+        }
+    if (ok && zorro)
+        ok = fetch_and_install(nv);
+    else if (fonts && done && stop_them())      /* it reads the fonts when it starts */
+        start_them();
+    if (!ok && done && !cancel) {
+        i = strlen(err);
+        snprintf(err + i, sizeof(err) - i, "\nWhat came before it is installed.");
+    }
+    if (zorro)
+        snprintf(t, sizeof(t), "Zorro %s is installed%s.", nv, done ? ", and the parts" : "");
+    else
+        strcpy(t, "Installed.");
+    end(ok, t);
+}
+
+static void do_package(const char *file)
 {
     char t[260], nv[16];
     BOOL ok;
-    if (!file)
-        snprintf(t, sizeof(t), "Update Zorro %s to %s?\n\nZorro closes and opens again. Its settings stay;\n"
-                 "the old programs are kept in Zorro-old.", have, rel.version);
-    else
-        snprintf(t, sizeof(t), "Install Zorro from this package?\n%.100s\n\nZorro closes and opens again. Its settings stay;\n"
-                 "the old programs are kept in Zorro-old.", file);
-    if (easy(t, "Update|Cancel") != 1)
+    snprintf(t, sizeof(t), "Install Zorro from this package?\n%.100s\n\nZorro closes and opens again. Its settings stay;\n"
+             "the old programs are kept in Zorro-old.", file);
+    if (easy(t, "Install|Cancel") != 1)
         return;
     begin();
-    ok = file ? install_package(file, nv) : fetch_and_install(nv);
+    ok = install_package(file, nv);
     snprintf(t, sizeof(t), "Zorro %s is installed.", nv);
     end(ok, t);
 }
@@ -1410,7 +1946,7 @@ static void do_file(void)
     }
     FreeAslRequest(fr);
     if (path[0])
-        do_update(path);
+        do_package(path);
 }
 
 static BOOL open_window(void)
@@ -1419,6 +1955,7 @@ static BOOL open_window(void)
     if (!scr)
         return FALSE;
     NewList(&notes);
+    NewList(&parts);
     strcpy(latest_text, "Latest: not asked yet");
     win = WindowObject,
         WA_Title, (ULONG)"ZorroUpdate",
@@ -1426,7 +1963,7 @@ static BOOL open_window(void)
         WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE, WA_SizeGadget, TRUE,
         WA_Activate, TRUE,
         WA_Width, scr->Width < 640 ? scr->Width : 600,
-        WA_Height, scr->Height < 300 ? scr->Height - 20 : 300,
+        WA_Height, scr->Height < 360 ? scr->Height - 20 : 340,
         WA_IDCMP, IDCMP_GADGETUP | IDCMP_CLOSEWINDOW | IDCMP_RAWKEY,
         WINDOW_Position, WPOS_CENTERSCREEN,
         WINDOW_ParentGroup, VLayoutObject,
@@ -1439,10 +1976,17 @@ static BOOL open_window(void)
                     BUTTON_Transparent, TRUE, BUTTON_Justification, BCJ_LEFT, GA_Text, (ULONG)latest_text, End,
             End,
             CHILD_WeightedHeight, 0,
+            LAYOUT_AddChild, gad[G_PARTS] = ListBrowserObject, GA_ID, G_PARTS, GA_RelVerify, TRUE,
+                LISTBROWSER_Labels, (ULONG)&parts, LISTBROWSER_ShowSelected, TRUE,
+                LISTBROWSER_ColumnInfo, (ULONG)part_cols, LISTBROWSER_ColumnTitles, TRUE,
+                LISTBROWSER_HorizontalProp, FALSE,
+            End,
+            CHILD_WeightedHeight, 50, CHILD_MinHeight, 6 * (scr->Font->ta_YSize + 4),
             LAYOUT_AddChild, gad[G_NOTES] = ListBrowserObject, GA_ID, G_NOTES, GA_ReadOnly, FALSE,
                 LISTBROWSER_Labels, (ULONG)&notes, LISTBROWSER_ShowSelected, FALSE,
                 LISTBROWSER_HorizontalProp, FALSE,
             End,
+            CHILD_WeightedHeight, 50,
             LAYOUT_AddChild, gad[G_GAUGE] = FuelGaugeObject, FUELGAUGE_Min, 0, FUELGAUGE_Max, 100, FUELGAUGE_Level, 0,
                 FUELGAUGE_Percent, FALSE, FUELGAUGE_Ticks, 0, End,
             CHILD_WeightedHeight, 0,
@@ -1450,11 +1994,11 @@ static BOOL open_window(void)
                 BUTTON_Transparent, TRUE, BUTTON_Justification, BCJ_LEFT, GA_Text, (ULONG)status_text, End,
             CHILD_WeightedHeight, 0,
             LAYOUT_AddChild, gad[G_AUTO] = CheckBoxObject, GA_ID, G_AUTO, GA_RelVerify, TRUE,
-                GA_Selected, autocheck, GA_Text, (ULONG)"_Look for a new version every week when Zorro starts", End,
+                GA_Selected, autocheck, GA_Text, (ULONG)"_Look for new versions every week when Zorro starts", End,
             CHILD_WeightedHeight, 0,
             LAYOUT_AddChild, HLayoutObject, LAYOUT_EvenSize, TRUE,
                 LAYOUT_AddChild, gad[G_CHECK] = ButtonObject, GA_ID, G_CHECK, GA_RelVerify, TRUE, GA_Text, (ULONG)"Check _Now", End,
-                LAYOUT_AddChild, gad[G_UPDATE] = ButtonObject, GA_ID, G_UPDATE, GA_RelVerify, TRUE, GA_Text, (ULONG)"_Update...", End,
+                LAYOUT_AddChild, gad[G_UPDATE] = ButtonObject, GA_ID, G_UPDATE, GA_RelVerify, TRUE, GA_Text, (ULONG)"_Install...", End,
                 LAYOUT_AddChild, gad[G_FILE] = ButtonObject, GA_ID, G_FILE, GA_RelVerify, TRUE, GA_Text, (ULONG)"From _File...", End,
                 LAYOUT_AddChild, gad[G_RESTORE] = ButtonObject, GA_ID, G_RESTORE, GA_RelVerify, TRUE, GA_Text, (ULONG)"Go _Back...", End,
                 LAYOUT_AddChild, gad[G_CLOSE] = ButtonObject, GA_ID, G_CLOSE, GA_RelVerify, TRUE, GA_Text, (ULONG)"_Close", End,
@@ -1492,7 +2036,8 @@ static void run_window(void)
             }
         switch (todo) {                 /* outside of the input loop: they have one too */
         case G_CHECK:   do_check(); break;
-        case G_UPDATE:  if (newer()) do_update(NULL); break;
+        case G_UPDATE:  do_install(); break;
+        case G_PARTS:   part_clicked(); break;
         case G_FILE:    do_file(); break;
         case G_RESTORE: do_restore(); break;
         case G_AUTO: {
@@ -1509,6 +2054,7 @@ static void run_window(void)
     win = NULL;
     w = NULL;
     FreeListBrowserList(&notes);
+    FreeListBrowserList(&parts);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1517,6 +2063,7 @@ static LONG from_shell(LONG *arg)
 {
     char nv[16];
     BOOL ok;
+    int i;
     if (arg[2])
         ok = install_package((char *)arg[2], nv);
     else if (arg[3])
@@ -1526,9 +2073,33 @@ static LONG from_shell(LONG *arg)
             Printf((STRPTR)"%s\n", (ULONG)err);
             return RETURN_ERROR;
         }
-        Printf((STRPTR)"Installed: %s\nLatest: %s\n", (ULONG)(have[0] ? have : "-"), (ULONG)rel.version);
-        if (arg[0])
+        if (arg[5]) {
+            char dir[200];
+            look_around();
+            for (i = 1; i < nitems && Stricmp((STRPTR)item[i].part->id, (STRPTR)arg[5]); i++)
+                ;
+            if (i >= nitems) {
+                Printf((STRPTR)"There is no part %s; CHECK shows them.\n", arg[5]);
+                return RETURN_ERROR;
+            }
+            if (!item[i].can || item[i].state == UP_TO_DATE) {
+                Printf((STRPTR)"%s: %s\n", (ULONG)item[i].part->name, (ULONG)(item[i].can ? "up to date" : item[i].size));
+                return item[i].can ? RETURN_OK : RETURN_ERROR;
+            }
+            snprintf(dir, sizeof(dir), "%s", arg[6] ? (char *)arg[6] : there("SYS:Internet") ? "SYS:Internet" : "SYS:");
+            AddPart((STRPTR)dir, (STRPTR)"Tachyon", sizeof(dir));
+            ok = bring_part(item[i].part, item[i].state == NOT_HERE ? dir : NULL);
+            Printf((STRPTR)"%s%s\n", (ULONG)(ok ? item[i].part->name : err), (ULONG)(ok ? " is installed." : ""));
+            return ok ? RETURN_OK : RETURN_ERROR;
+        }
+        Printf((STRPTR)"Installed: %s\nLatest: %s\n", (ULONG)(have[0] ? have : "-"), (ULONG)cat.program.version);
+        if (arg[0]) {
+            look_around();
+            for (i = 1; i < nitems; i++)
+                Printf((STRPTR)"%-12s %-10s here: %-10s %s\n", (ULONG)item[i].part->id, (ULONG)item[i].part->get.version,
+                       (ULONG)(item[i].here[0] ? item[i].here : "-"), (ULONG)item[i].part->name);
             return newer() ? RETURN_WARN : RETURN_OK;
+        }
         if (!newer())
             return RETURN_OK;
         ok = fetch_and_install(nv);
@@ -1542,13 +2113,13 @@ static LONG from_shell(LONG *arg)
 
 int main(int argc, char **argv)
 {
-    LONG arg[5] = { 0, 0, 0, 0, 0 };
+    LONG arg[7] = { 0, 0, 0, 0, 0, 0, 0 };
     struct RDArgs *rd = NULL;
     struct MsgPort *other;
     LONG rc = RETURN_OK;
     int r;
 
-    if (argc && !(rd = ReadArgs((STRPTR)"CHECK/S,UPDATE/S,FILE/K,RESTORE/S,AUTO/S", arg, NULL))) {
+    if (argc && !(rd = ReadArgs((STRPTR)"CHECK/S,UPDATE/S,FILE/K,RESTORE/S,AUTO/S,PART/K,TO/K", arg, NULL))) {
         PrintFault(IoErr(), (STRPTR)"ZorroUpdate");
         return RETURN_FAIL;
     }
@@ -1570,7 +2141,7 @@ int main(int argc, char **argv)
     if (!file_version("PROGDIR:Zorro", "Zorro", have, sizeof(have)))
         have[0] = 0;
 
-    if (arg[0] || arg[1] || arg[2] || arg[3]) {
+    if (arg[0] || arg[1] || arg[2] || arg[3] || arg[5]) {
         if (r)
             Printf((STRPTR)"%s\n", (ULONG)(r > 0 ? "The last update had been cut short; it is finished now." : err));
         rc = r < 0 ? RETURN_ERROR : from_shell(arg);
@@ -1592,7 +2163,8 @@ int main(int argc, char **argv)
                     if (quit)
                         break;
                     if (check()) {
-                        show = newer();
+                        look_around();
+                        show = news();
                         break;
                     }
                     net_close();
@@ -1603,20 +2175,20 @@ int main(int argc, char **argv)
         if (show && open_window()) {
             show_versions();
             buttons();
-            if (rel.version[0])
+            if (cat.program.version)
                 show_notes();
             if (r < 0)
                 end(FALSE, "");
             else
                 status(r > 0 ? "The last update had been cut short; it is finished now." :
-                       rel.version[0] ? "There is a new version. Update installs it." :
-                       "Check Now asks GitHub for the latest version.");
+                       cat.program.version ? "There is something new. Install puts in what is ticked." :
+                       "Check Now asks GitHub for the latest versions.");
             run_window();
         } else if (show)
             rc = RETURN_FAIL;
     }
     net_close();
-    free(rel.notes);
+    if (cat_text) FreeVec(cat_text);
     RemPort(myport);
     DeleteMsgPort(myport);
     zc_close();

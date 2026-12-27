@@ -80,7 +80,7 @@ cp $X/zip/ZIP232/DOCS/LICENSE $P/Extras/Zip/LICENSE
 # numbers from 80 on are the big Asian ones, which the installer asks for
 [ -f $E/fonts/60-DejaVuSans.ttf ] && [ -f $E/fonts/LICENCES.txt ] || { echo "no fonts in $E/fonts" >&2; exit 1; }
 mkdir -p $P/Extras/Fonts $P/Extras/Fonts-Asian
-cp $E/fonts/[1-7]*.ttf $P/Extras/Fonts/; cp $E/fonts/[89]*.ttf $P/Extras/Fonts-Asian/
+cp $E/fonts/[1-7]*.ttf $P/Extras/Fonts/; for f in $E/fonts/*.ttf; do n=${f##*/}; [ ${#n} -le 30 ] || { echo "$n: an Amiga disk keeps only 30 characters" >&2; exit 1; }; done; cp $E/fonts/[89]*.ttf $P/Extras/Fonts-Asian/
 cp $E/fonts/LICENCES.txt $P/Licences/Fonts.txt
 # the libraries in ZorroTheme
 for l in zlib:LICENSE xz:COPYING bzip2:LICENSE nanosvg:LICENSE.txt; do
@@ -90,6 +90,18 @@ for l in zlib:LICENSE xz:COPYING bzip2:LICENSE nanosvg:LICENSE.txt; do
 done
 cp tools/amiga/zmktheme $W/zmktheme
 cmds=""
+# the parts that ZorroUpdate offers (update/parts.txt), each a package of its own; tools/catalogue.py signs the list of
+# them afterwards, on the computer that has the key
+PARTS=""
+for a in $(sed -n 's#^part .* ../release/\([^ ]*\)\.lha .*#\1#p' update/parts.txt); do
+    D=$W/pkg/parts/$a; mkdir -p $D; PARTS="$PARTS $a"
+    case $a in
+    Tachyon-*) cp -r $E/tachyon/Tachyon $E/tachyon/Tachyon.info $D/; mkdir $D/C; cp C/zweb $D/C/;;
+    *)  cp $E/fonts/LICENCES.txt $D/
+        for f in $(awk -v a="$a.lha" '$1 == "part" { on = index($0, "/" a " ") } on && $1 == "file" { print $2 }' update/parts.txt); do cp $E/fonts/$f $D/; done;;
+    esac
+    cmds="$cmds|CD Work:pkg/parts/$a|Delete >NIL: Work:$a.lha|C:LhA -r -a -q a Work:$a.lha #?|C:LhA -q t Work:$a.lha"
+done
 for t in $THEMES; do
     cp $TD/$t-$SIZE.ztb $TD/$t-16.ztb $W/pkg/
     cp $TD/$t.license $P/Themes/$t.license
@@ -108,4 +120,5 @@ for f in Zorro-$V.lha Zorro-$V-small.lha; do
     [ "$n" = 162 ] || { echo "$f has $n theme icons, not 162: run it again" >&2; exit 1; }
 done
 cp $W/Zorro-$V.lha $W/Zorro-$V-small.lha release/       # small: without Extras
-ls -l release/Zorro-$V*.lha
+for a in $PARTS; do cp $W/$a.lha release/; done
+ls -l release/Zorro-$V*.lha $(for a in $PARTS; do echo release/$a.lha; done)

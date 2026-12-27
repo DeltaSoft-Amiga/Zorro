@@ -1,0 +1,58 @@
+# What ZorroUpdate offers: tools/catalogue.py makes update/catalogue of it, with sizes, sums and the signature.
+# program and part: ... VERSION FILE URL (FILE is the package on this computer). The packages belong to a release.
+program 1.76 ../release/Zorro-1.76-small.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/Zorro-1.76-small.lha
+
+part tachyon 0.14.3.2 ../release/Tachyon-0.14.3.2.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/Tachyon-0.14.3.2.lha
+name Tachyon, the web browser
+about Opens web pages from Zorro. Wants MUI, an FPU, a fast processor and some tens of MB.
+into tachyon
+needs mui fpu
+space 10500
+
+part fonts 1 ../release/ZFonts-1.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/ZFonts-1.lha
+name Letters of all alphabets
+about Greek, Cyrillic, Hebrew, Arabic, Thai, the Indian ones and more, in Zorro and Tachyon.
+into fonts
+space 3700
+file 10-LiberationSans-Regular.ttf
+file 20-NotoSansHebrew-Regular.ttf
+file 21-NotoSansArabic-Regular.ttf
+file 22-NotoSansArmenian.ttf 22-NotoSansArmenian-Regular.ttf
+file 23-NotoSansGeorgian.ttf 23-NotoSansGeorgian-Regular.ttf
+file 24-NotoSansThai-Regular.ttf
+file 25-NotoSansDevanagari.ttf 25-NotoSansDevanagari-Regular.ttf
+file 26-NotoSansBengali-Regular.ttf
+file 27-NotoSansTamil-Regular.ttf
+file 28-NotoSansTelugu-Regular.ttf
+file 29-NotoSansGujarati.ttf 29-NotoSansGujarati-Regular.ttf
+file 30-NotoSansGurmukhi.ttf 30-NotoSansGurmukhi-Regular.ttf
+file 31-NotoSansKannada-Regular.ttf
+file 32-NotoSansMalayalam.ttf 32-NotoSansMalayalam-Regular.ttf
+file 33-NotoSansLao-Regular.ttf
+file 34-NotoSansKhmer-Regular.ttf
+file 35-NotoSansMyanmar-Regular.ttf
+file 36-NotoSansSinhala-Regular.ttf
+file 37-NotoSansEthiopic.ttf 37-NotoSansEthiopic-Regular.ttf
+file 60-DejaVuSans.ttf
+
+part symbols 1 ../release/ZSymbols-1.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/ZSymbols-1.lha
+name Emoji, symbols, more alphabets
+about Emoji in black and white, signs, Oriya, Thaana, Cherokee, Inuktitut and Yi.
+into fonts
+space 2300
+file 38-NotoSansOriya-Regular.ttf
+file 39-NotoSansThaana-Regular.ttf
+file 40-NotoSansCherokee.ttf
+file 41-NotoSansCanadian.ttf
+file 42-NotoSansYi-Regular.ttf
+file 61-NotoSansSymbols-Regular.ttf
+file 62-NotoSansSymbols2.ttf
+file 63-NotoEmoji-Regular.ttf
+
+part asian 1 ../release/ZAsian-1.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/ZAsian-1.lha
+name Chinese, Japanese and Korean
+about The letters of Chinese, Japanese and Korean, in Zorro and Tachyon.
+into fonts
+space 6000
+file 80-NanumGothic-Regular.ttf
+file 90-DroidSansFallbackFull.ttf

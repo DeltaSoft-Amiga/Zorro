@@ -79,7 +79,7 @@ ZorroNet: src/net/zorronet.c src/net/stack.h | build
 	@ls -l $@ | awk '{print "ZorroNet:", $$5, "bytes"}'
 
 # ZorroUpdate: new versions from GitHub, over AmiSSL
-ZorroUpdate: src/update/zupdate.c src/update/unlha.c src/update/release.c src/update/unlha.h src/update/release.h src/zcmd/zcmd.h | build
+ZorroUpdate: src/update/zupdate.c src/update/unlha.c src/update/catalogue.c src/update/unlha.h src/update/catalogue.h src/update/keys.h src/webpaths.h src/zcmd/zcmd.h | build
 	$(CC) $(CFLAGS) $(SSLFLAGS) -o $@ $(filter %.c,$^) $(LDFLAGS) $(LIBS)
 	@ls -l $@ | awk '{print "ZorroUpdate:", $$5, "bytes"}'
 

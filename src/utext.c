@@ -32,7 +32,7 @@
 #include "../third_party/stb/stb_truetype.h"
 #pragma GCC diagnostic pop
 
-#define MAXFONTS  32
+#define MAXFONTS  48
 #define MAXCHARS  256           /* of one string */
 #define HASH      256
 #define MAXGLYPHS 1500
