@@ -67,7 +67,7 @@ def notsaved(a):
     start(a); need("asks again", to(a, url.replace("://", "://%s@" % u)), "ask"); fill_in(a, u, "wrong", True); time.sleep(3); need("a wrong one: asks", bool(asks(a)), True); need("a wrong one is not kept", files(a)["data"], None); a.shot(OUT + "/lg-again.png")
     fill_in(a, u, p, False); time.sleep(4); need("the right one is, the tick stayed", files(a)["data"], lambda d: d is not None)
     # a second and a third server; the first stays
-    need("sftp asks", to(a, "sftp://t@10.0.2.2:2222/", 90), lambda r: r == "ask" or opened(r)); n = len(files(a)["data"])
+    start(a); need("sftp asks", to(a, "sftp://t@10.0.2.2:2222/", 90), lambda r: r == "ask" or opened(r)); n = len(files(a)["data"])
     if asks(a): fill_in(a, "t", "t", True); time.sleep(5)
     need("two kept", len(files(a)["data"]), lambda k: k > n); start(a); need("smb", to(a, url), opened); start(a); need("sftp", to(a, U["sftp"][0]), opened)
     # the disk is write protected: it says so and goes on

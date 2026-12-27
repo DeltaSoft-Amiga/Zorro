@@ -20,7 +20,7 @@ def files(d, n=90, t=1790000000):
 class L:
     """a window on RAM:L or Work:L, and where its rows are"""
     def __init__(s, a, path="Work:L", n=90, setup=("CMD UNSPLIT", "CMD VIEWLIST")):
-        s.a, s.path = a, path; a.do("@break Zorro"); time.sleep(1)
+        s.a, s.path = a, path; a.do("@break Zorro", "@break ZorroMeter", "Delete >NIL: RAM:L ALL FORCE QUIET"); time.sleep(1)
         shutil.rmtree(a.work + "/L", ignore_errors=True); s.v = files(a.work + "/L", n)
         for f in os.listdir(a.sys + "/Prefs/Env-Archive/Zorro") if os.path.exists(a.sys + "/Prefs/Env-Archive/Zorro") else []:
             if f.startswith("Zorro.prefs"): os.remove(a.sys + "/Prefs/Env-Archive/Zorro/" + f)
@@ -38,7 +38,7 @@ class L:
     def win(s): return next(w for w in s.a.wins() if "Zorro" in w["t"] and w["h"] > 100)
     def find(s):
         """the first row, by clicking"""
-        w = s.win(); s.w = w; s.x = w["x"] + int(w["w"] * .45); s.a.rx("SELECT Dir1"); y = w["y"] + (44 if REAL else 50); s.y0 = None
+        w = s.win(); s.w = w; s.x = w["x"] + int(w["w"] * .45); s.a.rx("SELECT Dir1"); y = w["y"] + (44 if REAL else 60); s.y0 = None
         for k in range(40):
             s.slow(); s.click(s.x, y + k * 2)
             if s.sel() == ["Dir0"]: s.y0 = y + k * 2 + 1; break
@@ -177,8 +177,7 @@ def drag(a):
 def places(a):
     l = L(a); w = l.win(); x = w["x"] + (60 if not REAL else 50); r = {}; l.shot("places")
     for y in range(l.y0 - P, l.y0 + 14 * P, P // 2):
-        a.rx("GO Work:L"); a.do("@click %d %d" % (x, y)); time.sleep(.5 if not REAL else 1.5); l.settle(); p = l.rx("PATH"); r.setdefault(p, y)
-        if len(l.a.wins()) > 9: break
+        a.rx("GO Work:L"); a.do("@click %d %d" % (x, y)); time.sleep(.5 if not REAL else 1.5); l.settle(); m = [q for q in a.wins() if q["t"] == "Zorro" and q["h"] < 90]; m and a.click(m[0]["x"] + m[0]["w"] // 2, m[0]["y"] + m[0]["h"] - 12); p = l.rx("PATH"); r.setdefault(p, y)
     for p in ("desktop://", "devices://", "Ram Disk:"):
         if p not in r: raise AssertionError("never got to %s: %s" % (p, r))
     n0 = l.shot("places2"); a.do("Assign ZTEST: RAM:", "MakeDir RAM:bm"); a.rx("GO RAM:bm"); l.settle(); a.rx("CMD BOOKMARK"); l.settle(); l.shot("places3")
