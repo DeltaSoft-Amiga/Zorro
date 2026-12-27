@@ -70,6 +70,7 @@ struct ZlInst {
     WORD    gx, gy, gw, gh;     /* where everything was laid out for */
     WORD    x0, y0;
     LONG    arow, crow;         /* the row pressed, the one reached */
+    ULONG   ord;                /* the order of the rows when it was pressed */
     BYTE    mode;               /* M_xxx */
     BOOL    wassel, toggled;
     WORD    col, mark;          /* a title pressed; the line that is moved */
@@ -110,11 +111,13 @@ static LONG row_h(ZList *l, LONG i)
 static LONG top_max(ZList *l)
 {
     LONG i = l->n, h = l->bh;
+    if (l->rowh <= 0)
+        return 0;
     if (!l->op->height)
         return l->n > h / l->rowh ? l->n - (h / l->rowh > 0 ? h / l->rowh : 1) : 0;
     while (i > 0 && (h -= row_h(l, i - 1)) >= 0)
         i--;
-    return i;
+    return i > 0 && i == l->n ? i - 1 : i;
 }
 
 static void clamp(ZList *l)
@@ -181,6 +184,8 @@ static LONG row_at(ZList *l, LONG y)
 static LONG rows_whole(ZList *l)
 {
     LONG i, h = l->bh;
+    if (l->rowh <= 0)
+        return 1;
     if (!l->op->height)
         return l->bh / l->rowh > 0 ? l->bh / l->rowh : 1;
     for (i = l->top; i < l->n && (h -= row_h(l, i)) >= 0; i++)
@@ -265,11 +270,12 @@ static void draw_cells(ZList *l, struct RastPort *rp, LONG i, WORD x, WORD y, WO
     BOOL sel = l->op->selected(l, i);
     WORD c, cx = 0;
     SetDrMd(rp, JAM1);
+    SetAPen(rp, pen(sel ? FILLPEN : BACKGROUNDPEN));
+    if (to > l->virt) to = l->virt;
+    RectFill(rp, x + from, y, x + to - 1, y + h - 1);
     for (c = 0; c < l->ncols; c++) {
         WORD w = l->cw[c];
         if (cx + w > from && cx < to) {
-            SetAPen(rp, pen(sel ? FILLPEN : BACKGROUNDPEN));
-            RectFill(rp, x + cx, y, x + cx + w - (c < l->ncols - 1 ? 3 : 1), y + h - 1);
             if (c < l->ncols - 1) {
                 line_v(rp, x + cx + w - 2, y, y + h - 1, SHADOWPEN, 1);
                 line_v(rp, x + cx + w - 1, y, y + h - 1, SHINEPEN, 1);
@@ -613,6 +619,7 @@ static ULONG press(struct Gadget *g, struct ZlInst *zi, struct gpInput *in)
         row = -1;
     zi->wassel = row >= 0 && l->op->selected(l, row);
     zi->toggled = FALSE;
+    zi->ord = l->ord;
     if (row < 0 || (l->op->fixed && l->op->fixed(l, row))) {
         l->lrow = -1;
         zl_unlock();
@@ -632,6 +639,7 @@ static ULONG press(struct Gadget *g, struct ZlInst *zi, struct gpInput *in)
     if (ie->ie_Qualifier & (Q_SHIFT | Q_TOGGLE)) {
         /* one more, or (when the button is let go) one less */
         zi->toggled = TRUE;
+        l->lrow = -1;           /* not the first half of a double click */
         l->op->select(l, row, row, FALSE);
     } else if (!zi->wassel)
         l->op->select(l, row, row, TRUE);
@@ -652,10 +660,11 @@ static void sweep_to(struct Gadget *g, struct ZlInst *zi, struct gpInput *in, BO
     LONG y = in->gpi_Mouse.Y - l->by, row;
     zl_lock();
     if (y < 0) {
-        if (tick && l->top > 0) l->top--;
+        if (tick) l->top -= 1 - y / (2 * l->rowh);      /* farther out: faster */
+        clamp(l);
         row = l->top;
     } else if (y >= l->bh) {
-        if (tick) l->top++;
+        if (tick) l->top += 1 + (y - l->bh) / (2 * l->rowh);
         clamp(l);
         row = l->top + rows_whole(l) - 1;
     } else
@@ -681,6 +690,13 @@ static ULONG moved(struct Gadget *g, struct ZlInst *zi, struct gpInput *in)
 
     if (!ie)
         return GMR_MEACTIVE;
+    /* the folder changed while the button is down: the row pressed may be
+     * another file now, so nothing is done with it */
+    if ((zi->mode == M_ARMED || zi->mode == M_SWEEP) && zi->ord != l->ord) {
+        zi->mode = M_NONE;
+        l->lrow = -1;
+        return done(l, in, ZACTIVE_CODE, -1);
+    }
     switch (zi->mode) {
     case M_SCROLL:
         r = to_bar(g, zi, in);
@@ -692,14 +708,13 @@ static ULONG moved(struct Gadget *g, struct ZlInst *zi, struct gpInput *in)
         return GMR_MEACTIVE;
     case M_WIDTH:
         if (up || menu) {
-            mark(g, l, in->gpi_GInfo, zi->mark);
             zi->mode = M_NONE;
             if (up && zi->mark != zi->x0) {
                 LONG w = l->cw[zi->col] + zi->mark - zi->x0;
                 l->ucw[zi->col] = w < COL_MIN ? COL_MIN : w > 2000 ? 2000 : w;
                 l->remeasure = TRUE;
-                sync(g, zi, in->gpi_GInfo, TRUE);
             }
+            sync(g, zi, in->gpi_GInfo, TRUE);   /* always: rows may have been drawn under the line */
             return done(l, in, ZACTIVE_CODE, -1);
         }
         if (x < l->bx) x = l->bx;
@@ -848,7 +863,7 @@ static ULONG zl_dispatch(register Class *cl __asm("a0"), register Object *o __as
         if (zi->mode == M_SCROLL)
             DoMethodA(zi->sub, msg);
         else if (zi->mode == M_WIDTH)
-            mark(g, zi->l, ((struct gpGoInactive *)msg)->gpgi_GInfo, zi->mark);
+            sync(g, zi, ((struct gpGoInactive *)msg)->gpgi_GInfo, TRUE);
         zi->mode = M_NONE;
         return 0;
     case GM_HANDLESCROLL: {
@@ -870,10 +885,10 @@ static ULONG zl_dispatch(register Class *cl __asm("a0"), register Object *o __as
             h = v;
             v = 0;
         }
-        zi->l->top += v * 3;
-        zi->l->left += h * 40;
         if (zi->gw) {
             zl_lock();
+            zi->l->top += v * 3;
+            zi->l->left += h * 40;
             clamp(zi->l);
             zl_unlock();
             sync(g, zi, in->gpi_GInfo, FALSE);
@@ -936,6 +951,7 @@ void zl_rows(ZList *l, LONG n, WORD rowh)
 {
     l->n = n;
     l->ord++;
+    l->lrow = -1;               /* no double click on what is a different file now */
     if (l->rowh != rowh) {
         l->rowh = rowh;
         l->remeasure = TRUE;

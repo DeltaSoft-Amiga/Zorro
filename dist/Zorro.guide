@@ -286,7 +286,11 @@ Type an address in the location field or use Go/Connect to Server (Ctrl+K):
   sftp://user@host:22/path
   smb://user@host/share/path smb://host/  (lists the shares)
 
-Zorro asks for the password when needed and keeps it in memory until it quits; passwords are never written to disk. Servers can be bookmarked without the password.
+Zorro asks for the user name and the password when they are needed, and keeps them in memory until it quits. Tick @{b}Save the name and password@{ub} and they are kept for the next time too: the server then opens without a question, also when the address has no name in it. They are saved only after the server has taken them. Servers can be bookmarked; the bookmark never has the password.
+
+Go/Saved Passwords... shows for which servers something is saved, and forgets one of them or all. A saved password that the server does not take any more is asked for again.
+
+The names and passwords are in ENVARC:Zorro/Logins, encrypted (ChaCha20-Poly1305) with a key that Zorro makes at random the first time, so it is different on every Amiga. The key is S:Zorro.key. A copy of ENVARC: alone is of no use to anybody, but who has both files, or sits at this Amiga, can open the servers: do not give S:Zorro.key away, and do not save passwords on an Amiga that others use. Without the key file the saved passwords are lost, and Zorro asks again.
 
 SFTP checks the identity of the server: the first time, Zorro shows the key's SHA256 fingerprint and remembers it in ENVARC:Zorro/known_hosts when you trust it. If the key of a known server changes, Zorro refuses to connect.
 

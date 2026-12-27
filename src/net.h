@@ -50,7 +50,7 @@ enum { RP_FTP, RP_SFTP, RP_SMB };
 
 typedef struct ZRemote {
     int   proto;
-    ZUrl  url;                     /* connected as (password kept in memory only) */
+    ZUrl  url;                     /* connected as (with the password) */
     char  error[256];              /* last server error */
     BOOL  lost;                    /* the connection broke */
     struct ZFtp  *ftp;
@@ -125,6 +125,15 @@ void  netmod_cleanup(void);
 
 /* host key confirmation (gui.c); TRUE = trust and remember */
 BOOL  gui_confirm_hostkey(const char *host, const char *keytype, const char *fingerprint, BOOL changed);
+
+/* names and passwords kept on the disk, encrypted (keep.c); only the main task */
+BOOL  keep_get(ZUrl *u, BOOL anyuser);
+BOOL  keep_put(const ZUrl *u, BOOL put);
+LONG  keep_list(char *out, ULONG len);
+void  keep_stir(void);
+/* the window that asks for them (login.c); *keep: the tick */
+BOOL  login_ask(ZUrl *u, BOOL *keep);
+void  login_kept(ZUrl *here);       /* what is kept, and forgetting it; here: this server, or NULL */
 
 const char *net_pass_get(const ZUrl *u);
 void  net_pass_put(const ZUrl *u);

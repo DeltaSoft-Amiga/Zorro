@@ -269,6 +269,13 @@ static void builtin(char *l)
     }
     if (!strncmp(l, "wait ", 5)) { Delay(atoi(l + 5)); return; }
     if (!strncmp(l, "break ", 6)) { brk(l + 6); return; }
+    if (!strncmp(l, "eat ", 4)) {       /* take memory until so many KB are left, in no piece larger; 0: give it back */
+        static ULONG *eaten; ULONG left = atoi(l + 4) * 1024, *m, z;
+        if (!left) { while ((m = eaten)) { eaten = (ULONG *)m[0]; FreeMem(m, m[1]); } return; }
+        for (z = 16 << 20; z >= 1024; z >>= 1)
+            while (AvailMem(MEMF_ANY) > left + z && (m = AllocMem(z, MEMF_ANY))) { m[0] = (ULONG)eaten; m[1] = z; eaten = m; }
+        return;
+    }
     if (!strncmp(l, "seg ", 4)) { segs(l + 4); return; }
     if (!strcmp(l, "wins")) { windows(); return; }
     if (!strcmp(l, "menus")) { menus(); return; }

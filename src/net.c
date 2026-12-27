@@ -889,7 +889,7 @@ LONG ftp_put(ZFtp *f, const char *rpath, BPTR in, volatile BOOL *abort, volatile
 }
 
 /* ------------------------------------------------------------------ */
-/* passwords given during this session (never written to disk)        */
+/* passwords given during this session (keep.c has those on the disk)   */
 
 #define NPASS 8
 static struct { char host[128]; char user[64]; char pass[64]; } pcache[NPASS];

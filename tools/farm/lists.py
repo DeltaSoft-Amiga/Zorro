@@ -31,13 +31,16 @@ class L:
         a.rx(*setup); s.settle(); s.find()
     def rx(s, *c):
         r = s.a.rx(*c); r = r.split("->", 1)[1].strip() if "->" in r else r.strip(); return r[2:] if r[:2] == "0 " else r
+    def later(s, c):
+        """with the button down Zorro may wait until it is let go: so this does not wait for Zorro"""
+        s.a.do('Run >NIL: <NIL: rx "address ZORRO; \'%s\'"' % c); time.sleep(1.2)
     def settle(s): s.a.do("@wait %d" % (40 if REAL else 15))
     def win(s): return next(w for w in s.a.wins() if "Zorro" in w["t"] and w["h"] > 100)
     def find(s):
         """the first row, by clicking"""
-        w = s.win(); s.w = w; s.x = w["x"] + int(w["w"] * .45); s.a.rx("SELECT Dir1"); y = w["y"] + (24 if REAL else 50); s.y0 = None
+        w = s.win(); s.w = w; s.x = w["x"] + int(w["w"] * .45); s.a.rx("SELECT Dir1"); y = w["y"] + (44 if REAL else 50); s.y0 = None
         for k in range(40):
-            s.click(s.x, y + k * 2)
+            s.slow(); s.click(s.x, y + k * 2)
             if s.sel() == ["Dir0"]: s.y0 = y + k * 2 + 1; break
         if s.y0 is None: raise AssertionError("no first row found")
         s.a.do("@wait 60")
@@ -234,7 +237,75 @@ def same(seed):
         return "%d rounds, %d actions" % (n, len(log))
     return ("same%d" % seed, fn)
 
-T = [(f.__name__, f) for f in (keys, mouse, sweep, titles, width, wheel, scroller, drag, places, refresh, alphabets)] + [same(k) for k in range(5)]
+def huge(a):
+    """5000 files: the times, the ends, everything selected, sorted, and the mouse alive meanwhile"""
+    l = L(a, n=3); N = 5000 if not REAL else 1500
+    open(a.work + "/mk", "w").write("MakeDir RAM:H\n"); a.do("Execute Work:mk"); open(a.work + "/mk.rexx", "w").write("/**/\ndo i=1 to %d\ncall open f,'RAM:H/n'right(i,5,0)'.txt','W'\ncall writech f,'x'\ncall close f\nend\n" % N); a.do("rx Work:mk.rexx", t=200)
+    t = time.time(); a.rx("GO RAM:H", t=90); c = l.rx("COUNT"); eq("count", c, str(N)); r = ["read %.1f s" % (time.time() - t)]
+    for n, k in (("end", "KEY 113"), ("home", "KEY 112"), ("all", "CMD SELALL"), ("none", "CMD SELNONE"), ("sort", "CMD SORTDATE"), ("sort back", "CMD SORTNAME"), ("filter", "FILTER 0499"), ("no filter", 'FILTER ""')):
+        t = time.time(); a.rx(k, t=60); l.rx("COUNT"); r.append("%s %.1f" % (n, time.time() - t))
+    a.rx("CMD SORTNAME") if l.top() != "n00001.txt" else None; l.settle(); w = l.win(); x = w["x"] + w["w"] - 13
+    a.drag(x, l.y0 + 6, x, w["y"] + w["h"] - 80); l.settle(); k = l.top(); a.rx("KEY 113"); l.settle(); e = l.sel(); eq("the last", e, ["n%05d.txt" % N]); l.shot("huge")
+    a.rx("GO RAM:"); l.settle(); return ", ".join(r) + ", knob to " + k
+
+def rear(a):
+    """scrolled while another window lies over it, and while half of it is off the screen"""
+    l = L(a); w = l.win(); a.do("Run >NIL: <NIL: SYS:Utilities/ZorroMeter", "Wait 3"); a.do('Run >NIL: <NIL: NewShell "CON:%d/%d/%d/%d/OverIt"' % (w["x"] + w["w"] // 3, l.y0 + 2 * P, w["w"] // 3, 8 * P), "Wait 2")
+    for c in ("KEY 113", "KEY 76", "KEY 76", "KEY 72", "KEY 112", "KEY 77", "KEY 77", "KEY 73", "CMD SELALL", "KEY 73", "KEY 77", "CMD SORTSIZE", "KEY 72", "CMD SORTNAME", "KEY 77"): a.rx(c)
+    l.settle(); l.shot("under"); a.do("@move %d %d" % (l.x, l.y0 + 12 * P)); a.key(*[(0x7b, 0)] * 4, *[(0x7a, 0)] * 2); l.settle()
+    a.do('Echo >RAM:x "x"'); a.do("@front OverIt"); a.do("@front Zorro"); a.do("@click %d %d" % (w["x"] + 300, w["y"] + 5)); a.do("@break NewShell")
+    l.slow(); a.do("@click %d %d" % (w["x"] + w["w"] - 10, w["y"] + 5)); l.settle()
+    return "seen"
+
+def resize(a):
+    """the size changed again and again, small and large, while it is scrolled"""
+    r = random.Random(SEED); l = L(a); n = 0
+    for k in range(14):
+        w = l.win(); x, y = w["x"] + w["w"] - 5, w["y"] + w["h"] - 4; W, H = (640, 256) if REAL else (1280, 720)
+        a.drag(x, y, r.randrange(w["x"] + 120, W), r.randrange(w["y"] + 70, H)); time.sleep(.6); l.settle(); a.rx(r.choice(["KEY 73", "KEY 113", "KEY 112", "KEY 72"])); l.settle(); same_now(l); n += 1
+    return "%d sizes, %s" % (n, same_now(l))
+
+def pressed(a):
+    """the folder changes while the button is down: nothing is moved or opened"""
+    a.do("Delete >NIL: RAM:P ALL", "MakeDir RAM:P"); l = L(a); a.do("Copy Work:L RAM:L ALL QUIET"); a.rx("GO RAM:L"); l.settle(); l.slow(); l.row(5); eq("chosen", l.sel(), [l.v[5]]); l.slow()
+    a.do("@down %d %d" % (l.x, l.y0 + 8 * P), "@wait 2", "Echo >RAM:L/Dir0a x", "MakeDir RAM:L/Dir1a", "@wait %d" % (400 if REAL else 150)); a.do("@move %d %d" % (l.x + 60, l.y0 + 2 * P), "@move %d %d" % (l.x + 60, l.y0 + 1 * P), "@wait 5", "@up %d %d" % (l.x + 60, l.y0 + 1 * P)); l.settle(); time.sleep(2)
+    d = a.do("List RAM:L/Dir0 RAM:L/Dir1 RAM:L/Dir1a RAM:L/Dir2 LFORMAT %N QUICK").split(); print("in the folders", d); eq("nothing moved", [x for x in d if x.startswith("File")], []); s = l.sel(); print("selected", s)
+    for k in range(6):
+        a.do("@down %d %d" % (l.x, l.y0 + (3 + k) * P), "@move %d %d" % (l.x, l.y0 + (6 + k) * P), "Echo >RAM:L/new%d x" % k, "@move %d %d" % (l.x, l.y0 + (9 + k) * P), "@wait 40", "@up %d %d" % (l.x, l.y0 + (9 + k) * P)); l.settle()
+    a.do("@down %d %d" % (l.x, l.y0 + 8 * P), "@wait 2"); l.later("GO RAM:P"); a.do("@move %d %d" % (l.x + 60, l.y0 + 2 * P), "@up %d %d" % (l.x + 60, l.y0 + 2 * P)); l.settle(); eq("another folder", l.rx("COUNT"), "0")
+    a.rx("GO RAM:L"); a.do("@down %d %d" % (l.x, l.y0 + 8 * P), "@wait 2"); l.later("CMD VIEWICONS"); a.do("@up %d %d" % (l.x + 60, l.y0 + 2 * P)); l.settle(); a.rx("CMD VIEWLIST"); l.settle(); return same_now(l)
+
+def closing(a):
+    """windows closed and opened while they are used"""
+    l = L(a); r = random.Random(SEED); w = l.win()
+    for k in range(8):
+        a.rx("CMD NEWWINDOW"); l.settle(); a.do("@down %d %d" % (l.x, l.y0 + 4 * P), "@move %d %d" % (l.x, l.y0 + 7 * P)); l.later(r.choice(["CMD CLOSE", "CMD SPLITV", "CMD PREVIEW", "CMD NEWTAB", "CMD VIEWICONS", "CMD REFRESH"])); a.do("@move %d %d" % (l.x, l.y0 + 9 * P), "@up %d %d" % (l.x, l.y0 + 9 * P)); a.key(*[(0x7b, 0)] * 5); a.rx("CMD VIEWLIST", "CMD CLOSE" if k % 2 else "CMD UNSPLIT"); l.settle()
+    a.do("@break Zorro"); time.sleep(3); eq("all closed", [x["t"] for x in a.wins() if "- Zorro" in x["t"]], []); return "ok"
+
+def memory(a):
+    """hardly any memory left: it goes on, and all of it comes back"""
+    l = L(a); r = []; m0 = int(a.do("@mem").split()[1])
+    for kb in (3000, 1000, 400, 150, 60, 20):
+        a.do("@eat %d" % kb); a.rx("KEY 113", "KEY 112", "CMD SELALL", "CMD REFRESH", "KEY 73", "CMD SPLITV", "CMD UNSPLIT", "CMD NEWWINDOW", "CMD CLOSE", "GO SYS:", "GO Work:L", t=60); r.append("%d->%s" % (kb, l.rx("COUNT"))); l.shot("mem%d" % kb); a.do("@eat 0"); l.settle()
+        a.key("ESC"); a.rx("CMD UNSPLIT", "GO Work:L"); l.settle(); eq("alive again after %d" % kb, l.rx("COUNT"), "96")
+    m1 = int(a.do("@mem").split()[1]); return "%s; %d KB less than before; %s" % (r, (m0 - m1) // 1024, same_now(l))
+
+def leak(a):
+    """the same again and again: the memory must not go down"""
+    l = L(a, n=40); m = []
+    for k in range(6):
+        for c in ("CMD NEWWINDOW", "CMD SPLITV", "CMD VIEWICONS", "CMD VIEWLIST", "CMD PREVIEW", "CMD PREVIEW", "GO SYS:C", "CMD SORTSIZE", "CMD SORTNAME", "KEY 113", "FILTER a", 'FILTER ""', "CMD UNSPLIT", "CMD CLOSE", "GO SYS:Utilities", "GO Work:L"): a.rx(c)
+        a.do("@wait 40"); m.append(int(a.do("@mem").split()[1]) // 1024)
+    if m[1] - m[-1] > 12: raise AssertionError("memory goes: %s KB" % m)
+    return "KB free: %s" % m
+
+def theme(a):
+    """with an icon theme and with another screen font the rows are as high as they must be"""
+    l = L(a); t = [x for x in l.rx("THEMES").split("\n") if x.strip()]; r = []
+    for x in t[:3]: l.theme = x; a.rx("USETHEME " + x); l.settle(); a.key("DOWN", "DOWN", (0x7b, 0), (0x7b, 0)); l.settle(); r.append(x); same_now(l)
+    l.shot("theme"); return str(r)
+
+T = [(f.__name__, f) for f in (keys, mouse, sweep, titles, width, wheel, scroller, drag, places, refresh, alphabets, huge, rear, resize, pressed, closing, memory, leak, theme)] + [same(k) for k in range(5)]
 def guard(f):
     def g(a):
         b = time.time()

@@ -717,6 +717,7 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
     char err[160];
     LONG e;
     int tries;
+    BOOL kept = FALSE, keep, asked = FALSE;
 
     if (!url_parse(path, &u)) {
         fail("Cannot open", path, "This is not a valid address.");
@@ -724,17 +725,22 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
     }
     if (rem_same(p->rem, &u))
         f = p->rem;
+    else if (!u.pass[0] && !net_pass_get(&u)) {
+        /* a name and password kept on the disk; no name in the address: the last one used there */
+        kept = keep_get(&u, !strcmp(u.user, "anonymous") && !strstr(path, "anonymous@"));
+        if (kept && rem_same(p->rem, &u))
+            f = p->rem;
+    }
+    keep = kept;
     gui_busy(TRUE);
     for (tries = 0; tries < 3; tries++) {
         if (!f) {
             if (!(f = rem_open(&u, err, sizeof(err)))) {
                 if (!strncmp(err, "Login failed", 12) && tries < 2) {
-                    char prompt[200];
-                    snprintf(prompt, sizeof(prompt), "Password for %s@%s:", u.user, u.host);
-                    u.pass[0] = 0;
                     gui_busy(FALSE);
-                    if (!gui_ask_secret("Zorro - Connect", prompt, u.pass, sizeof(u.pass)))
+                    if (!login_ask(&u, &keep))
                         return FALSE;
+                    asked = TRUE;
                     gui_busy(TRUE);
                     continue;
                 }
@@ -749,6 +755,10 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
                 return FALSE;
             }
             net_pass_put(&u);
+            /* (only what the server took is kept) */
+            if (asked && !keep_put(&u, keep) && keep)
+                gui_flash("The password could not be saved");
+            asked = FALSE;
         }
         listing_init(&nl);
         e = rem_list(f, u.path, &nl);

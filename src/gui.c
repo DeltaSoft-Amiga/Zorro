@@ -240,6 +240,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Previous Tab  Ctrl+Shift+Tab", 0, 0, 0, (APTR)CMD_PREVTAB },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Connect to Server...", (STRPTR)"K", 0, 0, (APTR)CMD_CONNECT },
+    {  NM_ITEM, (STRPTR)"Saved Passwords...", 0, 0, 0, (APTR)CMD_LOGINS },
     {  NM_END,  0, 0, 0, 0, 0 }
 };
 
@@ -2051,6 +2052,7 @@ BOOL gui_command(ULONG cmd)
             pane_go(p, url, TRUE);
         break;
     }
+    case CMD_LOGINS:     login_kept(p->rem ? &p->rem->url : NULL); break;
     case CMD_SWITCHPANE:
         if (zsplit != SPLIT_NONE) gui_set_active(zactive ^ 1);
         break;
