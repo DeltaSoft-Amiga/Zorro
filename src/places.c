@@ -92,8 +92,6 @@ static void pl_cell(ZList *l, struct RastPort *rp, LONG i, WORD col, WORD x, WOR
             icon_draw(rp, pl->icon, x + 2, iy);
         return;
     }
-    if (pl->icon < 0 && !sel && zdri)
-        SetAPen(rp, zdri->dri_Pens[HIGHLIGHTTEXTPEN]);
     y += (h - l->fh) / 2 + rp->Font->tf_Baseline;
     if (ut_wide(pl->label, strlen(pl->label))) {
         Move(rp, x + 2, y);

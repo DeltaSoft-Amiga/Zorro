@@ -216,11 +216,11 @@ static LONG fit(struct RastPort *rp, const char *s, LONG n, LONG w)
 void zl_text(struct RastPort *rp, const char *s, WORD x, WORD y, WORD w, BOOL right)
 {
     LONG n = s ? strlen(s) : 0;
-    if (!n || (n = fit(rp, s, n, w - 6)) <= 0)
+    if (!n || (n = fit(rp, s, n, w - (right ? 8 : 6))) <= 0)
         return;
     x += 2;
     if (right)
-        x += w - 6 - TextLength(rp, (STRPTR)s, n);
+        x += w - 8 - TextLength(rp, (STRPTR)s, n);
     Move(rp, x, y);
     Text(rp, (STRPTR)s, n);
 }
@@ -228,7 +228,7 @@ void zl_text(struct RastPort *rp, const char *s, WORD x, WORD y, WORD w, BOOL ri
 /* the bitmap, for rows of this list */
 static BOOL buf_need(ZList *l, struct RastPort *rp)
 {
-    WORD w = l->virt > l->bw ? l->virt : l->bw, h = l->rowh;
+    WORD w = l->virt > l->bw ? l->virt : l->bw, h = l->rowh > l->th ? l->rowh : l->th;
     if (buf && w <= bufw && h <= bufh)
         return TRUE;
     if (w < bufw) w = bufw;
@@ -326,7 +326,7 @@ static void draw_titles(struct Gadget *g, ZList *l, struct RastPort *rp)
     SetAPen(rp, pen(SHADOWPEN));
     RectFill(rp, X, Y, R - 1, Y);
     line_v(rp, R, Y, Y + l->th - 1, SHINEPEN, 1);
-    if (!buf_need(l, rp) || bufh < h) {
+    if (!buf_need(l, rp)) {
         SetAPen(rp, pen(FILLPEN));
         RectFill(rp, X + 1, Y + 1, R - 1, Y + h);
         return;
