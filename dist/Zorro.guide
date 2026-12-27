@@ -646,6 +646,8 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
     takes 39 KB of memory, it was 233 KB
   - the list no longer flickers, and stays where it was when a file comes or
     goes. Selecting beyond the end scrolls faster the farther out you are
+  - an old fault: turning the wheel after the panes had changed (another view,
+    split, a tab) could start the Amiga again
   - ARexx: PASSWORDS
 
 1.78 (27.12.2026)

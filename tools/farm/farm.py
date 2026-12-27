@@ -184,6 +184,7 @@ class Amiga:
             f.seek(base + a); return f.read(n)
         def L(a, n=1):
             v = struct.unpack(">%dI" % n, rd(a, 4 * n)); return v if n > 1 else v[0]
+        self.rd = rd        # the frozen machine's memory, for whoever asks
         def name(a):
             try: return rd(a, 60).split(b"\0")[0].decode("latin-1")
             except Exception: return "?"
@@ -198,6 +199,11 @@ class Amiga:
         if al:
             b = rd(asp, 4000); v = " ".join("%08x" % struct.unpack(">I", b[i:i + 4]) for i in range(0, len(b) - 3, 2))
             out.append("ALERT %08x task %08x %s, regs %s\n   in %s\n   stack %s" % (al, at, name(L(at + 10)), " ".join("%08x" % x for x in L(asp, 15)), " ".join(self.where(v)[:60]) if getattr(self, "segs", {}).get("Zorro") else "", b[60:900].hex(" ", 4)))
+        if al == 0xDEADB007:            # the kernel was starting the machine again
+            up, *la = L(me + 24 + 192 * 64 + 12, 5)
+            sg = lambda b: " ".join(self.where(" ".join("%08x" % struct.unpack(">I", b[i:i + 4]) for i in range(0, len(b) - 3, 2)))[:60]) if getattr(self, "segs", {}).get("Zorro") else ""
+            out.append("RESET last alert %s, user stack %08x\n   in %s\n   %s" % (" ".join("%08x" % x for x in la), up, sg(rd(up, 3000)), rd(up, 600).hex(" ", 4)))
+            out.append("BELOW %08x: %s\n   user below: in %s\n   %s" % (asp + 60, rd(asp - 700, 700).hex(" ", 4), sg(rd(up - 1200, 1200)), rd(up - 300, 300).hex(" ", 4)))
         def task(t, st):
             sp, up = L(t + 54), L(t + 62); n = max(0, min(200, (up - sp) // 4))
             s = " ".join("%08x" % x for x in L(sp, n)) if n > 1 else ""

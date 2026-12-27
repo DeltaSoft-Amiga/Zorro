@@ -31,7 +31,7 @@ static void take(struct Task *t)
 
 /* read from outside, through the emulator's memory (farm.py: frozen()): the
  * last interrupts, with the supervisor stack that says where they came in */
-static struct { char magic[12]; ULONG self, base, at; ULONG r[64][48]; ULONG alert, task, sp; } W;
+static struct { char magic[12]; ULONG self, base, at; ULONG r[64][48]; ULONG alert, task, sp, usp, last[4]; } W;
 static struct Interrupt vb;
 ULONG tick(void)
 {
@@ -58,6 +58,35 @@ void alerted(ULONG *sp)
 extern void alert0(void);
 __asm(".globl _alert0\n_alert0: movem.l d0-d7/a0-a6,-(sp)\n pea (sp)\n jsr _alerted");
 
+/* and somebody who starts the machine again */
+extern void reboot0(void);
+__asm(".globl _reboot0\n_reboot0: move.l #0xC01DB007,d7\n movem.l d0-d7/a0-a6,-(sp)\n pea (sp)\n jsr _alerted");
+
+/* the kernel's own way out (an alert in an interrupt, a broken memory list)
+ * does not call ColdReboot() but jumps to the code behind it: caught there */
+void resetting(ULONG *sp, ULONG usp)
+{
+    int i;
+    if (!W.alert) {
+        W.sp = (ULONG)sp; W.usp = usp; W.task = (ULONG)SysBase->ThisTask;
+        for (i = 0; i < 4; i++) W.last[i] = (ULONG)SysBase->LastAlert[i];
+        W.alert = 0xDEADB007;
+    }
+    for (;;) ;
+}
+extern void reset0(void);
+__asm(".globl _reset0\n_reset0: movem.l d0-d7/a0-a6,-(sp)\n move.l sp,a1\n .chip 68020\n move.l usp,a0\n move.l a0,-(sp)\n move.l a1,-(sp)\n jsr _resetting");
+
+static void catch(UWORD *c)
+{
+    int i;
+    for (i = 0; i < 100; i++)
+        if (c[i] == 0x41F9 && c[i + 1] == 0x0100 && c[i + 2] == 0 && (ULONG)c < 0x60000000 && !((ULONG)c >= 0xF80000 && (ULONG)c < 0x1000000)) {
+            *(ULONG *)(c + i + 1) = (ULONG)reset0; c[i] = 0x4EF9; i += 2;
+        }
+    CacheClearU();
+}
+
 int main(int argc, char **argv)
 {
     static char p[100], o[100], l[200];
@@ -70,7 +99,7 @@ int main(int argc, char **argv)
     W.self = (ULONG)&W; W.base = (ULONG)SysBase;
     vb.is_Node.ln_Type = NT_INTERRUPT; vb.is_Node.ln_Name = (char *)"zwatch"; vb.is_Code = (APTR)tick0;
     AddIntServer(5, &vb);
-    SetFunction((struct Library *)SysBase, -108, (APTR)alert0); CacheClearU();
+    SetFunction((struct Library *)SysBase, -108, (APTR)alert0); catch((UWORD *)SetFunction((struct Library *)SysBase, -726, (APTR)reboot0)); CacheClearU();
     while (!(SetSignal(0, 0) & SIGBREAKF_CTRL_C)) {
         BPTR f = Lock((STRPTR)p, SHARED_LOCK);
         struct Node *t;

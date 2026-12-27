@@ -949,6 +949,18 @@ static BOOL hold_clicks(struct Window *w, struct Requester *rq)
     return Request(rq, w);
 }
 
+/* layout.gadget remembers which of its children the mouse was last over
+ * (GM_HITTEST) and hands that one every turn of the wheel, also when it has
+ * been taken out and disposed of since: a jump into freed memory, now and
+ * then the whole machine started again. A hit test far outside makes it
+ * forget: to be called whenever a child has left the group. */
+static void forget_child(void)
+{
+    if (G->rightgrp && zwin)
+        DoGadgetMethod((struct Gadget *)G->rightgrp, zwin, NULL, GM_HITTEST, NULL,
+                       ((ULONG)(UWORD)-20000 << 16) | (UWORD)-20000);
+}
+
 static void rebuild_panes2(void);
 static void rebuild_panes(void)
 {
@@ -982,6 +994,7 @@ static void rebuild_panes2(void)
         return;
     }
     SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)old, CHILD_ReplaceObject, (ULONG)np, TAG_DONE);
+    forget_child();
     forget_clicks();
     DoMethod(zwinobj, WM_RETHINK);
     for (i = 0; i < ZPANES; i++)
@@ -1551,6 +1564,7 @@ static void toggle_preview(void)
     } else {
         zpreview_on = FALSE;
         SetAttrs(G->rightgrp, LAYOUT_RemoveChild, (ULONG)zpreview, TAG_DONE);
+        forget_child();
         SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)G->panesgrp, CHILD_WeightBar, FALSE, TAG_DONE);
         zpreview = NULL;
         preview_free();
