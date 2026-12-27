@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "zorro.h"
+#include "utext.h"
 
 #define TBA_Pane   (TAG_USER + 0x5A0201)
 #define PAD        8            /* left and right of a label */
@@ -56,7 +57,7 @@ static void lay_out(Pane *p, struct TextFont *tf, WORD width, WORD *x)
     SetFont(&rp, tf);
     for (i = 0; i < n; i++) {
         SetSoftStyle(&rp, FSF_BOLD, FSF_BOLD);  /* as wide as when it is shown */
-        w[i] = TextLength(&rp, (STRPTR)p->tab[i].label, strlen(p->tab[i].label)) + 2 * PAD + CLOSEW;
+        w[i] = ut_length(&rp, p->tab[i].label, strlen(p->tab[i].label)) + 2 * PAD + CLOSEW;
         if (w[i] < 40) w[i] = 40;
         total += w[i];
     }
@@ -94,7 +95,6 @@ static void draw_tab(struct RastPort *rp, UWORD *pens, struct TbInst *t, int i,
     struct TextFont *tf = rp->Font;
     const char *l = p->tab[i].label;
     BOOL cur = i == p->curtab, hot = i == t->target;
-    struct TextExtent te;
     LONG n = strlen(l), fit;
     WORD top = cur ? y0 : y0 + 2, room = x1 - x0 - 2 * PAD - CLOSEW + 6, cx, cy;
 
@@ -112,9 +112,9 @@ static void draw_tab(struct RastPort *rp, UWORD *pens, struct TbInst *t, int i,
     SetDrMd(rp, JAM1);
     SetAPen(rp, pens[hot ? FILLTEXTPEN : TEXTPEN]);
     SetSoftStyle(rp, cur ? FSF_BOLD : 0, FSF_BOLD);
-    fit = room > 0 ? TextFit(rp, (STRPTR)l, n, &te, NULL, 1, room, tf->tf_YSize + 2) : 0;
+    fit = room > 0 ? ut_fit(rp, l, n, room) : 0;
     Move(rp, x0 + PAD - 2, top + (y1 - top - tf->tf_YSize) / 2 + tf->tf_Baseline + 1);
-    Text(rp, (STRPTR)l, fit);
+    ut_text(rp, l, fit);
     SetSoftStyle(rp, 0, FSF_BOLD);
     /* the cross, 7x7 (5 lines when the font is small) */
     cx = x1 - CLOSEW + 2;

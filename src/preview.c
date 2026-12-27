@@ -31,6 +31,7 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "utext.h"
 #include "icons16.h"
 
 #define TEXTMAX   6144
@@ -187,16 +188,15 @@ static void fmt_prot(char *buf, ULONG prot)
 
 static WORD line_text(struct RastPort *rp, WORD x, WORD y, WORD w, const char *s, LONG len)
 {
-    struct TextExtent te;
     LONG fit;
     if (len <= 0 || w <= 0)
         return y + rp->TxHeight + 1;
-    fit = TextFit(rp, (STRPTR)s, len, &te, NULL, 1, w, rp->TxHeight + 1);
+    fit = ut_fit(rp, s, len, w);
     if (fit > 0) {
         Move(rp, x, y + rp->TxBaseline);
-        Text(rp, (STRPTR)s, fit);
+        ut_text(rp, s, fit);
     }
-    return y + rp->TxHeight + 1;
+    return y + rp->TxHeight + 1 + (ut_wide(s, len) ? UT_DOWN(rp->TxHeight) : 0);
 }
 
 static void draw(struct RastPort *rp, struct IBox *b)

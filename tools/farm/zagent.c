@@ -70,6 +70,8 @@ static void button(UWORD code, BOOL up, UWORD q)
     send(&ie);
 }
 
+static UWORD dead, deadq;       /* the accent before the letter: what input.device adds to a real key */
+
 static void rawkey(UWORD code, UWORD q)
 {
     static const struct { UWORD bit, key; } mod[] = {
@@ -87,6 +89,7 @@ static void rawkey(UWORD code, UWORD q)
             ie.ie_Code = mod[i].key; ie.ie_Qualifier = on; send(&ie);
         }
     ie.ie_Qualifier = on;
+    ie.ie_Prev1DownCode = dead; ie.ie_Prev1DownQual = deadq;
     ie.ie_Code = code; send(&ie);
     Delay(1);
     ie.ie_Code = code | IECODE_UP_PREFIX; send(&ie);
@@ -103,7 +106,10 @@ static void text(const char *s)
     for (; *s; s++) {
         LONG n = MapANSI((STRPTR)s, 1, (STRPTR)b, 3, NULL), i;
         for (i = 0; i < n; i++)
+        {
             rawkey(b[i * 2], b[i * 2 + 1]);
+            dead = i + 1 < n ? b[i * 2] : 0; deadq = i + 1 < n ? b[i * 2 + 1] : 0;
+        }
     }
 }
 

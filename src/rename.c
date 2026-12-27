@@ -37,6 +37,8 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "utext.h"
+#include <proto/graphics.h>
 #include "net.h"
 #include "fileops.h"
 
@@ -442,11 +444,14 @@ static struct ColumnInfo cols[] = {
     { -1, (STRPTR)~0, -1 }
 };
 
+static BOOL rename_wide;                /* some of the names are in UTF-8 */
+
 static void get_str(Object *o, char *out, ULONG len)
 {
     STRPTR s = NULL;
     GetAttr(STRINGA_TextVal, o, (ULONG *)&s);
     xstrlcpy(out, s ? (char *)s : "", len);
+    ut_typed(out, len, rename_wide);
 }
 
 /* TRUE if the rule in the gadgets is another one than r */
@@ -469,6 +474,40 @@ static BOOL read_rule(Object *t, Object *f, Object *rp, Object *st, Object *ex, 
     return TRUE;
 }
 
+/* a name that the system's font cannot write (the column is in the hook) */
+static ULONG cell_render(struct Hook *h, struct Node *node, struct LBDrawMsg *msg)
+{
+    struct RastPort *rp = msg->lbdm_RastPort;
+    struct Rectangle *r = &msg->lbdm_Bounds;
+    Item *it = NULL;
+    const char *s;
+    if (msg->lbdm_MethodID != LB_DRAW)
+        return LBCB_UNKNOWN;
+    GetListBrowserNodeAttrs(node, LBNA_UserData, (ULONG)&it, TAG_DONE);
+    if (!it)
+        return LBCB_OK;
+    s = h->h_Data ? it->neu : it->old;
+    SetAPen(rp, zdri ? zdri->dri_Pens[TEXTPEN] : 1);
+    SetDrMd(rp, JAM1);
+    Move(rp, r->MinX, r->MinY + (r->MaxY - r->MinY + 1 - rp->TxHeight) / 2 + rp->TxBaseline);
+    ut_text(rp, s, ut_fit(rp, s, strlen(s), r->MaxX - r->MinX + 1));
+    return LBCB_OK;
+}
+static struct Hook cellhook[2] = {
+    { { NULL, NULL }, (ULONG (*)())HookEntry, (ULONG (*)())cell_render, (APTR)0 },
+    { { NULL, NULL }, (ULONG (*)())HookEntry, (ULONG (*)())cell_render, (APTR)1 } };
+
+static void set_cell(struct Node *n, ULONG col, const char *s)
+{
+    struct TextFont *tf = zdri && zdri->dri_Font ? zdri->dri_Font : zscr->RastPort.Font;
+    if (s && ut_wide(s, strlen(s))) {
+        ut_prepare(tf, s, strlen(s));
+        SetListBrowserNodeAttrs(n, LBNA_Column, col,
+                                LBNCA_RenderHook, (ULONG)&cellhook[col], LBNCA_HookHeight, UT_LINE(tf->tf_YSize), TAG_DONE);
+    } else
+        SetListBrowserNodeAttrs(n, LBNA_Column, col, LBNCA_CopyText, TRUE, LBNCA_Text, (ULONG)s, TAG_DONE);
+}
+
 static void fill(Batch *b, struct List *l)
 {
     ULONG i;
@@ -476,13 +515,11 @@ static void fill(Batch *b, struct List *l)
     FreeListBrowserList(l);
     NewList(l);
     for (i = 0; i < b->n && i < SHOWN; i++)
-        if ((n = AllocListBrowserNode(2,
-                                      LBNA_Column, 0,
-                                      LBNCA_CopyText, TRUE, LBNCA_Text, (ULONG)b->it[i].old,
-                                      LBNA_Column, 1,
-                                      LBNCA_CopyText, TRUE, LBNCA_Text, (ULONG)b->it[i].neu,
-                                      TAG_DONE)))
+        if ((n = AllocListBrowserNode(2, LBNA_UserData, (ULONG)&b->it[i], TAG_DONE))) {
+            set_cell(n, 0, b->it[i].old);
+            set_cell(n, 1, b->it[i].neu);
             AddTail(l, n);
+        }
 }
 
 /* Tab goes to the next field. GA_TabCycle hangs the whole machine here
@@ -516,6 +553,7 @@ static struct Hook tabhook[3] = {
 
 BOOL rename_window(Pane *p)
 {
+    int i;
     static char title[48], stat[160], err[128];
     static Rule r;
     Batch b;
@@ -528,6 +566,10 @@ BOOL rename_window(Pane *p)
 
     if (!batch_init(&b, p))
         return FALSE;
+    rename_wide = FALSE;
+    for (i = 0; i < (int)b.n; i++)
+        if (ut_wide(b.it[i].old, strlen(b.it[i].old)))
+            rename_wide = TRUE;
     NewList(&l);
     snprintf(title, sizeof(title), "Zorro - Rename %lu Items", (unsigned long)b.n);
     memset(&r, 0, sizeof(r));

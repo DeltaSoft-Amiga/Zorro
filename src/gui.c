@@ -39,6 +39,9 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "utext.h"
+#include <gadgets/space.h>
+#include <proto/space.h>
 #include "desktop.h"
 #include "net.h"
 #include "icons16.h"
@@ -83,9 +86,11 @@ struct GuiWin {
     Object *tbbtn[10];
     struct Menu *menus;
     char    wintitle[ZPATH_MAX + 16];
+    char    pathshown[ZPATH_MAX + 16];
     char    statustxt[256];
     ULONG   flash_until;
     char    hdrtxt[ZPANES][ZPATH_MAX + 8];
+    Object *hdrimg[ZPANES];             /* the path, when the system's font cannot write it */
     int     busy;
     /* typeahead */
     char    tabuf[32];
@@ -526,11 +531,18 @@ static ULONG hdr_pen(int i, BOOL text)
 static void set_header(int i)
 {
     Pane *p = &zpane[i];
+    BOOL wide = ut_wide(p->path, strlen(p->path));
     if (!p->header)
         return;
-    snprintf(G->hdrtxt[i], sizeof(G->hdrtxt[i]), "%s %s", i == zactive ? "\273" : " ", p->path);
+    snprintf(G->hdrtxt[i], sizeof(G->hdrtxt[i]), "%s %s", i == zactive && !wide ? "\273" : wide ? "" : " ", p->path);
+    if (wide && !G->hdrimg[i])
+        G->hdrimg[i] = name_image();
+    wide = wide && G->hdrimg[i];
+    if (wide)
+        name_image_set(G->hdrimg[i], G->hdrtxt[i], ((struct Gadget *)p->header)->Width - 12, hdr_pen(i, TRUE), i == zactive);
     SetGadgetAttrs((struct Gadget *)p->header, zwin, NULL,
-                   GA_Text, (ULONG)G->hdrtxt[i],
+                   GA_Text, (ULONG)(wide ? "" : G->hdrtxt[i]),
+                   BUTTON_RenderImage, (ULONG)(wide ? G->hdrimg[i] : NULL),
                    BUTTON_SoftStyle, i == zactive ? FSF_BOLD : FS_NORMAL,
                    BUTTON_BackgroundPen, hdr_pen(i, FALSE),
                    BUTTON_TextPen, hdr_pen(i, TRUE),
@@ -864,7 +876,11 @@ void gui_message(const char *title, const char *text)
         return;
     }
     struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)title, (STRPTR)"%s", (STRPTR)"OK" };
-    gui_easy(zwin, &es, NULL, (ULONG)text);
+    char *plain = AllocVec(strlen(text) * 2 + 16, MEMF_ANY);    /* names in it: for the system's font */
+    if (plain && !ut_latin(text, plain, strlen(text) * 2 + 16))
+        ut_typable(text, plain, strlen(text) * 2 + 16);
+    gui_easy(zwin, &es, NULL, (ULONG)(plain ? plain : text));
+    FreeVec(plain);
 }
 
 /* new labels or current tab in a pane's tab bar */
@@ -913,8 +929,14 @@ void gui_update_location(void)
             snprintf(G->wintitle, sizeof(G->wintitle), "%.*s - Zorro", l > 0 ? l - 1 : 0, p->path);
         }
     }
+    /* the system's font writes these two: the title in Latin letters, the path in the keyboard's */
+    if (ut_latin(G->wintitle, G->pathshown, sizeof(G->pathshown)))
+        strcpy(G->wintitle, G->pathshown);
+    else
+        strcpy(G->wintitle, "Zorro");
+    ut_typable(p->path, G->pathshown, sizeof(G->pathshown));
     SetAttrs(zwinobj, WA_Title, (ULONG)G->wintitle, TAG_DONE);
-    SetGadgetAttrs((struct Gadget *)G->pathstr, zwin, NULL, STRINGA_TextVal, (ULONG)p->path, TAG_DONE);
+    SetGadgetAttrs((struct Gadget *)G->pathstr, zwin, NULL, STRINGA_TextVal, (ULONG)G->pathshown, TAG_DONE);
     SetGadgetAttrs((struct Gadget *)G->tbbtn[0], zwin, NULL, GA_Disabled, p->hpos <= 0, TAG_DONE);
     SetGadgetAttrs((struct Gadget *)G->tbbtn[1], zwin, NULL, GA_Disabled, p->hpos + 1 >= p->hcount, TAG_DONE);
     for (i = 0; i < ZPANES; i++) {
@@ -927,7 +949,8 @@ void gui_flash(const char *msg)
 {
     if (!zwin)
         return;
-    xstrlcpy(G->statustxt, msg, sizeof(G->statustxt));
+    if (!ut_latin(msg, G->statustxt, sizeof(G->statustxt)))     /* names in it: for the system's font */
+        ut_typable(msg, G->statustxt, sizeof(G->statustxt));
     G->flash_until = zticks + 25;
     SetGadgetAttrs((struct Gadget *)G->statusbtn, zwin, NULL, GA_Text, (ULONG)G->statustxt, TAG_DONE);
 }
@@ -1425,6 +1448,9 @@ void gui_close_window(ZWinCtx *c)
     for (i = 0; i < 10; i++)
         if (G->tbimg[i])
             DisposeObject(G->tbimg[i]);
+    for (i = 0; i < ZPANES; i++)
+        if (G->hdrimg[i])
+            DisposeObject(G->hdrimg[i]);
     if (G->menus)
         FreeMenus(G->menus);
     for (pp = &zwins; *pp; pp = &(*pp)->next)
@@ -1496,6 +1522,7 @@ void gui_close(void)
     if (vi) FreeVisualInfo(vi);
     vi = NULL;
     icons_free();
+    ut_free();
     if (blanks.lh_Head)
         FreeListBrowserList(&blanks);
     if (zdri) FreeScreenDrawInfo(zscr, zdri);
@@ -3119,8 +3146,19 @@ BOOL gui_handle(ULONG result, UWORD code)
         case GID_PATH: {
             STRPTR s = NULL;
             GetAttr(STRINGA_TextVal, G->pathstr, (ULONG *)&s);
-            if (s && *s)
-                pane_go(&zpane[zactive], s, TRUE);
+            if (s && *s && strcmp(s, G->pathshown)) {
+                /* a name typed with letters may be there in UTF-8 */
+                char path[ZPATH_MAX];
+                BPTR l;
+                xstrlcpy(path, s, sizeof(path));
+                ut_typed(path, sizeof(path), TRUE);
+                if (strcmp(path, s) && !strstr(path, "://") && (l = Lock((STRPTR)path, SHARED_LOCK)))
+                    UnLock(l);
+                else
+                    xstrlcpy(path, s, sizeof(path));
+                pane_go(&zpane[zactive], path, TRUE);
+            } else if (s && *s)
+                pane_go(&zpane[zactive], zpane[zactive].path, TRUE);
             break;
         }
         case GID_PLACES: {
@@ -3340,6 +3378,7 @@ BOOL gui_handle(ULONG result, UWORD code)
 /* Esc in the text field: the field would keep the key, so this leaves a
  * mark and wakes the window's loop. It runs in input.device. (A password
  * field has the system's own hook.) */
+static char *seen;                      /* the name as it will look (ask_common), or NULL */
 static volatile BOOL ask_escaped;
 static struct Task *ask_task;
 
@@ -3353,18 +3392,59 @@ static ULONG ask_hook(register struct Hook *h __asm("a0"), register struct SGWor
         sgw->Actions &= ~(SGA_USE | SGA_BEEP);
         ask_escaped = TRUE;
         Signal(ask_task, SIGBREAKF_CTRL_E);
-    }
+    } else if (seen)
+        Signal(ask_task, SIGBREAKF_CTRL_E);     /* to draw it again */
     return ~0UL;
 }
 
 static struct Hook askhook = { { NULL, NULL }, (ULONG (*)())ask_hook, NULL, NULL };
 
-static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG len, BOOL secret)
+/* A name in UTF-8 is typed in the letters of the keyboard; how it will look
+ * is drawn below the field */
+static ULONG seen_render(struct Hook *h, Object *o, struct gpRender *gpr)
 {
+    struct IBox *box = NULL;
+    (void)h;
+    GetAttr(SPACE_AreaBox, o, (ULONG *)&box);
+    if (seen && box && box->Width > 0 && gpr && gpr->gpr_RPort) {
+        struct RastPort *rp = gpr->gpr_RPort;
+        LONG n = strlen(seen);
+        SetAPen(rp, zdri->dri_Pens[BACKGROUNDPEN]);
+        SetDrMd(rp, JAM1);
+        RectFill(rp, box->Left, box->Top, box->Left + box->Width - 1, box->Top + box->Height - 1);
+        SetAPen(rp, zdri->dri_Pens[TEXTPEN]);
+        SetFont(rp, zdri->dri_Font);
+        ut_prepare(zdri->dri_Font, seen, n);
+        Move(rp, box->Left, box->Top + UT_UP(rp->TxHeight) + rp->TxBaseline + 1);
+        ut_text(rp, seen, ut_fit(rp, seen, n, box->Width));
+    }
+    return 0;
+}
+static struct Hook seenhook = { { NULL, NULL }, (ULONG (*)())HookEntry, (ULONG (*)())seen_render, NULL };
+
+static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG len, BOOL secret, BOOL name)
+{
+    char *look = NULL, *typed = NULL;
+    BOOL wide = FALSE, raw = FALSE;
+    Object *show = NULL;
     Object *wo, *str, *lay;
     struct Window *w;
     BOOL ok = FALSE, done = FALSE;
 
+    if (name && (look = AllocVec(len * 2, MEMF_ANY))) {
+        typed = look + len;
+        xstrlcpy(look, buf, len);
+        wide = ut_wide(buf, strlen(buf));
+        raw = !ut_typable(buf, typed, len);     /* letters this keyboard has not got: byte for byte */
+        if (raw)
+            xstrlcpy(typed, buf, len);
+        seen = look;
+        show = SpaceObject,
+            SPACE_MinHeight, UT_LINE(zdri->dri_Font->tf_YSize) + 2,
+            SPACE_RenderHook, (ULONG)&seenhook,
+            SPACE_Transparent, TRUE,
+        End;
+    }
     wo = WindowObject,
         WA_Title, (ULONG)title,
         WA_PubScreen, (ULONG)zscr,
@@ -3380,12 +3460,13 @@ static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG l
             LAYOUT_AddChild, str = StringObject,
                 GA_ID, 1,
                 GA_RelVerify, TRUE,
-                STRINGA_TextVal, (ULONG)buf,
+                STRINGA_TextVal, (ULONG)(typed ? typed : buf),
                 STRINGA_MaxChars, len - 1,
                 secret ? STRINGA_HookType : STRINGA_EditHook, secret ? SHK_PASSWORD : (ULONG)&askhook,
             End,
             CHILD_Label, LabelObject, LABEL_Text, (ULONG)prompt, End,
             CHILD_MinWidth, 320,
+            show ? LAYOUT_AddChild : TAG_IGNORE, (ULONG)show,
             LAYOUT_AddChild, HLayoutObject,
                 LAYOUT_EvenSize, TRUE,
                 LAYOUT_AddChild, ButtonObject, GA_ID, 2, GA_RelVerify, TRUE, GA_Text, (ULONG)"_OK", End,
@@ -3394,8 +3475,11 @@ static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG l
             CHILD_WeightedHeight, 0,
         End,
     End;
-    if (!wo)
+    if (!wo) {
+        seen = NULL;
+        FreeVec(look);
         return FALSE;
+    }
     gui_busy(TRUE);
     if ((w = RA_OpenWindow(wo))) {
         ULONG sig = 0;
@@ -3409,6 +3493,16 @@ static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG l
             gui_wait(sig | SIGBREAKF_CTRL_E, w);
             if (ask_escaped)
                 break;
+            if (show) {
+                STRPTR s = NULL;
+                GetAttr(STRINGA_TextVal, str, (ULONG *)&s);
+                if (s && strcmp(s, typed)) {
+                    xstrlcpy(typed, s, len);
+                    xstrlcpy(look, s, len);
+                    ut_typed(look, len, wide);
+                    RefreshGList((struct Gadget *)show, w, NULL, 1);
+                }
+            }
             while ((r = RA_HandleInput(wo, &code)) != WMHI_LASTMSG) {
                 switch (r & WMHI_CLASSMASK) {
                 case WMHI_CLOSEWINDOW:
@@ -3433,11 +3527,16 @@ static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG l
         if (ok) {
             STRPTR s = NULL;
             GetAttr(STRINGA_TextVal, str, (ULONG *)&s);
-            if (s)
+            if (s) {
                 xstrlcpy(buf, s, len);
+                if (name)
+                    ut_typed(buf, len, wide);
+            }
         }
     }
+    seen = NULL;
     DisposeObject(wo);
+    FreeVec(look);
     gui_wait_done();
     gui_busy(FALSE);
     return ok;
@@ -3445,12 +3544,17 @@ static BOOL ask_common(const char *title, const char *prompt, char *buf, ULONG l
 
 BOOL gui_ask(const char *title, const char *prompt, char *buf, ULONG len)
 {
-    return ask_common(title, prompt, buf, len, FALSE);
+    return ask_common(title, prompt, buf, len, FALSE, FALSE);
+}
+
+BOOL gui_ask_name(const char *title, const char *prompt, char *buf, ULONG len)
+{
+    return ask_common(title, prompt, buf, len, FALSE, TRUE);
 }
 
 BOOL gui_ask_secret(const char *title, const char *prompt, char *buf, ULONG len)
 {
-    return ask_common(title, prompt, buf, len, TRUE);
+    return ask_common(title, prompt, buf, len, TRUE, FALSE);
 }
 
 /* SSH host key prompt; called from any task */

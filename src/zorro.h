@@ -14,7 +14,7 @@
 #include <intuition/classusr.h>
 
 #define ZORRO_NAME     "Zorro"
-#define ZORRO_VERSION  "1.74"
+#define ZORRO_VERSION  "1.75"
 #define ZSTR2(x) #x
 #define ZSTR(x) ZSTR2(x)
 #define ZORRO_DATE     "27.12.2026"
@@ -380,7 +380,10 @@ void   dnd_list_restore(Pane *p);
 LONG   dnd_list_hit(Pane *p, WORD x, WORD y);
 LONG   dnd_list_left(Object *o, LONG d);
 struct Hook *icon_hook(void);
-Object *icon_image(int icon);   /* BOOPSI image for buttons */
+struct Hook *name_hook(void);
+Object *icon_image(int icon);
+Object *name_image(void);
+void   name_image_set(Object *o, const char *text, WORD width, WORD pen, BOOL bold);   /* BOOPSI image for buttons */
 
 /* pane.c */
 void   pane_init(Pane *p, int id);
@@ -524,6 +527,7 @@ void   gui_busy(BOOL on);
 void   gui_flash(const char *msg);          /* short message in the status bar */
 void   gui_flash_tick(void);                /* timer: restore the status */
 BOOL   gui_ask(const char *title, const char *prompt, char *buf, ULONG len);
+BOOL   gui_ask_name(const char *title, const char *prompt, char *buf, ULONG len);     /* a file's: UTF-8 */
 BOOL   gui_ask_secret(const char *title, const char *prompt, char *buf, ULONG len);
 void   gui_job_progress(void);
 ULONG  gui_sigmask(void);

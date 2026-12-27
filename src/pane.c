@@ -19,6 +19,7 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "utext.h"
 #include "archive.h"
 #include "net.h"
 
@@ -86,13 +87,18 @@ void pane_free(Pane *p)
 
 static struct Node *make_node(ZEntry *e)
 {
+    /* a name of another alphabet is drawn by us (utext.c), its letters made now */
+    BOOL wide = e->name && ut_wide(e->name, strlen(e->name));
+    if (wide)
+        ut_prepare(zdri && zdri->dri_Font ? zdri->dri_Font : zscr->RastPort.Font, e->name, strlen(e->name));
     return AllocListBrowserNode(NCOLS,
             LBNA_UserData, (ULONG)e,
             LBNA_Column, 0,
                 LBNCA_RenderHook, (ULONG)icon_hook(),
                 LBNCA_HookHeight, ZICONH,
             LBNA_Column, 1,
-                LBNCA_Text, (ULONG)e->name,
+                wide ? LBNCA_RenderHook : LBNCA_Text, wide ? (ULONG)name_hook() : (ULONG)e->name,
+                wide ? LBNCA_HookHeight : TAG_IGNORE, UT_LINE(zdri && zdri->dri_Font ? zdri->dri_Font->tf_YSize : 8),
             LBNA_Column, 2,
                 LBNCA_Text, (ULONG)e->sizetxt,
                 LBNCA_Justification, LCJ_RIGHT,

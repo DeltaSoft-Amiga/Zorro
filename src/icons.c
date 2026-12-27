@@ -24,8 +24,10 @@
 #include <workbench/icon.h>
 #include <workbench/workbench.h>
 #include <clib/alib_protos.h>
+#include <string.h>
 
 #include "zorro.h"
+#include "utext.h"
 #include "icons16.h"
 
 static LONG ipen[ZI_PALETTE];
@@ -190,6 +192,36 @@ static ULONG lb_render(struct Hook *h, struct Node *node, struct LBDrawMsg *msg)
     return LBCB_OK;
 }
 
+/* the name's column, when the system's font cannot write the name */
+static ULONG name_render(struct Hook *h, struct Node *node, struct LBDrawMsg *msg)
+{
+    struct RastPort *rp = msg->lbdm_RastPort;
+    struct Rectangle *b = &msg->lbdm_Bounds;
+    ZEntry *e = NULL;
+    LONG fit;
+    BOOL sel = msg->lbdm_State == LBR_SELECTED;
+
+    if (msg->lbdm_MethodID != LB_DRAW)
+        return LBCB_UNKNOWN;
+    GetListBrowserNodeAttrs(node, LBNA_UserData, (ULONG)&e, TAG_DONE);
+    if (!e || !e->name)
+        return LBCB_OK;
+    SetAPen(rp, zdri ? zdri->dri_Pens[sel ? FILLTEXTPEN : TEXTPEN] : 1);
+    SetDrMd(rp, JAM1);
+    fit = ut_fit(rp, e->name, strlen(e->name), b->MaxX - b->MinX + 1);
+    Move(rp, b->MinX, b->MinY + (b->MaxY - b->MinY + 1 - rp->TxHeight) / 2 + rp->TxBaseline);
+    ut_text(rp, e->name, fit);
+    return LBCB_OK;
+}
+
+struct Hook *name_hook(void)
+{
+    static struct Hook nh;
+    nh.h_Entry = lb_hook.h_Entry;
+    nh.h_SubEntry = (ULONG (*)())name_render;
+    return &nh;
+}
+
 struct Hook *icon_hook(void)
 {
     return &lb_hook;
@@ -198,7 +230,7 @@ struct Hook *icon_hook(void)
 /* ------------------------------------------------------------------ */
 /* image class "zicon" for buttons                                     */
 
-struct ZIconData { LONG icon; };
+struct ZIconData { LONG icon; const char *text; LONG n; WORD pen; BOOL bold; };     /* text: a name instead */
 
 static ULONG zicon_dispatch(Class *cl, Object *o, Msg msg)
 {
@@ -208,6 +240,7 @@ static ULONG zicon_dispatch(Class *cl, Object *o, Msg msg)
         if (n) {
             struct ZIconData *d = INST_DATA(cl, n);
             struct Image *im = (struct Image *)n;
+            d->text = NULL;
             d->icon = GetTagData(ZIA_Icon, ZI_FILE, ((struct opSet *)msg)->ops_AttrList);
             im->Width = 16;
             im->Height = ZICONH;
@@ -226,6 +259,22 @@ static ULONG zicon_dispatch(Class *cl, Object *o, Msg msg)
             y += (m->imp_Dimensions.Height - ZICONH) / 2;
         }
         SetDrMd(m->imp_RPort, JAM1);
+        if (d->text) {
+            struct RastPort *rp = m->imp_RPort;
+            LONG n = strlen(d->text);
+            if (n > d->n) n = d->n;     /* what fits (name_image_set) */
+            SetAPen(rp, d->pen);
+            if (zdri) SetFont(rp, zdri->dri_Font);
+            x = im->LeftEdge + m->imp_Offset.X;
+            y = im->TopEdge + m->imp_Offset.Y + rp->TxBaseline;
+            Move(rp, x, y);
+            ut_text(rp, d->text, n);
+            if (d->bold) {
+                Move(rp, x + 1, y);
+                ut_text(rp, d->text, n);
+            }
+            return 0;
+        }
         if (m->imp_State == IDS_DISABLED || m->imp_State == IDS_SELECTEDDISABLED ||
             m->imp_State == IDS_INACTIVEDISABLED)
             icon_draw_mono(m->imp_RPort, d->icon, x, y, ipen[15]);
@@ -235,6 +284,29 @@ static ULONG zicon_dispatch(Class *cl, Object *o, Msg msg)
     }
     }
     return DoSuperMethodA(cl, o, msg);
+}
+
+/* text for a button that the system's font cannot write (text stays the
+ * caller's), and its look: no wider than width */
+Object *name_image(void)
+{
+    return zicon_class ? NewObject(zicon_class, NULL, TAG_DONE) : NULL;
+}
+
+void name_image_set(Object *o, const char *text, WORD width, WORD pen, BOOL bold)
+{
+    struct ZIconData *d = INST_DATA(zicon_class, o);
+    struct RastPort rp;
+    struct TextFont *tf = zdri->dri_Font;
+    InitRastPort(&rp);
+    SetFont(&rp, tf);
+    d->n = ut_fit(&rp, text, strlen(text), width);
+    ut_prepare(tf, text, strlen(text));
+    d->text = text;
+    d->pen = pen;
+    d->bold = bold;
+    ((struct Image *)o)->Width = width;     /* on the left of it, as other headers */
+    ((struct Image *)o)->Height = tf->tf_YSize;
 }
 
 Object *icon_image(int icon)

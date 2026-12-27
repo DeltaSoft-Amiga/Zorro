@@ -26,6 +26,7 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "utext.h"
 #include "net.h"
 #include "archive.h"
 #include "find.h"
@@ -99,8 +100,14 @@ static BOOL substr_nocase(const char *hay, const char *needle)
 
 static BOOL text_match(const char *pat, const char *cpat, BOOL wild, const char *name)
 {
+    char typed[ZNAME_MAX];
     if (!pat[0])
         return TRUE;
+    /* the pattern is in the keyboard's letters, unless it came in UTF-8 */
+    if (ut_wide(name, strlen(name)) && !ut_wide(pat, strlen(pat))) {
+        ut_typable(name, typed, sizeof(typed));
+        name = typed;
+    }
     if (wild)
         return MatchPatternNoCase((STRPTR)cpat, (STRPTR)name) != 0;
     return substr_nocase(name, pat);

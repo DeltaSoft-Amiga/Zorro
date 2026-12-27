@@ -1721,7 +1721,7 @@ void fileops_rename(Pane *p)
     if (lost_server(p))
         return;
     xstrlcpy(name, e->name, sizeof(name));
-    if (!gui_ask("Zorro - Rename", "New name:", name, sizeof(name)) || !name[0] ||
+    if (!gui_ask_name("Zorro - Rename", "New name:", name, sizeof(name)) || !name[0] ||
         !strcmp(name, e->name))
         return;
     if (strchr(name, '/') || strchr(name, ':')) {
@@ -1766,7 +1766,7 @@ void fileops_mkdir(Pane *p)
     BPTR l;
     if (lost_server(p))
         return;
-    if (!gui_ask("Zorro - New Folder", "Folder name:", name, sizeof(name)) || !name[0])
+    if (!gui_ask_name("Zorro - New Folder", "Folder name:", name, sizeof(name)) || !name[0])
         return;
     if (strchr(name, '/') || strchr(name, ':')) {
         gui_message("Zorro", "A name cannot contain \"/\" or \":\".");
@@ -1862,7 +1862,7 @@ void fileops_compress(Pane *p)
         snprintf(name, sizeof(name), "%s.lha", path_file(v[0]));
     else
         snprintf(name, sizeof(name), "%s.lha", path_file(p->path)[0] ? path_file(p->path) : "Archive");
-    if (!gui_ask("Zorro - Compress", "Archive name (.lha or .zip):", name, sizeof(name)) || !name[0]) {
+    if (!gui_ask_name("Zorro - Compress", "Archive name (.lha or .zip):", name, sizeof(name)) || !name[0]) {
         free_paths(v, n);
         return;
     }

@@ -54,6 +54,7 @@
 #include <intuition/intuitionbase.h>
 #include <dos/dostags.h>
 #include "zorro.h"
+#include "utext.h"
 #include "ctxmenu.h"
 #include "desktop.h"
 #include "wbpatch.h"
@@ -514,7 +515,7 @@ static void icon_box(DIcon *d, struct Rectangle *r)
     r->MinX = l;
     r->MinY = d->y;
     r->MaxX = rr;
-    r->MaxY = d->y + d->ih + 2 + fonth;
+    r->MaxY = d->y + d->ih + 2 + fonth + UT_DOWN(fonth);
 }
 
 static BOOL overlaps(const struct Rectangle *a, const struct Rectangle *b)
@@ -526,6 +527,7 @@ static void draw_icon(struct RastPort *rp, DIcon *d)
 {
     struct Rectangle r;
     WORD tx, ty;
+    BOOL wide;
     LONG n = strlen(d->label);
     struct DiskObject *img = d->tdob ? d->tdob : d->dob;
 
@@ -540,11 +542,12 @@ static void draw_icon(struct RastPort *rp, DIcon *d)
     } else {
         icon_draw_scaled(rp, kind_icon(d->kind), d->x, d->y, 2);
     }
+    wide = ut_wide(d->label, n);
     tx = d->x + (d->iw - d->lw) / 2;
     ty = d->y + d->ih + 2;
     if (d->sel) {
         SetAPen(rp, zdri->dri_Pens[FILLPEN]);
-        RectFill(rp, tx - 2, ty - 1, tx + d->lw + 1, ty + fonth - 1);
+        RectFill(rp, tx - 2, ty - 1 - (wide ? UT_UP(fonth) : 0), tx + d->lw + 1, ty + fonth - 1 + (wide ? UT_DOWN(fonth) : 0));
         SetAPen(rp, zdri->dri_Pens[FILLTEXTPEN]);
         SetDrMd(rp, JAM1);
     } else {
@@ -553,7 +556,7 @@ static void draw_icon(struct RastPort *rp, DIcon *d)
         SetDrMd(rp, fmode == JAM2 ? JAM2 : JAM1);
     }
     Move(rp, tx, ty + rp->Font->tf_Baseline);
-    Text(rp, d->label, n);
+    ut_text(rp, d->label, n);
     SetDrMd(rp, JAM1);
 }
 
@@ -629,7 +632,7 @@ static void measure(DIcon *d)
         d->iw = 32;
         d->ih = 32;
     }
-    d->lw = TextLength(zdesk->RPort, d->label, strlen(d->label));
+    d->lw = ut_length(zdesk->RPort, d->label, strlen(d->label));
 }
 
 static void free_icon(DIcon *d)

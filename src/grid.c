@@ -39,6 +39,7 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "utext.h"
 #include "icons16.h"
 
 #define GRIDA_Pane   (TAG_USER + 0x5A0001)
@@ -182,9 +183,9 @@ static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
     struct DiskObject *dob;
     struct Rectangle r;
     char label[64];
-    struct TextExtent te;
     LONG fit, len;
     WORD tx, ty, tw;
+    BOOL wide;
     UWORD *pens = dri->dri_Pens;
     struct TextFont *tf = rp->Font;
 
@@ -226,25 +227,28 @@ static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, GridState *s,
 
     /* the label, shortened to the cell */
     len = strlen(e->name);
-    fit = TextFit(rp, e->name, len, &te, NULL, 1, CELL_W - 6, tf->tf_YSize + 1);
+    fit = ut_fit(rp, e->name, len, CELL_W - 6);
     if (fit < len && fit > 2) {
-        xstrlcpy(label, e->name, fit - 1 < (LONG)sizeof(label) ? fit - 1 : sizeof(label));
+        fit = ut_fit(rp, e->name, len, CELL_W - 6 - TextLength(rp, (STRPTR)"..", 2));
+        xstrlcpy(label, e->name, fit + 1 < (LONG)sizeof(label) - 2 ? fit + 1 : sizeof(label) - 2);
         strcat(label, "..");
-        fit = TextFit(rp, label, strlen(label), &te, NULL, 1, CELL_W - 6, tf->tf_YSize + 1);
+        fit = strlen(label);
     } else
         xstrlcpy(label, e->name, sizeof(label));
-    tw = TextLength(rp, label, fit);
+    wide = ut_wide(label, fit);
+    tw = ut_length(rp, label, fit);
     tx = x + (CELL_W - tw) / 2;
     ty = y + ICON_H + 4;
     if (sel) {
         SetAPen(rp, pens[FILLPEN]);
-        RectFill(rp, tx - 2, ty - 1, tx + tw + 1, ty + tf->tf_YSize);
+        WORD up = wide ? UT_UP(tf->tf_YSize) : 0, down = wide ? UT_DOWN(tf->tf_YSize) : 0;
+        RectFill(rp, tx - 2, ty - 1 - up, tx + tw + 1, ty + tf->tf_YSize + down);
         SetAPen(rp, pens[FILLTEXTPEN]);
     } else
         SetAPen(rp, pens[TEXTPEN]);
     SetDrMd(rp, JAM1);
     Move(rp, tx, ty + tf->tf_Baseline);
-    Text(rp, label, fit);
+    ut_text(rp, label, fit);
     if (cursor) {
         SetAPen(rp, pens[sel ? FILLTEXTPEN : TEXTPEN]);
         SetDrPt(rp, 0xAAAA);

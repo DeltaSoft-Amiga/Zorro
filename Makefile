@@ -16,7 +16,7 @@ LDFLAGS := -noixemul -s
 LIBS    := -lamiga -lm
 ASFLAGS := -Fhunk -m$(CPU) -quiet -I$(PREFIX)/m68k-amigaos/ndk-include
 
-SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c netmod.c grid.c prefs.c virt.c desktop.c wbpatch.c theme.c dnd.c deps.c ctxmenu.c tabs.c search.c openwith.c wallpaper.c session.c rename.c themewin.c palette.c tabbar.c find.c sync.c lha.c programs.c
+SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c netmod.c grid.c prefs.c virt.c desktop.c wbpatch.c theme.c dnd.c deps.c ctxmenu.c tabs.c search.c openwith.c wallpaper.c session.c rename.c themewin.c palette.c tabbar.c find.c sync.c lha.c programs.c utext.c
 OBJS := $(addprefix build/,$(SRCS:.c=.o))
 ASMS := $(wildcard src/asm/*.s)
 AOBJS := $(patsubst src/asm/%.s,build/%.o,$(ASMS))
@@ -41,7 +41,8 @@ Zorro: $(OBJS) $(AOBJS)
 
 build/deps.o: src/webpaths.h
 
-build/%.o: src/%.c src/zorro.h src/cmd.h src/fileops.h src/archive.h src/net.h src/icons16.h src/desktop.h src/wbpatch.h src/ctxmenu.h src/find.h | build
+build/utext.o: third_party/stb/stb_truetype.h
+build/%.o: src/%.c src/zorro.h src/utext.h src/cmd.h src/fileops.h src/archive.h src/net.h src/icons16.h src/desktop.h src/wbpatch.h src/ctxmenu.h src/find.h | build
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 # SFTP and SMB: files of their own, loaded when needed (src/mod/modapi.h)

@@ -19,6 +19,7 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "utext.h"
 #include "icons16.h"
 
 #define BM_FILE "ENVARC:Zorro/Bookmarks"
@@ -168,6 +169,26 @@ static void collect(void)
     }
 }
 
+/* a name that the system's font cannot write */
+static ULONG name_draw(struct Hook *h, struct Node *node, struct LBDrawMsg *msg)
+{
+    struct RastPort *rp = msg->lbdm_RastPort;
+    struct Rectangle *b = &msg->lbdm_Bounds;
+    struct Place *pl = NULL;
+    (void)h;
+    if (msg->lbdm_MethodID != LB_DRAW)
+        return LBCB_UNKNOWN;
+    GetListBrowserNodeAttrs(node, LBNA_UserData, (ULONG)&pl, TAG_DONE);
+    if (!pl)
+        return LBCB_OK;
+    SetAPen(rp, zdri ? zdri->dri_Pens[msg->lbdm_State == LBR_SELECTED ? FILLTEXTPEN : TEXTPEN] : 1);
+    SetDrMd(rp, JAM1);
+    Move(rp, b->MinX, b->MinY + (b->MaxY - b->MinY + 1 - rp->TxHeight) / 2 + rp->TxBaseline);
+    ut_text(rp, pl->label, ut_fit(rp, pl->label, strlen(pl->label), b->MaxX - b->MinX + 1));
+    return LBCB_OK;
+}
+static struct Hook nhook = { { NULL, NULL }, (ULONG (*)())HookEntry, (ULONG (*)())name_draw, NULL };
+
 static void build(void)
 {
     struct Node *n;
@@ -177,6 +198,9 @@ static void build(void)
         FreeListBrowserNode(n);
     for (i = 0; i < PS->nplaces; i++) {
         struct Place *pl = &PS->places[i];
+        BOOL wide = ut_wide(pl->label, strlen(pl->label));
+        if (wide)
+            ut_prepare(zdri && zdri->dri_Font ? zdri->dri_Font : zscr->RastPort.Font, pl->label, strlen(pl->label));
         if (pl->icon < 0)
             n = AllocListBrowserNode(2,
                     LBNA_UserData, (ULONG)pl,
@@ -190,7 +214,8 @@ static void build(void)
                     LBNA_UserData, (ULONG)pl,
                     LBNA_Column, 0, LBNCA_RenderHook, (ULONG)&phook,
                                     LBNCA_HookHeight, ZICONH,
-                    LBNA_Column, 1, LBNCA_Text, (ULONG)pl->label,
+                    LBNA_Column, 1, wide ? LBNCA_RenderHook : LBNCA_Text, wide ? (ULONG)&nhook : (ULONG)pl->label,
+                                    wide ? LBNCA_HookHeight : TAG_IGNORE, ZICONH,
                     TAG_DONE);
         if (n)
             AddTail(&PS->pnodes, n);

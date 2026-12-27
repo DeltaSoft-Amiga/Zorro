@@ -76,6 +76,12 @@ cp $X/zip/ZIP232/DOCS/LICENSE $P/Extras/Zip/LICENSE
   echo "(Aminet util/libs/AmiSSL-v5-OS3.lha). It is not a part of Zorro."; echo
   sed -n '/^AmiSSL v1 *Copyright/,/hyc@highlandsun/p' $X/ssl/AmiSSL/Doc/AmiSSL.doc; echo
   cat /usr/share/common-licenses/Apache-2.0; } > $P/Licences/AmiSSL.txt
+# the letters of all alphabets (utext.c, and Tachyon's src_c/letras.c), kept in EXTRAS_SRC/fonts: the ones with
+# numbers from 80 on are the big Asian ones, which the installer asks for
+[ -f $E/fonts/60-DejaVuSans.ttf ] && [ -f $E/fonts/LICENCES.txt ] || { echo "no fonts in $E/fonts" >&2; exit 1; }
+mkdir -p $P/Extras/Fonts $P/Extras/Fonts-Asian
+cp $E/fonts/[1-7]*.ttf $P/Extras/Fonts/; cp $E/fonts/[89]*.ttf $P/Extras/Fonts-Asian/
+cp $E/fonts/LICENCES.txt $P/Licences/Fonts.txt
 # the libraries in ZorroTheme
 for l in zlib:LICENSE xz:COPYING bzip2:LICENSE nanosvg:LICENSE.txt; do
     { echo "ZorroTheme contains ${l%%:*} (see src/ztheme/ext/README.md in Zorro's source"
@@ -90,10 +96,10 @@ for t in $THEMES; do
     cmds="$cmds|Work:zmktheme Work:pkg/$t-$SIZE.ztb Work:pkg/Zorro-$V/Themes/$t|Work:zmktheme Work:pkg/$t-16.ztb Work:pkg/Zorro-$V/Themes/$t/16"
 done
 IFS='|'
-AMIRUN_TIMEOUT=300 $AMIRUN $cmds 'Delete >NIL: Work:pkg/#?.ztb' 'CD Work:pkg' \
+AMIRUN_TIMEOUT=900 $AMIRUN $cmds 'Delete >NIL: Work:pkg/#?.ztb' 'CD Work:pkg' \
     "Delete >NIL: Work:Zorro-$V.lha Work:Zorro-$V-small.lha" \
     "C:LhA -r -a -q a Work:Zorro-$V.lha Zorro-$V" "C:LhA -q t Work:Zorro-$V.lha" \
-    "Delete >NIL: Zorro-$V/Extras ALL" "Delete >NIL: Zorro-$V/Licences/AmiSSL.txt Zorro-$V/Licences/Zip.txt Zorro-$V/Licences/Tachyon.txt" \
+    "Delete >NIL: Zorro-$V/Extras ALL" "Delete >NIL: Zorro-$V/Licences/AmiSSL.txt Zorro-$V/Licences/Zip.txt Zorro-$V/Licences/Tachyon.txt Zorro-$V/Licences/Fonts.txt" \
     "C:LhA -r -a -q a Work:Zorro-$V-small.lha Zorro-$V" "C:LhA -q t Work:Zorro-$V-small.lha"
 unset IFS
 # every icon of the themes must be there: 27 of each size
