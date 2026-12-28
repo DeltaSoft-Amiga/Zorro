@@ -950,15 +950,19 @@ static BOOL hold_clicks(struct Window *w, struct Requester *rq)
 }
 
 /* layout.gadget remembers which of its children the mouse was last over
- * (GM_HITTEST) and hands that one every turn of the wheel, also when it has
+ * (GM_HELPTEST) and hands that one every turn of the wheel, also when it has
  * been taken out and disposed of since: a jump into freed memory, now and
- * then the whole machine started again. A hit test far outside makes it
+ * then the whole machine started again. A help test far outside makes it
  * forget: to be called whenever a child has left the group. */
 static void forget_child(void)
 {
-    if (G->rightgrp && zwin)
-        DoGadgetMethod((struct Gadget *)G->rightgrp, zwin, NULL, GM_HITTEST, NULL,
-                       ((ULONG)(UWORD)-20000 << 16) | (UWORD)-20000);
+    struct gpHitTest h;
+    if (!G->rightgrp)
+        return;
+    h.MethodID = GM_HELPTEST;
+    h.gpht_GInfo = NULL;
+    h.gpht_Mouse.X = h.gpht_Mouse.Y = -20000;
+    DoMethodA(G->rightgrp, (Msg)&h);
 }
 
 static void rebuild_panes2(void);
