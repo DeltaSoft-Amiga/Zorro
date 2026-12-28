@@ -384,9 +384,12 @@ static void draw_frame(struct Gadget *g, ZList *l, struct RastPort *rp)
 static void bars(struct Gadget *g, struct ZlInst *zi, struct GadgetInfo *gi, struct RastPort *rp, BOOL full)
 {
     ZList *l = zi->l;
-    LONG vis = rows_whole(l), tot = l->n;
-    if (l->op->height)                  /* rows of different heights: so that top_max() is the end */
-        vis = l->n - top_max(l);
+    LONG vis, tot;
+    zl_lock();                          /* (Places looks at the labels for the heights) */
+    tot = l->n;
+    /* rows of different heights: so that top_max() is the end */
+    vis = l->op->height ? tot - top_max(l) : rows_whole(l);
+    zl_unlock();
     if (zi->vs) {
         if (full) {
             struct TagItem t[] = {

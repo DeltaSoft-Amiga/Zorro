@@ -143,7 +143,9 @@ static BOOL get_key(ULONG *key, BOOL make)
     return TRUE;
 }
 
-/* the text of the file (FreeVec it with drop()), "" when there is none */
+/* the text of the file (FreeVec it with drop()), "" when there is none or it
+ * cannot be opened any more (another key). NULL: no memory, or the disk does
+ * not read: then nothing may be written, or all that is kept would be lost */
 static char *load(void)
 {
     ULONG key[8];
@@ -151,9 +153,13 @@ static char *load(void)
     UBYTE *b = AllocVec(K_MAX, MEMF_ANY);
     BPTR f;
     LONG n = 0;
-    if (t && b && (f = safe_read(K_FILE))) {
+    BOOL ok = t && b;
+    if (ok && !(f = safe_read(K_FILE)))
+        ok = IoErr() == ERROR_OBJECT_NOT_FOUND || IoErr() == ERROR_DIR_NOT_FOUND;
+    else if (ok) {
         n = Read(f, b, K_MAX);
         Close(f);
+        ok = n >= 0;
         if (n > K_HEAD + 16 && n < K_MAX && !memcmp(b, "ZLG1", 4) && get_key(key, FALSE)) {
             ULONG nonce[3];
             memcpy(nonce, b + 4, 12);
@@ -165,6 +171,10 @@ static char *load(void)
         wipe(b, K_MAX);
     }
     FreeVec(b);
+    if (!ok) {
+        FreeVec(t);
+        t = NULL;
+    }
     return t;
 }
 
