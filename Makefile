@@ -28,7 +28,7 @@ TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
 
 ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu zweb)
 
-all: Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate $(ZCMDS)
+all: Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip $(ZCMDS)
 
 # the z-commands: small Shell commands that work with Zorro
 C/%: src/zcmd/%.c src/zcmd/zcmd.h src/webpaths.h
@@ -42,6 +42,8 @@ Zorro: $(OBJS) $(AOBJS)
 build/deps.o: src/webpaths.h
 
 build/gui.o build/login.o build/palette.o build/rename.o: src/strfield.h
+build/gui.o build/strfield.o: src/keylatin.h
+build/strfield.o: src/cliptext.h
 
 build/utext.o: src/utf8.h src/mod/modapi.h
 build/archive.o build/unzip.o build/fileops.o: src/unzip.h
@@ -93,9 +95,14 @@ ZorroMeter: src/meter/zmeter.c src/net/stack.h src/visinfo.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS) -lm
 	@ls -l $@ | awk '{print "ZorroMeter:", $$5, "bytes"}'
 
-ZorroNet: src/net/zorronet.c src/net/stack.h | build
-	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS) -lm
+ZorroNet: src/net/zorronet.c src/strfield.c src/net/stack.h src/strfield.h src/cliptext.h src/keylatin.h | build
+	$(CC) $(CFLAGS) -DSF_ALONE -o $@ $(filter %.c,$^) $(LDFLAGS) $(LIBS) -lm
 	@ls -l $@ | awk '{print "ZorroNet:", $$5, "bytes"}'
+
+# ZorroClip: a commodity, the clipboard on Ctrl in the text fields of all programs
+ZorroClip: src/clip/zorroclip.c src/cliptext.h src/keylatin.h | build
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
+	@ls -l $@ | awk '{print "ZorroClip:", $$5, "bytes"}'
 
 # ZorroUpdate: new versions from GitHub, over AmiSSL
 ZorroUpdate: src/update/zupdate.c src/update/unlha.c src/update/catalogue.c src/update/unlha.h src/update/catalogue.h src/update/keys.h src/webpaths.h src/zcmd/zcmd.h | build
@@ -137,6 +144,6 @@ test: Zorro
 	cp Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools $(TESTDIR)/
 
 clean:
-	rm -rf build Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate C
+	rm -rf build Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip C
 
 .PHONY: all test clean

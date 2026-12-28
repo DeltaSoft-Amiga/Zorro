@@ -47,6 +47,7 @@
 #include "fileops.h"
 #include "wbpatch.h"
 #include "ctxmenu.h"
+#include "keylatin.h"
 #include <proto/layers.h>
 #include <proto/wb.h>
 #include <dos/dostags.h>
@@ -921,6 +922,19 @@ void gui_set_active(int i)
     gui_update_status();
 }
 
+/* Shift, Ctrl, Alt and Amiga of the key or mouse button that is being handled. window.class
+ * tells them (WINDOW_Qualifier) only since V47: on AmigaOS 3.9 every key came without them */
+static UWORD lastqual;
+
+static ULONG qual_hook(register struct Hook *h __asm("a0"), register Object *o __asm("a2"),
+                       register struct IntuiMessage *im __asm("a1"))
+{
+    lastqual = im->Qualifier;
+    return 0;
+}
+
+static struct Hook qualhook = { { NULL, NULL }, (ULONG (*)())qual_hook, NULL, NULL };
+
 /* clicks still waiting in the window's port name their gadget, and
  * window.class looks into it: not when the gadget is gone (the ID says enough) */
 static void forget_clicks(void)
@@ -1252,6 +1266,8 @@ BOOL gui_new_window(const char *path, BOOL split)
         G->appicon ? WINDOW_Icon : TAG_IGNORE, (ULONG)G->appicon,
         WINDOW_IconNoDispose, TRUE,
         WINDOW_MenuStrip, (ULONG)G->menus,
+        WINDOW_IDCMPHook, (ULONG)&qualhook,
+        WINDOW_IDCMPHookBits, IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS,
         WINDOW_GadgetHelp, TRUE,
         WINDOW_HintInfo, (ULONG)hints,
         WINDOW_ParentGroup, G->root = VLayoutObject,
@@ -2249,6 +2265,8 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
     }
 
     ch = key_char(code, qual);
+    if (ctrl || ramiga)
+        ch = key_latin(code, ch);
     if (!ch)
         return TRUE;
 
@@ -2938,11 +2956,8 @@ static void drag_drop(void)
     struct Layer *ly;
     struct Window *w = NULL;
     char dest[ZPATH_MAX];
-    ULONG qual = 0;
-    BOOL move;
+    BOOL move = (lastqual & Q_SHIFT) != 0;
 
-    GetAttr(WINDOW_Qualifier, zwinobj, &qual);
-    move = (qual & Q_SHIFT) != 0;
     drag_end();
 
     LockLayerInfo(&scr->LayerInfo);
@@ -3032,11 +3047,8 @@ BOOL gui_handle(ULONG result, UWORD code)
     case WMHI_CLOSEWINDOW:
         return gui_hide();
 
-    case WMHI_RAWKEY: {
-        ULONG qual = 0;
-        GetAttr(WINDOW_Qualifier, zwinobj, &qual);
-        return gui_rawkey(code, (UWORD)qual);
-    }
+    case WMHI_RAWKEY:
+        return gui_rawkey(code, lastqual);
 
     case WMHI_MENUPICK: {
         UWORD num = code;

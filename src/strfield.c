@@ -3,15 +3,19 @@
  * string.gadget has the clipboard on the right Amiga key (C, X, V, and A marks
  * all). Everywhere else in Zorro these four are on Ctrl too, and in a field
  * they typed a control character. So our fields are of a class of our own
- * that hands Ctrl on as the right Amiga key. Copying is string.gadget's, also
- * that a password is never copied. Pasting is ours: string.gadget 47 writes
- * behind its buffers when the text is longer than the field, and puts line
- * ends and control characters into the names.
+ * that takes these four itself. Pasting: string.gadget 47 writes behind its
+ * buffers when the text is longer than the field, and puts line ends and
+ * control characters into the names. Copying: that of AmigaOS 3.9 copies all
+ * of the text and only deletes when it should cut, and with a Greek keymap
+ * none of them knows the keys. A password is never copied.
  *
  * A gadget runs in input.device, which must not wait for the clipboard: the
  * machine stands still. So Ctrl+V only wakes a small process, "Zorro
  * Clipboard". It reads the line, and the gadget takes it at the next event
- * (Intuition sends one ten times a second). */
+ * (Intuition sends one ten times a second). It writes what is copied, too.
+ *
+ * ZorroNet has it as well (SF_ALONE: without Copy Path and Copy Name).
+ * ZorroClip (src/clip) does the same for the fields of other programs. */
 #include <exec/memory.h>
 #include <intuition/intuition.h>
 #include <intuition/classes.h>
@@ -32,6 +36,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "zorro.h"
+#include "cliptext.h"
 
 #define ALTS    (IEQUALIFIER_LALT | IEQUALIFIER_RALT)
 
@@ -46,54 +51,32 @@ static volatile UWORD pstate;
 static Object *volatile pfor;           /* whose Ctrl+V; NULL: it is not wanted any more */
 static char ptext[ZPATH_MAX];
 static LONG plen;
+static char ctext[ZPATH_MAX];           /* what was copied and is not written yet: under Forbid() */
+static volatile LONG clen;
 static struct Process *volatile child;
 static struct Task *volatile owner;
 static volatile BOOL quit;
 
 struct SfInst {
     ULONG max;                          /* STRINGA_MaxChars, with the 0 at the end */
+    BOOL secret;
 };
-
-/* The first line of the clipboard that is not empty, without control characters; its length */
-static LONG clip_line(char *out, LONG room)
-{
-    struct IFFHandle *iff;
-    LONG n = 0;
-    BOOL end = FALSE;
-    if ((iff = AllocIFF())) {
-        if ((iff->iff_Stream = (ULONG)OpenClipboard(PRIMARY_CLIP))) {
-            InitIFFasClip(iff);
-            if (!OpenIFF(iff, IFFF_READ)) {
-                if (!StopChunk(iff, MAKE_ID('F','T','X','T'), MAKE_ID('C','H','R','S')))
-                    while (!end && !ParseIFF(iff, IFFPARSE_SCAN)) {
-                        UBYTE b[64];
-                        LONG k, i;
-                        while (!end && (k = ReadChunkBytes(iff, b, sizeof(b))) > 0)
-                            for (i = 0; i < k && !end; i++) {
-                                UBYTE c = b[i] == '\t' ? ' ' : b[i];
-                                if (c == '\n' || c == '\r')
-                                    end = n > 0;
-                                else if (c >= 32 && c != 127) {
-                                    if (n < room) out[n++] = c;
-                                    else end = TRUE;
-                                }
-                            }
-                    }
-                CloseIFF(iff);
-            }
-            CloseClipboard((struct ClipboardHandle *)iff->iff_Stream);
-        }
-        FreeIFF(iff);
-    }
-    return n;
-}
 
 static void clip_process(void)
 {
+    static char out[ZPATH_MAX];
     ULONG got;
+    LONG n;
     ((struct Process *)FindTask(NULL))->pr_WindowPtr = (APTR)-1;      /* no requesters */
     do {
         got = Wait(SIGBREAKF_CTRL_F | SIGBREAKF_CTRL_C);
+        Forbid();
+        if ((n = clen))
+            CopyMem(ctext, out, n);
+        clen = 0;
+        Permit();
+        if (n)                          /* first: it may be pasted already */
+            text_to_clipboard(out, n);
         if (pstate == P_ASKED && !quit) {
             plen = clip_line(ptext, sizeof(ptext));
             pstate = P_READY;
@@ -104,56 +87,18 @@ static void clip_process(void)
     Signal(owner, SIGF_SINGLE);
 }
 
-/* the line that was read at the cursor, or in the place of what is marked */
-static void paste(Class *cl, Object *o, struct GadgetInfo *gi)
-{
-    struct SfInst *si = INST_DATA(cl, o);
-    STRPTR was = NULL;
-    ULONG mark = ~0UL, at = 0;
-    LONG len, from, to, n = plen, room;
-    char *t;
-
-    GetAttr(STRINGA_TextVal, o, (ULONG *)&was);
-    GetAttr(STRINGA_BufferPos, o, &at);
-    GetAttr(STRINGA_Mark, o, &mark);
-    len = was ? strlen((char *)was) : 0;
-    from = to = (WORD)at < 0 ? 0 : (WORD)at > len ? len : (WORD)at;
-    if ((WORD)(mark >> 16) >= 0 && (WORD)mark >= (WORD)(mark >> 16) && (WORD)mark < len) {
-        from = mark >> 16;              /* both ends are in it */
-        to = (WORD)mark + 1;
-    }
-    room = (LONG)si->max - 1 - (len - (to - from));
-    if (n > room)                       /* not half a letter of UTF-8 */
-        for (n = room; n > 0 && ((UBYTE)ptext[n] & 0xC0) == 0x80; n--) ;
-    if (n > 0 && (t = AllocVec(len + n + 1, MEMF_ANY))) {
-        struct TagItem tags[4];
-        struct opSet set;
-        CopyMem(was, t, from);
-        CopyMem(ptext, t + from, n);
-        CopyMem(was + to, t + from + n, len - to);
-        t[len - (to - from) + n] = 0;
-        tags[0].ti_Tag = STRINGA_Mark;      tags[0].ti_Data = ~0UL;
-        tags[1].ti_Tag = STRINGA_TextVal;   tags[1].ti_Data = (ULONG)t;
-        tags[2].ti_Tag = STRINGA_BufferPos; tags[2].ti_Data = from + n;
-        tags[3].ti_Tag = TAG_DONE;
-        set.MethodID = OM_SET;
-        set.ops_AttrList = tags;
-        set.ops_GInfo = gi;
-        DoSuperMethodA(cl, o, (Msg)&set);
-        gui_pasted();
-        FreeVec(t);
-    }
-}
-
 /* It runs in input.device */
 static ULONG sf_dispatch(register Class *cl __asm("a0"), register Object *o __asm("a2"),
                          register Msg msg __asm("a1"))
 {
     if (msg->MethodID == OM_NEW) {
         ULONG r = DoSuperMethodA(cl, o, msg);
-        if (r)
-            ((struct SfInst *)INST_DATA(cl, r))->max =
-                GetTagData(STRINGA_MaxChars, 128, ((struct opSet *)msg)->ops_AttrList);
+        if (r) {
+            struct SfInst *si = INST_DATA(cl, r);
+            struct TagItem *t = ((struct opSet *)msg)->ops_AttrList;
+            si->max = GetTagData(STRINGA_MaxChars, 128, t);
+            si->secret = GetTagData(STRINGA_HookType, SHK_CUSTOM, t) == SHK_PASSWORD;
+        }
         return r;
     }
     if ((msg->MethodID == GM_GOINACTIVE || msg->MethodID == OM_DISPOSE) && pfor == o)
@@ -164,35 +109,50 @@ static ULONG sf_dispatch(register Class *cl __asm("a0"), register Object *o __as
         UWORD q = ie ? ie->ie_Qualifier : 0;
         BOOL ctrl = (q & IEQUALIFIER_CONTROL) != 0;
         if (pstate == P_READY) {
-            if (pfor == o)
-                paste(cl, o, in->gpi_GInfo);
+            if (pfor == o && plen > 0 && field_replace(cl, o, in->gpi_GInfo, NULL, ptext, plen, ((struct SfInst *)INST_DATA(cl, o))->max))
+                gui_pasted();
             memset(ptext, 0, sizeof(ptext));    /* it may be a password */
             pfor = NULL;
             pstate = P_IDLE;
         }
         if (ie && ie->ie_Class == IECLASS_RAWKEY && !(q & (ALTS | IEQUALIFIER_LCOMMAND)) && ie->ie_Code < 0x40 &&
             ctrl != ((q & IEQUALIFIER_RCOMMAND) != 0)) {
-            struct InputEvent k = *ie;
-            UBYTE b[4];
-            k.ie_NextEvent = NULL;
-            k.ie_Qualifier = 0;
-            k.ie_EventAddress = NULL;           /* no dead key before it */
-            if (MapRawKey(&k, (STRPTR)b, sizeof(b), NULL) == 1) {
-                if (b[0] == 'v' && child) {
-                    pfor = o;           /* (one that was asked for and not taken: this one's now) */
-                    if (pstate == P_IDLE) {
-                        pstate = P_ASKED;
-                        Signal(&child->pr_Task, SIGBREAKF_CTRL_F);
-                    }
+            BOOL native;
+            UBYTE c = clip_key(ie, &native);
+            if (c == 'v' && child) {
+                pfor = o;               /* (one that was asked for and not taken: this one's now) */
+                if (pstate == P_IDLE) {
+                    pstate = P_ASKED;
+                    Signal(&child->pr_Task, SIGBREAKF_CTRL_F);
+                }
+                return GMR_MEACTIVE;
+            }
+            if ((c == 'c' || c == 'x') && child) {
+                struct SfInst *si = INST_DATA(cl, o);
+                LONG n;
+                if (si->secret)
                     return GMR_MEACTIVE;
+                Forbid();
+                if ((n = field_copy(o, ctext, sizeof(ctext))))
+                    clen = n;
+                Permit();
+                if (n) {
+                    Signal(&child->pr_Task, SIGBREAKF_CTRL_F);
+                    if (c == 'x' && field_replace(cl, o, in->gpi_GInfo, NULL, "", 0, si->max))
+                        gui_pasted();
                 }
-                if (ctrl && (b[0] == 'c' || b[0] == 'x' || b[0] == 'v' || b[0] == 'a')) {
-                    struct gpInput my = *in;
-                    k = *ie;
-                    k.ie_Qualifier = (q & ~IEQUALIFIER_CONTROL) | IEQUALIFIER_RCOMMAND;
-                    my.gpi_IEvent = &k;
-                    return DoSuperMethodA(cl, o, (Msg)&my);
-                }
+                return GMR_MEACTIVE;
+            }
+            if (c == 'a') {             /* (that of 3.9 does not mark a single letter) */
+                field_mark_all(cl, o, in->gpi_GInfo, NULL);
+                return GMR_MEACTIVE;
+            }
+            if (ctrl && native && (c == 'c' || c == 'x' || c == 'v')) {     /* no process: string.gadget's own */
+                struct gpInput my = *in;
+                struct InputEvent k = *ie;
+                k.ie_Qualifier = (q & ~IEQUALIFIER_CONTROL) | IEQUALIFIER_RCOMMAND;
+                my.gpi_IEvent = &k;
+                return DoSuperMethodA(cl, o, (Msg)&my);
             }
         }
     }
@@ -232,30 +192,7 @@ void sf_cleanup(void)
     IFFParseBase = NULL;
 }
 
-/* text to the clipboard, for every program. The bytes are the names' own */
-BOOL text_to_clipboard(const char *s, LONG n)
-{
-    struct IFFHandle *iff;
-    BOOL ok = FALSE;
-    if (!IFFParseBase && !(IFFParseBase = OpenLibrary((STRPTR)"iffparse.library", 39)))
-        return FALSE;
-    if ((iff = AllocIFF())) {
-        if ((iff->iff_Stream = (ULONG)OpenClipboard(PRIMARY_CLIP))) {
-            InitIFFasClip(iff);
-            if (!OpenIFF(iff, IFFF_WRITE)) {
-                ok = !PushChunk(iff, MAKE_ID('F','T','X','T'), ID_FORM, IFFSIZE_UNKNOWN) &&
-                     !PushChunk(iff, 0, MAKE_ID('C','H','R','S'), IFFSIZE_UNKNOWN) &&
-                     WriteChunkBytes(iff, (APTR)s, n) == n &&
-                     !PopChunk(iff) && !PopChunk(iff);
-                CloseIFF(iff);
-            }
-            CloseClipboard((struct ClipboardHandle *)iff->iff_Stream);
-        }
-        FreeIFF(iff);
-    }
-    return ok;
-}
-
+#ifndef SF_ALONE
 /* an address without the password somebody may have typed in it */
 static void no_password(char *s)
 {
@@ -336,3 +273,4 @@ void copy_names(Pane *p, BOOL paths)
     FreeVec(buf);
     gui_flash(one);
 }
+#endif

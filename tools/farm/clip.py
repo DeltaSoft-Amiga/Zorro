@@ -3,7 +3,12 @@ Name (strfield.c). Needs zclip next to it (zclip.c); pictures in farm/out/clip-*
 from desk import *
 RAM_ = 0x80
 C, X_, V, A_ = 0x33, 0x32, 0x34, 0x20
-def got(a): return a.do("Work:zclip GET").strip("\n")[5:-1]
+def got(a):
+    for _ in range(5):                  # (on AmigaOS 3.9 the emulator's disk loses an answer now and then: that has no CLIP in it)
+        r = a.do("Work:zclip GET")
+        if "CLIP" in r: break
+        time.sleep(.3)
+    return r.strip("\n")[5:-1]
 def put(a, t, raw=False):
     n = "clp%d" % (time.time() * 1000); open(a.work + "/" + n, "wb").write(t if raw else t.encode("utf-8")); a.do("Work:zclip PUTFILE Work:" + n)
 def bg(a, c): a.do("Run >NIL: <NIL: rx \"address ZORRO; '%s'\"" % c); time.sleep(1.5)
@@ -108,7 +113,10 @@ def closing(a):
     for i in range(5):
         begin(a); a.do("@key 28 8", "@wait 9"); k(a, C, CTRL); need("copy", got(a), "Ram Disk:z"); quit_zorro(a); m.append(a.mem())
     return "memory %s" % m
-CASES = [path, rename, greek, odd, batch, filt, palette, secret, names, many, menus, closing]
+def net(a):
+    """ZorroNet's fields are of the same class"""
+    a.do("Run >NIL: <NIL: SYS:Utilities/ZorroNet", "Wait 4", t=40); w = next(w for w in a.wins() if "ZorroNet" in w["t"]); a.click(w["x"] + 400, w["y"] + 42); field(a, "ZorroNet", "3c589"); pic(a, "net"); a.key("ESC"); time.sleep(1); a.do("Break >NIL: `Status COMMAND SYS:Utilities/ZorroNet` C", "Wait 1"); need("it ends", "ZorroNet" in a.do("Status"), False)
+CASES = [path, rename, greek, odd, batch, filt, palette, secret, names, many, menus, closing, net]
 def guard(f):
     def g(a):
         try: r = f(a) or ""; return "ok " + r

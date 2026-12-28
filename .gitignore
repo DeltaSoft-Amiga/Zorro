@@ -12,10 +12,12 @@ C/
 ZorroNet
 ZorroTheme
 ZorroUpdate
+ZorroClip
 tools/farm/zagent
 tools/farm/zwatch
 tools/farm/zprof
 tools/farm/zfs
 tools/farm/zapp
 tools/farm/zclip
+tools/farm/zfield
 __pycache__/

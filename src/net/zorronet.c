@@ -66,6 +66,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+/* text fields with Ctrl+C, X, V and A (strfield.c) */
+struct IClass *sf_class(void);
+void sf_cleanup(void);
+void gui_pasted(void) {}
+#include "../strfield.h"
+
 static const char ver[] __attribute__((used)) = "$VER: ZorroNet 0.32 (24.12.2026)";
 
 /* ReAction and the buffers here need more than the 4 KB of a plain
@@ -2420,6 +2426,7 @@ int main(int argc, char **argv)
     if (!win || !(w = RA_OpenWindow(win))) {
         UnlockPubScreen(NULL, scr);
         if (win) DisposeObject(win);
+        sf_cleanup();
         free_choosers();
         FreeListBrowserList(&iflist);
         FreeListBrowserList(&netlist);
@@ -2561,6 +2568,7 @@ int main(int argc, char **argv)
         }
     }
     DisposeObject(win);
+    sf_cleanup();
     FreeListBrowserList(&iflist);
     FreeListBrowserList(&netlist);
     free_choosers();
