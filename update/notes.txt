@@ -1,4 +1,4 @@
-Zorro 1.79
-* Lists of files are much faster and need less memory
-* User names and passwords of SMB and SFTP servers can be saved, encrypted
-* Fixed: turning the wheel after another view, a split or a tab could restart the Amiga
+Zorro 1.80
+* Fixed: clicks on the results were lost while a search was still running
+* Fixed: saved passwords could be lost when their key could not be read for a moment
+* Fixed: a very fast second click could open the wrong file
