@@ -1,13 +1,11 @@
 ZorroCatalogue 1
-serial 3
+serial 4
 date 2026-12-28
-program 1.78 1096023 c650c39ed1f882bf472b7ffcbdd7f320a349ed0d912b794bbf71d02a7af29ea8 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.78/Zorro-1.78-small.lha
-note Zorro 1.78
-note * Undo (Ctrl+Z) for moves, renames and Move to Trash
-note * Small pictures of images in the icon view of folders
-note * Windows open faster, .zip files unpack in half the time
-note * Less memory: about 95 KB
-note * Names in the Indian alphabets have their joined letters
+program 1.79 1106663 d58d6800cfa03052fc817abc15cbd58ced57f6a92fba0a729396e98019ad3a1a https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.79/Zorro-1.79-small.lha
+note Zorro 1.79
+note * Lists of files are much faster and need less memory
+note * User names and passwords of SMB and SFTP servers can be saved, encrypted
+note * Fixed: turning the wheel after another view, a split or a tab could restart the Amiga
 part tachyon 0.14.3.2 4811343 4b670addd977a5180aadf7d7662c46abb5e6fb3645aed7534fdb4a0524dadb13 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/Tachyon-0.14.3.2.lha
 name Tachyon, the web browser
 about Opens web pages from Zorro. Wants MUI, an FPU, a fast processor and some tens of MB.
@@ -60,4 +58,4 @@ space 6000
 file 80-NanumGothic-Regular.ttf 2054744
 file 90-DroidSansFallbackFull.ttf 4033420
 end
-signature fac75ebe6d7c29540e0edbd938fc0f5a7eb9890d6a6546d467ecd0922e491e4021cbbaf4dfb029fba6391cddc28d83077c03ceb30a05323844464f9d82779d0d
+signature 3def7ac1a827d43ff57df75cc62c6d526be570c7b7b65fe6cd4b931b71e147a36cc94bc894969df2564b299d08dd9f118a24ae110374ad9ffe3fd569fa13cf06
