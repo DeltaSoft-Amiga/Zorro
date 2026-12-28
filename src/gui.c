@@ -54,6 +54,7 @@
 #include <workbench/workbench.h>
 #include <proto/label.h>
 #include <images/label.h>
+#include "strfield.h"
 
 enum {
     GID_BACK = 1, GID_FWD, GID_UP, GID_HOME, GID_REFRESH, GID_PATH,
@@ -166,6 +167,8 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Cut",              (STRPTR)"X", 0, 0, (APTR)CMD_CUT },
     {  NM_ITEM, (STRPTR)"Copy",             (STRPTR)"C", 0, 0, (APTR)CMD_COPY },
     {  NM_ITEM, (STRPTR)"Paste",            (STRPTR)"V", 0, 0, (APTR)CMD_PASTE },
+    {  NM_ITEM, (STRPTR)"Copy Path as Text  Ctrl+Shift+C", 0, 0, 0, (APTR)CMD_COPYPATH },
+    {  NM_ITEM, (STRPTR)"Copy Name as Text", 0, 0, 0, (APTR)CMD_COPYNAME },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Copy to Other Pane  Shift+F5", 0, 0, 0, (APTR)CMD_COPY_OTHER },
     {  NM_ITEM, (STRPTR)"Move to Other Pane  Shift+F6", 0, 0, 0, (APTR)CMD_MOVE_OTHER },
@@ -2036,6 +2039,8 @@ BOOL gui_command(ULONG cmd)
     case CMD_COPY:       clip_set(p, FALSE); break;
     case CMD_CUT:        clip_set(p, TRUE); break;
     case CMD_PASTE:      fileops_paste(p); break;
+    case CMD_COPYPATH:   copy_names(p, TRUE); break;
+    case CMD_COPYNAME:   copy_names(p, FALSE); break;
     case CMD_DELETE:     fileops_delete(p); break;
     case CMD_TRASH:      fileops_trash(p); break;
     case CMD_INFO:       show_info(p); break;
@@ -2251,7 +2256,7 @@ BOOL gui_rawkey(UWORD code, UWORD qual)
         if (ch >= 'A' && ch <= 'Z') ch += 32;
         switch (ch) {
         case 'a': return gui_command(CMD_SELALL);
-        case 'c': return gui_command(CMD_COPY);
+        case 'c': return gui_command(shift ? CMD_COPYPATH : CMD_COPY);
         case 'x': return gui_command(CMD_CUT);
         case 'v': return gui_command(CMD_PASTE);
         case 'z': return gui_command(CMD_UNDO);
@@ -2464,7 +2469,7 @@ static void rmb_track(void)
 enum { CX_OW0 = 0x6f00, CX_OWHERE0 = 0x6f40,
        CX_NEWWIN = 0x7000, CX_OTHERPANE, CX_SHELL, CX_NEWTAB, CX_REVEAL,
        CX_PL_OPEN, CX_PL_PASTE, CX_PL_INFO, CX_PL_FORMAT,
-       CX_PL_ADDBM, CX_PL_RMBM, CX_PL_UP, CX_PL_DOWN, CX_PL_RELOAD };
+       CX_PL_ADDBM, CX_PL_RMBM, CX_PL_UP, CX_PL_DOWN, CX_PL_RELOAD, CX_PL_COPYPATH, CX_FOLDERPATH };
 
 #define ADD(l, k, c, f) do { if (n < CTX_MAX) { it[n].label = (l); it[n].key = (k); \
                              it[n].cmd = (c); it[n].flags = (f); it[n].sub = NULL; n++; } } while (0)
@@ -2572,6 +2577,8 @@ static void context_menu(Pane *p)
         SEP();
         ADD("Cut", "Ctrl+X", CMD_CUT, p->virt || p->arc ? CTX_OFF : 0);
         ADD("Copy", "Ctrl+C", CMD_COPY, p->virt == VIRT_DEVICES ? CTX_OFF : 0);
+        ADD("Copy Path as Text", "Ctrl+Shift+C", CMD_COPYPATH, 0);
+        ADD("Copy Name as Text", NULL, CMD_COPYNAME, 0);
         if (split) {
             ADD("Copy to Other Pane", "Shift+F5", CMD_COPY_OTHER, p->virt == VIRT_DEVICES ? CTX_OFF : 0);
             ADD("Move to Other Pane", "Shift+F6", CMD_MOVE_OTHER, p->virt || p->arc ? CTX_OFF : 0);
@@ -2597,6 +2604,7 @@ static void context_menu(Pane *p)
         SEP();
         ADD("New Folder...", "Ctrl+Shift+N", CMD_MKDIR, p->virt || p->arc ? CTX_OFF : 0);
         ADD("Paste", "Ctrl+V", CMD_PASTE, clip_count() && !p->virt && !p->arc ? 0 : CTX_OFF);
+        ADD("Copy Folder's Path as Text", NULL, CX_FOLDERPATH, p->virt ? CTX_OFF : 0);
         ADD(fileops_undo_text() ? fileops_undo_text() : "Undo", "Ctrl+Z", CMD_UNDO, fileops_undo_text() ? 0 : CTX_OFF);
         SEP();
         ADD("Select All", "Ctrl+A", CMD_SELALL, 0);
@@ -2663,6 +2671,9 @@ static void context_menu(Pane *p)
     case CX_SHELL:
         open_shell(p->path);
         break;
+    case CX_FOLDERPATH:
+        copy_path_text(p->path);
+        break;
     case CX_REVEAL: {
         char full[ZPATH_MAX];
         xstrlcpy(full, e->target, sizeof(full));
@@ -2716,6 +2727,7 @@ static void places_menu(void)
             ADD("Open in Other Pane", NULL, CX_OTHERPANE, 0);
         SEP();
         ADD("Paste Here", NULL, CX_PL_PASTE, clip_count() && !virt ? 0 : CTX_OFF);
+        ADD("Copy Path as Text", NULL, CX_PL_COPYPATH, virt ? CTX_OFF : 0);
         if (local) {
             ADD("Open Shell Here", NULL, CX_SHELL, 0);
             ADD("Information...", NULL, CX_PL_INFO, 0);
@@ -2754,6 +2766,7 @@ static void places_menu(void)
         break;
     }
     case CX_PL_PASTE:  fileops_paste_to(path); break;
+    case CX_PL_COPYPATH: copy_path_text(path); break;
     case CX_SHELL:     open_shell(path); break;
     case CX_PL_INFO:   info_path(path); break;
     case CX_PL_FORMAT: desktop_format(path); break;
@@ -3276,6 +3289,13 @@ static ULONG ask_hook(register struct Hook *h __asm("a0"), register struct SGWor
     } else if (seen)
         Signal(ask_task, SIGBREAKF_CTRL_E);     /* to draw it again */
     return ~0UL;
+}
+
+/* a text was pasted (strfield.c), which the hook does not see. In input.device */
+void gui_pasted(void)
+{
+    if (seen)
+        Signal(ask_task, SIGBREAKF_CTRL_E);
 }
 
 static struct Hook askhook = { { NULL, NULL }, (ULONG (*)())ask_hook, NULL, NULL };

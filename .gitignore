@@ -17,4 +17,5 @@ tools/farm/zwatch
 tools/farm/zprof
 tools/farm/zfs
 tools/farm/zapp
+tools/farm/zclip
 __pycache__/

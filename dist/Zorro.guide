@@ -205,7 +205,10 @@ The themes keep their own licences (GPL, LGPL, CC-BY-SA): see the .license file 
 @node Keys "Keyboard"
 @{b}Keyboard@{ub}
 
-  Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste files
+  Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste files; in a text field: the
+                            marked text, from and to other programs
+  Ctrl+Shift+C              the path of what is selected, as text for other
+                            programs
   Ctrl+Z                    undo the last move, rename or Move to Trash
                             (the last ten, one after the other)
   Del                       move to the Trashcan of the disk
@@ -252,11 +255,11 @@ Ctrl+Shift+P (Project > All Commands...) lists every command of the menu bar wit
 
 @{b}Right-click menus@{ub}
 
-The right button over a file or folder opens a menu for it: Open, Open in New Tab, New Window or Other Pane, Open with Workbench, Cut, Copy, Rename, Move to Trash, Delete, Extract Here, Compress, Leave Out and Information. A file outside the selection becomes the selection first; over a selected one the menu works on the whole selection.
+The right button over a file or folder opens a menu for it: Open, Open in New Tab, New Window or Other Pane, Open with Workbench, Cut, Copy, Copy Path or Name as Text, Rename, Move to Trash, Delete, Extract Here, Compress, Leave Out and Information. A file outside the selection becomes the selection first; over a selected one the menu works on the whole selection.
 
-Over empty space in a pane: Back, Forward, Parent Folder, New Tab, Close Tab, New Folder, Paste, Select All, Reload, the view (list or icons, icon files, split), Sort by, Compare and Sync Folders (split) and Open Shell Here.
+Over empty space in a pane: Back, Forward, Parent Folder, New Tab, Close Tab, New Folder, Paste, Copy Folder's Path as Text, Select All, Reload, the view (list or icons, icon files, split), Sort by, Compare and Sync Folders (split) and Open Shell Here.
 
-Over Places: Open, Open in New Window or Other Pane, Paste Here, Open Shell Here, Information and Format Disk (drives), and Add to Bookmarks; on a bookmark Move Up, Move Down and Remove Bookmark. Below the places: Bookmark Current Folder and Reload Places.
+Over Places: Open, Open in New Window or Other Pane, Paste Here, Copy Path as Text, Open Shell Here, Information and Format Disk (drives), and Add to Bookmarks; on a bookmark Move Up, Move Down and Remove Bookmark. Below the places: Bookmark Current Folder and Reload Places.
 
 Over a desktop icon: Open, Set as Wallpaper (pictures), Information, Snapshot, Put Away, Format Disk and Empty Trash, as they apply. Over empty desktop space: File Manager, Open Shell, Execute Command, Select All Icons, Clean Up, Snapshot All, Update, Change Wallpaper and About.
 
@@ -318,7 +321,7 @@ Port: ZORRO
                       CLOSETAB, NEXTTAB, PREVTAB, FIND, OPENWITH,
                       EDITOPENWITH, TRASH, COMPARE, LARGERICONS,
                       SMALLERICONS, NORMALICONS, PALETTE, WEBBROWSER, UNDO,
-                      THUMBNAILS, PASSWORDS,
+                      THUMBNAILS, PASSWORDS, COPYPATH, COPYNAME,
                       INFO, HELP, REQUIREMENTS,
                       THEME0..THEME16, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
@@ -636,6 +639,18 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 
 @node History "History"
 @{b}History@{ub}
+
+Next version
+  - Copy Path as Text and Copy Name as Text (right-click menus, Edit menu,
+    Ctrl+Shift+C): for a Shell, an editor or a web browser. Of many files
+    each is on a line of its own
+  - Ctrl+C, X, V and A work in the text fields too, like right Amiga with
+    the same letters. They typed a character that cannot be seen
+  - pasting takes the first line only, without control characters, and never
+    more than the field can hold. A password can be pasted, not copied
+  - on CaffeineOS (AmigaOS 3.9) the system's text field copies all of its text
+    and Ctrl+X only clears it
+  - ARexx: COPYPATH, COPYNAME
 
 1.80 (28.12.2026)
   - a click or a double click among the results of a search that is still

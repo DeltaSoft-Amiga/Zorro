@@ -447,6 +447,7 @@ out:
     grid_cleanup();
     dnd_cleanup();
     zl_cleanup();
+    sf_cleanup();
     theme_free();
     preview_free();
     places_free();

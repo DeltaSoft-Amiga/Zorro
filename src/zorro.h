@@ -611,6 +611,15 @@ BOOL   gui_ask_secret(const char *title, const char *prompt, char *buf, ULONG le
 void   gui_job_progress(void);
 ULONG  gui_sigmask(void);
 
+/* strfield.c */
+struct IClass;
+struct IClass *sf_class(void);              /* the text fields' */
+void   sf_cleanup(void);
+void   gui_pasted(void);                    /* gui.c */
+BOOL   text_to_clipboard(const char *s, LONG n);
+void   copy_path_text(const char *path);
+void   copy_names(Pane *p, BOOL paths);     /* of what is selected, as text for other programs */
+
 /* arexx.c */
 BOOL   arexx_init(void);
 void   arexx_free(void);

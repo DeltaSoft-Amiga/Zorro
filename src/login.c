@@ -27,6 +27,7 @@
 
 #include "zorro.h"
 #include "net.h"
+#include "strfield.h"
 
 struct Library *CheckBoxBase;           /* open only while the window is */
 

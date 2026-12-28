@@ -31,6 +31,7 @@
 
 #include "zorro.h"
 #include "cmd.h"
+#include "strfield.h"
 
 #define ITEMS_MAX 160
 #define RECENT    6

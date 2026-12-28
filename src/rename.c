@@ -41,6 +41,7 @@
 #include <proto/graphics.h>
 #include "net.h"
 #include "fileops.h"
+#include "strfield.h"
 
 #define SHOWN 100                       /* names in the preview */
 

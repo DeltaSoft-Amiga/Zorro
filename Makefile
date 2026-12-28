@@ -16,7 +16,7 @@ LDFLAGS := -noixemul -s
 LIBS    := -lamiga
 ASFLAGS := -Fhunk -m$(CPU) -quiet -I$(PREFIX)/m68k-amigaos/ndk-include
 
-SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c netmod.c grid.c prefs.c virt.c desktop.c wbpatch.c theme.c dnd.c flist.c deps.c ctxmenu.c tabs.c search.c openwith.c wallpaper.c session.c palette.c tabbar.c toolbar.c thumbs.c find.c keep.c login.c lha.c programs.c utext.c unzip.c
+SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c netmod.c grid.c prefs.c virt.c desktop.c wbpatch.c theme.c dnd.c flist.c deps.c ctxmenu.c tabs.c search.c openwith.c wallpaper.c session.c palette.c tabbar.c toolbar.c thumbs.c find.c keep.c login.c lha.c programs.c utext.c unzip.c strfield.c
 OBJS := $(addprefix build/,$(SRCS:.c=.o))
 ASMS := $(wildcard src/asm/*.s)
 AOBJS := $(patsubst src/asm/%.s,build/%.o,$(ASMS))
@@ -40,6 +40,8 @@ Zorro: $(OBJS) $(AOBJS)
 	@ls -l $@ | awk '{print "Zorro:", $$5, "bytes"}'
 
 build/deps.o: src/webpaths.h
+
+build/gui.o build/login.o build/palette.o build/rename.o: src/strfield.h
 
 build/utext.o: src/utf8.h src/mod/modapi.h
 build/archive.o build/unzip.o build/fileops.o: src/unzip.h
