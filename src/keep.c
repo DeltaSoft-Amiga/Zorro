@@ -119,18 +119,26 @@ static void random_bytes(void *p, ULONG n)
 /* ------------------------------------------------------------------ */
 /* the key and the file                                                */
 
-static BOOL get_key(ULONG *key, BOOL make)
+/* 1: here it is, 0: there is none, -1: there is one but it does not read now:
+ * no new one may be made then, it would lock out all that is kept */
+static int read_key(ULONG *key)
 {
     BPTR f = Open((STRPTR)K_KEY, MODE_OLDFILE);
-    LONG n = 0;
-    if (f) {
-        n = Read(f, key, 32);
-        Close(f);
-    }
-    if (n == 32)
-        return TRUE;
-    if (!make)
-        return FALSE;
+    LONG n;
+    if (!f)
+        return IoErr() == ERROR_OBJECT_NOT_FOUND ? 0 : -1;
+    n = Read(f, key, 32);
+    Close(f);
+    return n == 32 ? 1 : n < 0 ? -1 : 0;
+}
+
+/* the key, made if there is none */
+static BOOL get_key(ULONG *key)
+{
+    BPTR f;
+    LONG n = read_key(key);
+    if (n)
+        return n > 0;
     random_bytes(key, 32);
     if (!(f = Open((STRPTR)K_KEY, MODE_NEWFILE)))
         return FALSE;
@@ -160,11 +168,14 @@ static char *load(void)
         n = Read(f, b, K_MAX);
         Close(f);
         ok = n >= 0;
-        if (n > K_HEAD + 16 && n < K_MAX && !memcmp(b, "ZLG1", 4) && get_key(key, FALSE)) {
+        if (n > K_HEAD + 16 && n < K_MAX && !memcmp(b, "ZLG1", 4)) {
+            int k = read_key(key);
             ULONG nonce[3];
             memcpy(nonce, b + 4, 12);
             n -= K_HEAD + 16;
-            if (unseal(key, nonce, b + K_HEAD, n, b + K_HEAD + n))
+            if (k < 0)
+                ok = FALSE;
+            else if (k && unseal(key, nonce, b + K_HEAD, n, b + K_HEAD + n))
                 memcpy(t, b + K_HEAD, n);
         }
         wipe(key, sizeof(key));
@@ -196,7 +207,7 @@ static BOOL save(const char *t)
         return DeleteFile((STRPTR)K_FILE) || IoErr() == ERROR_OBJECT_NOT_FOUND;
     if (n + K_HEAD + 16 >= K_MAX || !(b = AllocVec(n + K_HEAD + 16, MEMF_ANY)))
         return FALSE;
-    if (get_key(key, TRUE)) {
+    if (get_key(key)) {
         random_bytes(nonce, 12);
         memcpy(b, "ZLG1", 4);
         memcpy(b + 4, nonce, 12);

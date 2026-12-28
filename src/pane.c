@@ -309,7 +309,7 @@ void pane_add_nodes(Pane *p, ULONG from)
         zl_unlock();
     }
     zl_lock();
-    zl_rows(&p->ls, p->nrows, rows_height(wide));
+    zl_more(&p->ls, p->nrows, rows_height(wide));
     zl_unlock();
     pane_warm(p);
     view_new(p, FALSE);

@@ -314,7 +314,8 @@ BOOL places_path(LONG index, char *buf, ULONG len)
 /* the row that was clicked, or -1 */
 LONG places_event(void)
 {
-    return PS && PS->l.ev_ord == PS->l.ord ? PS->l.ev_row : -1;
+    LONG row, from;
+    return PS && zl_event(&PS->l, ZCLICK_CODE, &row, &from) ? row : -1;
 }
 
 /* the current window's list */

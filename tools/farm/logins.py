@@ -57,6 +57,10 @@ def saves(proto):
             put(a, bad); start(a); need("damaged %d: asks" % len(bad), to(a, named), "ask"); shut(a)
         put(a, f["data"]); a.do("Rename S:Zorro.key S:k"); start(a); need("without the key: asks", to(a, named), "ask"); shut(a)
         a.do("Rename S:k S:Zorro.key"); start(a); g = files(a); print(proto, "data same", g["data"] == f["data"], "key same", g["key"] == f["key"], a.do("List S:Zorro.key S:k ENVARC:Zorro/Logins")); need("all back: opens", to(a, url), opened)
+        # the key is there but does not read: another password saved now must not lock out the first one
+        if proto == "samba":
+            a.do("Protect S:Zorro.key -r"); start(a); k0 = files(a); need("key not readable: asks", to(a, named), "ask"); fill_in(a, u, p, True); time.sleep(4); a.do("Protect S:Zorro.key +r"); k1 = files(a)
+            print("protected key", a.rx("PATH")); need("the key stays", k1["key"] == k0["key"], True); need("the file stays", k1["data"] == k0["data"], True); start(a); need("opens again", to(a, url), opened)
         # forgetting
         a.do("Run >NIL: <NIL: rx \"address ZORRO; 'CMD PASSWORDS'\""); time.sleep(2); a.shot(OUT + "/lg-%s-list.png" % proto); w = next(w for w in a.wins() if "Saved Passwords" in w["t"]); a.click(w["x"] + 50, w["y"] + w["h"] - 13); time.sleep(3)
         need("forgotten", files(a)["data"], None); start(a); need("asks again", to(a, named), "ask"); shut(a)

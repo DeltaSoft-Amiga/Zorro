@@ -285,6 +285,26 @@ def pressed(a):
     a.do("@down %d %d" % (l.x, l.y0 + 8 * P), "@wait 2"); l.later("GO RAM:P"); a.do("@move %d %d" % (l.x + 60, l.y0 + 2 * P), "@up %d %d" % (l.x + 60, l.y0 + 2 * P)); l.settle(); eq("another folder", l.rx("COUNT"), "0")
     a.rx("GO RAM:L"); a.do("@down %d %d" % (l.x, l.y0 + 8 * P), "@wait 2"); l.later("CMD VIEWICONS"); a.do("@up %d %d" % (l.x + 60, l.y0 + 2 * P)); l.settle(); a.rx("CMD VIEWLIST"); l.settle(); return same_now(l)
 
+def quick(a):
+    """a double click and at once a click on another row: never opens the other one"""
+    l = L(a); n = {}
+    for k in range(10):
+        a.rx("GO Work:L"); l.settle(); l.slow(); l.row(0); l.slow()
+        a.do("@click %d %d DOUBLE" % (l.x, l.y0 + 2 * P), "@click %d %d" % (l.x, l.y0 + 4 * P)); time.sleep(1); l.settle()
+        p = l.rx("PATH"); n[p] = n.get(p, 0) + 1
+    print("quick", n); eq("the other drawer opened", n.get("Work:L/Dir4", 0), 0); return str(n)
+
+def running(a):
+    """a double click among the results while the search goes on"""
+    l = L(a); n = []; shutil.rmtree(a.work + "/S", ignore_errors=True); v = 0
+    for i in range(500): os.makedirs(a.work + "/S/d%03d" % i); os.makedirs(a.work + "/S/d%03d/hit%03d" % (i, i))
+    for k in range(8):
+        a.rx("GO Work:S"); l.settle(); a.rx("SEARCH hit#?"); c0 = "0"
+        while int(c0) < 4: a.do("@wait 5"); c0 = l.rx("COUNT")
+        a.do("@down %d %d" % (l.x, l.y0 + 2 * P), "@wait 2", "@up %d %d" % (l.x, l.y0 + 2 * P), "@wait 12", "@down %d %d" % (l.x, l.y0 + 2 * P), "@wait 2", "@up %d %d" % (l.x, l.y0 + 2 * P))
+        c1 = l.rx("COUNT"); time.sleep(.6); l.settle(); p = l.rx("PATH"); n.append((c0, c1, p))
+    print("running", n); live = [x for x in n if x[0] != x[1]]; eq("opened", [x for x in live if not x[2].startswith("Work:S/")], []); return "%d while it ran" % len(live)
+
 def closing(a):
     """windows closed and opened while they are used"""
     l = L(a); r = random.Random(SEED); w = l.win()
@@ -317,7 +337,7 @@ def theme(a):
     for x in t[:3]: l.theme = x; a.rx("USETHEME " + x); l.settle(); a.key("DOWN", "DOWN", (0x7b, 0), (0x7b, 0)); l.settle(); r.append(x); same_now(l)
     l.shot("theme"); return str(r)
 
-T = [(f.__name__, f) for f in (keys, mouse, sweep, titles, width, wheel, scroller, drag, places, refresh, alphabets, huge, rear, resize, pressed, closing, memory, leak, theme, letters)] + [same(k) for k in range(5)]
+T = [(f.__name__, f) for f in (keys, mouse, sweep, titles, width, wheel, scroller, drag, places, refresh, alphabets, huge, rear, resize, pressed, quick, running, closing, memory, leak, theme, letters)] + [same(k) for k in range(5)]
 def guard(f):
     def g(a):
         b = time.time()

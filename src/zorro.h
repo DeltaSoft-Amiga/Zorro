@@ -14,7 +14,7 @@
 #include <intuition/classusr.h>
 
 #define ZORRO_NAME     "Zorro"
-#define ZORRO_VERSION  "1.79"
+#define ZORRO_VERSION  "1.80"
 #define ZSTR2(x) #x
 #define ZSTR(x) ZSTR2(x)
 #define ZORRO_DATE     "28.12.2026"
@@ -130,6 +130,7 @@ typedef struct ZList {
     /* the last click, written by the input.device task */
     volatile LONG  ev_row, ev_from;
     volatile ULONG ev_ord;
+    volatile UWORD ev_code;     /* 0: already taken */
     ULONG   lsecs, lmics;
     LONG    lrow;
 } ZList;
@@ -431,6 +432,8 @@ void   zl_free(ZList *l);
 void   zl_lock(void);           /* the rows of any list are changed: no waiting meanwhile */
 void   zl_unlock(void);
 void   zl_rows(ZList *l, LONG n, WORD rowh);            /* inside of it: how many, how high */
+void   zl_more(ZList *l, LONG n, WORD rowh);            /* the same rows, and new ones below them */
+BOOL   zl_event(ZList *l, UWORD code, LONG *row, LONG *from);   /* what the mouse did, for the message with this code */
 void   zl_sync(ZList *l, BOOL all);                     /* draws what looks different now */
 void   zl_show(ZList *l, LONG i);
 void   zl_scroll(ZList *l, LONG rows, LONG side);

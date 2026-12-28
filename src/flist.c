@@ -576,8 +576,11 @@ static ULONG to_bar(struct Gadget *g, struct ZlInst *zi, struct gpInput *in)
 
 static ULONG done(ZList *l, struct gpInput *in, UWORD code, LONG row)
 {
+    zl_lock();
     l->ev_row = row;
     l->ev_ord = l->ord;
+    l->ev_code = code;
+    zl_unlock();
     *in->gpi_Termination = code;
     return GMR_NOREUSE | GMR_VERIFY;
 }
@@ -950,6 +953,23 @@ void zl_sync(ZList *l, BOOL all)
         SetGadgetAttrs((struct Gadget *)l->o, l->ctx->win, NULL, ZLA_Sync, all, TAG_DONE);
 }
 
+/* The message with this code has come: which row it was (and where a sweep
+ * began). There is room for one event only: when the user was faster than
+ * we are, the row belongs to a later message, and this one gets none. A
+ * title counts whatever the rows are by now */
+BOOL zl_event(ZList *l, UWORD code, LONG *row, LONG *from)
+{
+    BOOL ok;
+    zl_lock();
+    *row = l->ev_row;
+    *from = l->ev_from;
+    ok = l->ev_code == code && *row >= 0 && (code == ZTITLE_CODE || (l->ev_ord == l->ord && *row < l->n));
+    if (l->ev_code == code && code != ZTITLE_CODE)
+        l->ev_code = 0;
+    zl_unlock();
+    return ok;
+}
+
 /* the rows change: how many, how high. The caller has zl_lock() */
 void zl_rows(ZList *l, LONG n, WORD rowh)
 {
@@ -960,6 +980,17 @@ void zl_rows(ZList *l, LONG n, WORD rowh)
         l->rowh = rowh;
         l->remeasure = TRUE;
     }
+}
+
+/* only new rows below the others: a press or a click that is going on stays
+ * good. The caller has zl_lock() */
+void zl_more(ZList *l, LONG n, WORD rowh)
+{
+    LONG last = l->lrow;
+    ULONG ord = l->ord;
+    zl_rows(l, n, rowh);
+    l->lrow = last;
+    l->ord = ord;
 }
 
 /* row i into sight */

@@ -2987,20 +2987,20 @@ static void drag_drop(void)
 static void list_event(int i, UWORD code)
 {
     Pane *p = &zpane[i];
-    LONG row = p->ls.ev_row;
-    /* (other rows meanwhile: only the pane is made the active one) */
-    BOOL ok = p->ls.ev_ord == p->ls.ord && row >= 0 && row < p->nrows;
+    LONG row, from;
+    /* (other rows or another click meanwhile: only the pane is made the active one) */
+    BOOL ok = zl_event(&p->ls, code, &row, &from);
 
     gui_set_active(i);
     if (code == ZTITLE_CODE) {
-        if (row >= 1 && row <= 4)
+        if (ok && row >= 1 && row <= 4)
             pane_set_sort(p, row - 1);
         return;
     }
     if (ok && code != ZACTIVE_CODE) {
         p->cursor = row;
         if (code != ZTOGGLE_CODE)
-            p->anchor = code == ZSWEEP_CODE ? p->ls.ev_from : row;
+            p->anchor = code == ZSWEEP_CODE ? from : row;
         if (code == ZDOUBLE_CODE) {
             pane_open_selected(p);
             return;
