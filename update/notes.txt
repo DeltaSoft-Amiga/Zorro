@@ -1,6 +1,4 @@
-Zorro 1.78
-* Undo (Ctrl+Z) for moves, renames and Move to Trash
-* Small pictures of images in the icon view of folders
-* Windows open faster, .zip files unpack in half the time
-* Less memory: about 95 KB
-* Names in the Indian alphabets have their joined letters
+Zorro 1.79
+* Lists of files are much faster and need less memory
+* User names and passwords of SMB and SFTP servers can be saved, encrypted
+* Fixed: turning the wheel after another view, a split or a tab could restart the Amiga
