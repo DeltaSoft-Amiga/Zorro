@@ -24,12 +24,14 @@
 #include <devices/clipboard.h>
 #include <libraries/iffparse.h>
 #include <gadgets/string.h>
+#include <gadgets/integer.h>
 #include <proto/exec.h>
 #include <dos/dostags.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/keymap.h>
 #include <proto/string.h>
+#include <proto/integer.h>
 #include <proto/iffparse.h>
 #include <proto/utility.h>
 #include <clib/alib_protos.h>
@@ -41,7 +43,7 @@
 #define ALTS    (IEQUALIFIER_LALT | IEQUALIFIER_RALT)
 
 struct Library *IFFParseBase;
-static Class *sfclass;
+static Class *sfclass, *nfclass;        /* of text, and of numbers */
 
 /* what the process reads: one field at a time is active, so one is enough */
 #define P_IDLE  0
@@ -60,7 +62,32 @@ static volatile BOOL quit;
 struct SfInst {
     ULONG max;                          /* STRINGA_MaxChars, with the 0 at the end */
     BOOL secret;
+    LONG least, most;                   /* of a number */
 };
+
+/* A number field has a string.gadget inside, which nobody can ask what is typed or marked: C, X and A are its own,
+ * and V puts the clipboard in the place of the whole number. (Its own paste of a long text stops the machine: seen
+ * with integer.gadget 47) */
+static BOOL number_paste(Class *cl, Object *o, struct GadgetInfo *gi, const char *s, LONG n)
+{
+    struct SfInst *si = INST_DATA(cl, o);
+    struct TagItem tags[2];
+    LONG i, digits = 0, v = 0;
+    for (i = 0; i < n; i++) {
+        LONG c = s[i] - '0';
+        if (c < 0 || c > 9)
+            continue;
+        if (++digits >= si->max || v > (si->most - c) / 10)
+            return FALSE;               /* too much for this field: it stays as it is */
+        v = v * 10 + c;
+    }
+    if (!digits || v < si->least)
+        return FALSE;
+    tags[0].ti_Tag = INTEGER_Number; tags[0].ti_Data = v;
+    tags[1].ti_Tag = TAG_DONE;
+    field_set(cl, o, gi, NULL, tags);
+    return TRUE;
+}
 
 static void clip_process(void)
 {
@@ -97,19 +124,32 @@ static ULONG sf_dispatch(register Class *cl __asm("a0"), register Object *o __as
             struct SfInst *si = INST_DATA(cl, r);
             struct TagItem *t = ((struct opSet *)msg)->ops_AttrList;
             si->max = GetTagData(STRINGA_MaxChars, 128, t);
+            if (cl == nfclass) {
+                si->max = GetTagData(INTEGER_MaxChars, 10, t) + 1;
+                si->least = GetTagData(INTEGER_Minimum, 0, t);
+                si->most = GetTagData(INTEGER_Maximum, 0x7FFFFFFF, t);
+            }
             si->secret = GetTagData(STRINGA_HookType, SHK_CUSTOM, t) == SHK_PASSWORD;
         }
         return r;
     }
     if ((msg->MethodID == GM_GOINACTIVE || msg->MethodID == OM_DISPOSE) && pfor == o)
         pfor = NULL;
+    if (msg->MethodID == OM_SET) {
+        ULONG r = DoSuperMethodA(cl, o, msg);
+        if (r && OCLASS(o) == cl)
+            draw_change(o, ((struct opSet *)msg)->ops_GInfo);
+        return r;
+    }
     if (msg->MethodID == GM_HANDLEINPUT) {
         struct gpInput *in = (struct gpInput *)msg;
         struct InputEvent *ie = in->gpi_IEvent;
         UWORD q = ie ? ie->ie_Qualifier : 0;
         BOOL ctrl = (q & IEQUALIFIER_CONTROL) != 0;
         if (pstate == P_READY) {
-            if (pfor == o && plen > 0 && field_replace(cl, o, in->gpi_GInfo, NULL, ptext, plen, ((struct SfInst *)INST_DATA(cl, o))->max))
+            if (pfor == o && plen > 0 &&
+                (cl == nfclass ? number_paste(cl, o, in->gpi_GInfo, ptext, plen) :
+                 field_replace(cl, o, in->gpi_GInfo, NULL, ptext, plen, ((struct SfInst *)INST_DATA(cl, o))->max)))
                 gui_pasted();
             memset(ptext, 0, sizeof(ptext));    /* it may be a password */
             pfor = NULL;
@@ -119,6 +159,8 @@ static ULONG sf_dispatch(register Class *cl __asm("a0"), register Object *o __as
             ctrl != ((q & IEQUALIFIER_RCOMMAND) != 0)) {
             BOOL native;
             UBYTE c = clip_key(ie, &native);
+            if (c == 'v' && cl == nfclass && !child)
+                return GMR_MEACTIVE;    /* not its own */
             if (c == 'v' && child) {
                 pfor = o;               /* (one that was asked for and not taken: this one's now) */
                 if (pstate == P_IDLE) {
@@ -127,7 +169,7 @@ static ULONG sf_dispatch(register Class *cl __asm("a0"), register Object *o __as
                 }
                 return GMR_MEACTIVE;
             }
-            if ((c == 'c' || c == 'x') && child) {
+            if ((c == 'c' || c == 'x') && child && cl != nfclass) {
                 struct SfInst *si = INST_DATA(cl, o);
                 LONG n;
                 if (si->secret)
@@ -143,11 +185,11 @@ static ULONG sf_dispatch(register Class *cl __asm("a0"), register Object *o __as
                 }
                 return GMR_MEACTIVE;
             }
-            if (c == 'a') {             /* (that of 3.9 does not mark a single letter) */
+            if (c == 'a' && cl != nfclass) {    /* (that of 3.9 does not mark a single letter) */
                 field_mark_all(cl, o, in->gpi_GInfo, NULL);
                 return GMR_MEACTIVE;
             }
-            if (ctrl && native && (c == 'c' || c == 'x' || c == 'v')) {     /* no process: string.gadget's own */
+            if (ctrl && native && (c == 'c' || c == 'x' || c == 'v' || c == 'a')) {     /* the gadget's own */
                 struct gpInput my = *in;
                 struct InputEvent k = *ie;
                 k.ie_Qualifier = (q & ~IEQUALIFIER_CONTROL) | IEQUALIFIER_RCOMMAND;
@@ -175,8 +217,20 @@ Class *sf_class(void)
     return sfclass ? sfclass : STRING_GetClass();
 }
 
+/* the same for INTEGER_ fields, after it */
+Class *nf_class(void)
+{
+    sf_class();
+    if (!nfclass && (nfclass = MakeClass(NULL, NULL, INTEGER_GetClass(), sizeof(struct SfInst), 0)))
+        nfclass->cl_Dispatcher.h_Entry = (ULONG (*)())sf_dispatch;
+    return nfclass ? nfclass : INTEGER_GetClass();
+}
+
 void sf_cleanup(void)
 {
+    if (nfclass && !FreeClass(nfclass))
+        return;
+    nfclass = NULL;
     if (sfclass && !FreeClass(sfclass))
         return;                         /* a field is still there: it may want all of it */
     sfclass = NULL;

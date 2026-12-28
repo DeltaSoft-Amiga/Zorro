@@ -663,6 +663,8 @@ Next version
   - AmigaOS 3.9: keys with Ctrl, Shift and Alt work in the main window
     (Ctrl+A, Shift+cursor, Alt+cursor up...), and Shift moves what is dragged
   - ZorroClip: Ctrl+C, X and V in the text fields of other programs
+  - pasting a long text into a number field (Rename, ZorroNet) stopped the
+    Amiga: AmigaOS 3.2's own fault, which Zorro goes around now
   - Ctrl+C, X, V and A work in the text fields too, like right Amiga with
     the same letters. They typed a character that cannot be seen
   - pasting takes the first line only, without control characters, and never

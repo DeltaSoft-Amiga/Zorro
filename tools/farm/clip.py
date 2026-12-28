@@ -1,6 +1,7 @@
 """clip.py [CASE...], clip.py secret - text and the system's clipboard: Ctrl and right Amiga in every field, passwords, Copy Path and Copy
 Name (strfield.c). Needs zclip next to it (zclip.c); pictures in farm/out/clip-*.png"""
 from desk import *
+from PIL import Image
 RAM_ = 0x80
 C, X_, V, A_ = 0x33, 0x32, 0x34, 0x20
 def got(a):
@@ -47,6 +48,30 @@ def odd(a):
 def batch(a):
     begin(a, "CMD SELALL"); bg(a, "CMD RENAME"); pic(a, "batch"); w = [t for t in titles(a) if "Items" in t]; need("window", len(w), 1); a.do("@click %d %d" % (640, 212), "@wait 9")
     v = next(v for v in a.wins() if "Items" in v["t"]); a.click(v["x"] + v["w"] // 2, v["y"] + 22); field(a, "batch", "*"); a.key("TAB"); time.sleep(.5); put(a, "txt"); k(a, V, CTRL); put(a, "SENT"); k(a, A_, CTRL); k(a, C, CTRL); pic(a, "batch2"); need("Tab, then the next field", got(a), "txt"); a.key("ESC")
+def number(a):
+    """the first number of Rename: integer.gadget's own paste of a long text stops the machine"""
+    begin(a, "CMD SELALL"); bg(a, "CMD RENAME"); v = next(v for v in a.wins() if "Items" in v["t"]); a.click(v["x"] + 170, v["y"] + (68 if os.environ.get("FARM_CAF") else 48)); a.do("@wait 10"); pic(a, "number")
+    def has(what, w): put(a, "SENT"); k(a, A_, CTRL); k(a, C, CTRL); pic(a, "number-" + what.split()[0]); need("number: " + what, got(a), w)
+    has("start", "1")
+    for q in (CTRL, RAM_):
+        for t, w in (("42", "42"), ("7" * 3000, "42"), ("Ram Disk:z", "42"), ("file 12 x", "12"), ("123456789", "12"), ("", "12"), ("00000005", "5")):
+            put(a, t) if t else a.do("Work:zclip CLEAR"); k(a, A_, q); k(a, V, q); has("%r with %x" % (t[:12], q), w)
+        put(a, "SENT"); k(a, A_, q); k(a, X_, q)
+        if not os.environ.get("FARM_CAF"): need("number: cut", got(a), "5")         # (that of 3.9 only deletes)
+        put(a, "31"); k(a, V, q); has("over nothing", "31"); k(a, A_, q); a.do("@key 6 0", "@wait 9"); has("typed over what is marked", "6")
+    a.key("ESC"); time.sleep(.5); a.key("ESC"); time.sleep(1); need("closed", [t for t in titles(a) if "Items" in t], [])       # (the first leaves the field)
+def shiftdrag(a):
+    """Shift moves, without it is copied"""
+    y0 = 69 if os.environ.get("FARM_CAF") else 54; r = []
+    for name, i, how, stays in (("readme.txt", 8, "", True), ("pic.png", 7, "SHIFT", False)):
+        begin(a, "SELECT " + (name if not how else "empty")); w = front(a); time.sleep(.5); a.drag(w["x"] + 250, w["y"] + y0 + 17 * i, w["x"] + 250, w["y"] + y0, how); time.sleep(2.5)
+        ls = lambda d: a.do("List %s LFORMAT %%n" % d).split(); need("%s in the drawer" % name, name in ls("RAM:z/Drawer"), True); need("%s stays" % name, name in ls("RAM:z"), stays)
+def shown(a):
+    """what a program puts into a field is drawn: string.gadget 47 leaves that to a class that stands on it"""
+    begin(a, "GO RAM:z"); w = front(a); time.sleep(1); x0, y0 = w["x"] + 100, w["y"] + (22 if os.environ.get("FARM_CAF") else 14)
+    def ink(n): pic(a, n); im = Image.open(OUT + "/clip-%s.png" % n).convert("L").crop((x0, y0, x0 + 400, y0 + 10)); return sum(im.histogram()[:60])
+    r = [ink("shown1")]; a.rx("GO RAM:z/Drawer"); time.sleep(1); r.append(ink("shown2")); a.rx("GO SYS:"); time.sleep(1); r.append(ink("shown3"))
+    need("ink of three paths %s" % r, min(r) > 60 and len(set(r)) == 3, True); return str(r)
 def filt(a):
     begin(a); a.rx("CMD FIND"); time.sleep(1); put(a, "pic"); k(a, V, CTRL); time.sleep(1.5); pic(a, "filter"); field(a, "filter", "pic"); time.sleep(1); need("filtered", "2 of 11 items match" in a.rx("STATUS"), True)
 def palette(a):
@@ -97,16 +122,20 @@ def many(a):
     need("200 names", got(a).split("\n"), ["file_with_a_rather_long_name_%03d" % i for i in range(200)]); m = a.mem()
     for _ in range(12): a.rx("CMD COPYPATH", "CMD COPYNAME")
     return "memory %d %d %d" % (m0, m, a.mem())
-def menus(a):
+def menus(a, only=None):
     r = []
     for what, x, y, n in (("file", 300, 205, "Copy Path as Text"), ("empty", 400, 420, "Copy Folder"), ("place", 60, 105, "Copy Path as Text")):
+        if only and what != only: continue
         begin(a); w = front(a); a.click(w["x"] + x, w["y"] + y, "RIGHT"); time.sleep(.7); pic(a, "menu-" + what); a.key("ESC"); time.sleep(.4)
         for i in range(1, 20):
             put(a, "SENT") if i == 1 else None
             if i not in {"file": (7, 8, 9, 10), "empty": (4, 5), "place": (3, 4, 5)}[what]: continue
             begin(a); w = front(a); a.click(w["x"] + x, w["y"] + y, "RIGHT"); time.sleep(.6); a.key(*["DOWN"] * i); a.key("RET"); time.sleep(.8); g = got(a)
             if g != "SENT": r.append("%s %d %s" % (what, i, g))
-    need("found in the three menus", len({x.split()[0] for x in r}), 3); return "; ".join(r)
+    need("found in the menu", len({x.split()[0] for x in r}), 1 if only else 3); return "; ".join(r)
+def menufile(a): return menus(a, "file")
+def menuempty(a): return menus(a, "empty")
+def menuplace(a): return menus(a, "place")
 def closing(a):
     """open and close with a used field: the class goes with the program"""
     m = []
@@ -115,8 +144,8 @@ def closing(a):
     return "memory %s" % m
 def net(a):
     """ZorroNet's fields are of the same class"""
-    a.do("Run >NIL: <NIL: SYS:Utilities/ZorroNet", "Wait 4", t=40); w = next(w for w in a.wins() if "ZorroNet" in w["t"]); a.click(w["x"] + 400, w["y"] + 42); field(a, "ZorroNet", "3c589"); pic(a, "net"); a.key("ESC"); time.sleep(1); a.do("Break >NIL: `Status COMMAND SYS:Utilities/ZorroNet` C", "Wait 1"); need("it ends", "ZorroNet" in a.do("Status"), False)
-CASES = [path, rename, greek, odd, batch, filt, palette, secret, names, many, menus, closing, net]
+    a.do("Run >NIL: <NIL: SYS:Utilities/ZorroNet", "Wait 4", t=40); w = next(w for w in a.wins() if "ZorroNet" in w["t"]); pic(a, "net0"); a.click(w["x"] + 400, w["y"] + (58 if os.environ.get("FARM_CAF") else 42)); field(a, "ZorroNet", "any" if os.environ.get("FARM_CAF") else "3c589"); pic(a, "net"); a.key("ESC"); time.sleep(1); a.do("Break >NIL: `Status COMMAND SYS:Utilities/ZorroNet` C", "Wait 1"); need("it ends", "ZorroNet" in a.do("Status"), False)
+CASES = [path, rename, greek, odd, batch, number, shiftdrag, shown, filt, palette, secret, names, many, menufile, menuempty, menuplace, closing, net]
 def guard(f):
     def g(a):
         try: r = f(a) or ""; return "ok " + r

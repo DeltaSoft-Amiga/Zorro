@@ -68,6 +68,7 @@
 
 /* text fields with Ctrl+C, X, V and A (strfield.c) */
 struct IClass *sf_class(void);
+struct IClass *nf_class(void);
 void sf_cleanup(void);
 void gui_pasted(void) {}
 #include "../strfield.h"

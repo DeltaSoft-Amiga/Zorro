@@ -614,6 +614,7 @@ ULONG  gui_sigmask(void);
 /* strfield.c */
 struct IClass;
 struct IClass *sf_class(void);              /* the text fields' */
+struct IClass *nf_class(void);              /* the number fields' */
 void   sf_cleanup(void);
 void   gui_pasted(void);                    /* gui.c */
 BOOL   text_to_clipboard(const char *s, LONG n);

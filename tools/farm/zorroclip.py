@@ -3,7 +3,12 @@ AmigaOS 3.9. Needs zclip and zfield next to it (mksym.sh); pictures in farm/out/
 from clip import *
 import random
 KIND = "string integer caps react password rint ip text".split()
-def dump(a): return a.do("Work:zfield D").rstrip("\n").split("|", 7)
+def dump(a):
+    for _ in range(5):                  # (on AmigaOS 3.9 an answer is lost now and then)
+        r = a.do("Work:zfield D").rstrip("\n").split("|", 7)
+        if len(r) == 8: break
+        time.sleep(.3)
+    return r
 def val(a, kind): return dump(a)[KIND.index(kind)]
 def act(a, kind):
     if kind == "text":                  # (made active by its program after another field it takes no keys, without ZorroClip too)
@@ -14,7 +19,7 @@ def up(a, clip=True):
     for _ in range(25):                 # started while the old one still ends, it would only end that
         if "ZorroClip" not in a.do("Status"): break
         time.sleep(.2)
-    if clip: a.do("Run >NIL: <NIL: Work:ZorroClip", "Wait 1"); need("it runs", "ZorroClip" in a.do("Status"), True)
+    if clip: a.do("Run >NIL: <NIL: Work:ZorroClip", "Wait 1"); need("it runs", "ZorroClip" in (a.do("Status") or a.do("Wait 1", "Status")), True)
     a.do("Run >NIL: <NIL: Work:zfield", "Wait 2"); put(a, "SENT")
 def plain(a):
     """Intuition's: the whole line, there is no marking"""

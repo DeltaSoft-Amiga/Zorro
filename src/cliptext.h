@@ -105,14 +105,24 @@ static LONG field_copy(Object *o, char *out, LONG room)
     return n;
 }
 
+/* string.gadget 47 draws a change itself only when no class stands on its own */
+static void draw_change(Object *o, struct GadgetInfo *gi)
+{
+    struct RastPort *rp;
+    if (gi && (rp = ObtainGIRPort(gi))) {
+        DoMethod(o, GM_RENDER, (ULONG)gi, (ULONG)rp, GREDRAW_UPDATE);
+        ReleaseGIRPort(rp);
+    }
+}
+
 static void field_set(Class *cl, Object *o, struct GadgetInfo *gi, Dispatch d, struct TagItem *tags)
 {
     struct opSet set;
     set.MethodID = OM_SET;
     set.ops_AttrList = tags;
     set.ops_GInfo = gi;
-    if (d) d(cl, o, (Msg)&set);
-    else DoSuperMethodA(cl, o, (Msg)&set);
+    if ((d ? d(cl, o, (Msg)&set) : DoSuperMethodA(cl, o, (Msg)&set)) && (!d || OCLASS(o) != cl))
+        draw_change(o, gi);
 }
 
 static void field_mark_all(Class *cl, Object *o, struct GadgetInfo *gi, Dispatch d)

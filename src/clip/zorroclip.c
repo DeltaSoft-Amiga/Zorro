@@ -28,14 +28,12 @@
 #include <libraries/iffparse.h>
 #include <libraries/commodities.h>
 #include <gadgets/string.h>
-#include <gadgets/integer.h>
 #include <dos/dos.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/keymap.h>
 #include <proto/string.h>
-#include <proto/integer.h>
 #include <proto/texteditor.h>
 #include <proto/iffparse.h>
 #include <proto/utility.h>
@@ -45,7 +43,7 @@
 
 static const char ver[] __attribute__((used)) = "$VER: ZorroClip 1.0 (28.12.2026)";
 
-struct Library *IFFParseBase, *CxBase, *KeymapBase, *StringBase, *TextFieldBase, *IntegerBase;
+struct Library *IFFParseBase, *CxBase, *KeymapBase, *StringBase, *TextFieldBase;
 #include "../cliptext.h"
 
 #define LINE    2048
@@ -68,7 +66,7 @@ static volatile LONG nkeys;
 static struct Field { Object *o; UWORD max; UBYTE hook, number; } field[400];
 static UWORD nfield;                    /* the slots used so far */
 
-static Class *scl, *tcl, *icl;          /* string.gadget's, texteditor's, integer.gadget's */
+static Class *scl, *tcl;                /* string.gadget's, texteditor's */
 static Dispatch sorig, torig;
 static volatile LONG inside;            /* calls that are in our dispatchers */
 #define ENTER() __asm volatile("addq.l #1,%0" : "+m" (inside))
@@ -93,7 +91,7 @@ static void field_new(Object *o, struct TagItem *t)
         f->o = o;
         f->max = GetTagData(STRINGA_MaxChars, 128, t);
         f->hook = GetTagData(STRINGA_HookType, SHK_CUSTOM, t);
-        f->number = FindTagItem(STRINGA_LongVal, t) || (icl && OCLASS(o) == icl);
+        f->number = FindTagItem(STRINGA_LongVal, t) != NULL;
     }
     Permit();
 }
@@ -520,8 +518,6 @@ int main(int argc, char **argv)
     tell_changes(io, TRUE);
     read_clip();
 
-    if ((IntegerBase = OpenLibrary((STRPTR)"gadgets/integer.gadget", 44)))
-        icl = INTEGER_GetClass();
     if ((StringBase = OpenLibrary((STRPTR)"gadgets/string.gadget", 44)) && (scl = STRING_GetClass()))
         sorig = stand_before(scl, string_dispatch);
     if ((TextFieldBase = OpenLibrary((STRPTR)"gadgets/texteditor.gadget", 44)) && (tcl = TEXTEDITOR_GetClass()))
@@ -576,7 +572,6 @@ out:
     if (io) DeleteIORequest((struct IORequest *)io);
     if (TextFieldBase) CloseLibrary(TextFieldBase);
     if (StringBase) CloseLibrary(StringBase);
-    if (IntegerBase) CloseLibrary(IntegerBase);
     if (worksig >= 0) FreeSignal(worksig);
     if (changesig >= 0) FreeSignal(changesig);
     if (cport) DeleteMsgPort(cport);
