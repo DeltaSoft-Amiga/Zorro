@@ -949,11 +949,13 @@ static BOOL hold_clicks(struct Window *w, struct Requester *rq)
     return Request(rq, w);
 }
 
-/* layout.gadget remembers which of its children the mouse was last over
- * (GM_HELPTEST) and hands that one every turn of the wheel, also when it has
- * been taken out and disposed of since: a jump into freed memory, now and
- * then the whole machine started again. A help test far outside makes it
- * forget: to be called whenever a child has left the group. */
+/* CHILD_ReplaceObject of layout.gadget 47 has two faults: it disposes of the
+ * old child before it takes it out of its list, where input.device may just be
+ * looking what the mouse is over; and it goes on remembering the child of its
+ * last GM_HELPTEST, to hand it (GM_QUERY) every turn of the wheel: a jump into
+ * freed memory, now and then the whole machine started again. So the old child
+ * is disposed of here, when nothing knows it any more: a help test far
+ * outside makes the group forget. (LAYOUT_RemoveChild does all this itself.) */
 static void forget_child(void)
 {
     struct gpHitTest h;
@@ -997,9 +999,11 @@ static void rebuild_panes2(void)
         G->panesgrp = old;
         return;
     }
-    SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)old, CHILD_ReplaceObject, (ULONG)np, TAG_DONE);
+    SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)old, CHILD_NoDispose, TRUE,
+             CHILD_ReplaceObject, (ULONG)np, CHILD_NoDispose, FALSE, TAG_DONE);
     forget_child();
     forget_clicks();
+    DisposeObject(old);
     DoMethod(zwinobj, WM_RETHINK);
     for (i = 0; i < ZPANES; i++)
         if (zpane[i].grid)
@@ -1568,7 +1572,6 @@ static void toggle_preview(void)
     } else {
         zpreview_on = FALSE;
         SetAttrs(G->rightgrp, LAYOUT_RemoveChild, (ULONG)zpreview, TAG_DONE);
-        forget_child();
         SetAttrs(G->rightgrp, LAYOUT_ModifyChild, (ULONG)G->panesgrp, CHILD_WeightBar, FALSE, TAG_DONE);
         zpreview = NULL;
         preview_free();
