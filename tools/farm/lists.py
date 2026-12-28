@@ -82,7 +82,7 @@ def mouse(a):
     l.row(2); l.slow(); l.row(2); eq("two slow clicks", l.sel(), [v[2]]); eq("still here", "L" in l.win()["t"], True); l.slow()
     a.do("@click %d %d DOUBLE" % (l.x, l.y0 + 2 * P)); time.sleep(1); l.settle()
     eq("a double click opens", l.rx("PATH"), "Work:L/Dir2"); eq("it is empty", l.rx("COUNT"), "0"); l.shot("empty")
-    l.row(0); eq("a click on nothing", l.sel(), []); a.rx("CMD PARENT"); l.settle(); eq("back, on the one left", l.sel(), [v[2]])
+    l.row(0); eq("a click on nothing", l.sel(), []); a.rx("CMD PARENT"); l.settle(); time.sleep(1.5); eq("back, on the one left", l.sel(), [v[2]])
     # below the last row
     a.rx("FILTER Dir"); l.settle(); eq("filter", l.rx("COUNT"), "6"); l.slow(); l.row(2); eq("in the filter", l.sel(), [v[2]]); l.slow(); l.row(9); eq("below", l.sel(), [v[2]]); l.shot("filter")
     return "ctrl+click: %s" % r
@@ -100,7 +100,7 @@ def sweep(a):
     r = l.sel(); eq("scrolled up to the first", r[0], v[0]); return "%d rows up" % len(r)
 
 def titles(a):
-    l = L(a); v = l.v; y = l.y0 - P + (1 if REAL else 2); w = l.win(); l.row(3); out = []
+    l = L(a); v = l.v; w = l.win(); y = l.y0 - P + (1 if REAL else -3); l.row(3); out = []
     def order(): a.rx("CMD SELALL"); l.settle(); return l.sel()
     # the titles from the right: scan them, and see what each does
     seen = {}
