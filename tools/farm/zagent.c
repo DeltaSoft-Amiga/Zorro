@@ -344,7 +344,8 @@ int main(int argc, char **argv)
         if (n < 0) n = 0;
         buf[n] = 0;
         DeleteFile((STRPTR)pathof("job"));
-        out = Open((STRPTR)pathof("job.out"), MODE_NEWFILE);
+        /* (on CaffeineOS the host's folder now and then refuses: again, or the answer is lost) */
+        for (n = 0; !(out = Open((STRPTR)pathof("job.out"), MODE_NEWFILE)) && n < 100; n++) Delay(2);
         script[0] = 0;
         for (l = buf; *l; l = e) {
             if ((e = strchr(l, '\n'))) *e++ = 0; else e = l + strlen(l);

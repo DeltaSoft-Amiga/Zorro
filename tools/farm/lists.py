@@ -49,8 +49,10 @@ class L:
     def slow(s): s.a.do("@wait 55")             # not a double click
     def sel(s):
         with open(s.a.work + "/sel.rexx", "w") as f:
-            f.write("/* */\naddress ZORRO\noptions results\ndo i = 1 to 9999\nresult = ''\n'SELECTED' i\nif rc ~= 0 | result = '' | result = 'RESULT' then leave\nsay result\nend\n")
-        return [l.split("/")[-1].split(":")[-1] for l in s.a.do("rx Work:sel.rexx", t=60).splitlines() if l.strip()]
+            f.write("/* */\naddress ZORRO\noptions results\ndo i = 1 to 9999\nresult = ''\n'SELECTED' i\nif rc ~= 0 | result = '' | result = 'RESULT' then do\nsay '#' i rc result\nleave\nend\nsay result\nend\n")
+        o = s.a.do("rx Work:sel.rexx", t=60); v = [l.split("/")[-1].split(":")[-1] for l in o.splitlines() if l.strip() and l[0] != "#"]
+        if not v and "# 1 5" not in o: print("SEL not read: %r, count %r" % (o[:200], s.a.rx("SELECTED")), flush=True)     # the reading failed, or nothing is selected?
+        return v
     def top(s):
         """the name of the row on top"""
         s.slow(); s.row(0); r = s.sel(); s.slow(); return r[0] if len(r) == 1 else str(r)
