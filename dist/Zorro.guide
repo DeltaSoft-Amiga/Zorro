@@ -594,7 +594,7 @@ ZorroClip brings the clipboard to the text fields of other programs, on the keys
   Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste
   Ctrl+A                    mark all, where text can be marked
 
-It is a commodity without a window: start it with its icon or from the Shell (Run >NIL: ZorroClip), or put it in WBStartup. Exchange turns it off and on; starting it a second time ends it. Zorro does not need it.
+It is a commodity without a window: start it with its icon or from the Shell (Run >NIL: ZorroClip), or let Install-Zorro start it with Workbench. Exchange turns it off and on; starting it a second time ends it. Zorro does not need it.
 
 In the plain fields of Intuition and GadTools nothing can be marked: there C and X take the whole line, and Ctrl+A goes to the beginning as before. A field takes one line, and no more than it holds. Passwords are never copied. In a ReAction window that was open before ZorroClip, Ctrl+V works after the window is opened again.
 
@@ -624,7 +624,7 @@ ZorroUpdate looks on GitHub for a newer Zorro and for its parts: Tachyon, the we
 AmiSSL 5 and a connection to the Internet, and the right date in the Amiga: with a wrong one the certificate of the server looks invalid. The packages are unpacked by ZorroUpdate itself, so LhA is not needed. A 68020 at 14 MHz needs about three minutes for a new Zorro, most of them for the encrypted connection. Tachyon can only be ticked on an Amiga with MUI and an FPU.
 
 @{b}What it changes@{ub}
-Zorro: only Zorro, Zorro.sftp, Zorro.smb, Zorro.text, Zorro.tools, ZorroMeter, ZorroNet, ZorroTheme, ZorroUpdate, the manual, and the shell commands where they are installed. Settings, bookmarks, themes and icons stay as they are. Zorro and ZorroMeter are closed for the change and started again after it; not while files are being copied. The old files go to the drawer Zorro-old, next to Zorro.
+Zorro: only Zorro, Zorro.sftp, Zorro.smb, Zorro.text, Zorro.tools, ZorroMeter, ZorroNet, ZorroTheme, ZorroUpdate, ZorroClip, the manual, and the shell commands where they are installed. Settings, bookmarks, themes and icons stay as they are. Zorro and ZorroMeter are closed for the change and started again after it; not while files are being copied. The old files go to the drawer Zorro-old, next to Zorro.
 Tachyon: its drawer, where it is; for a new one you are asked where. The old program stays as Tachyon.old, and its settings and bookmarks stay.
 The letters: the drawer FONTS:Unicode.
 

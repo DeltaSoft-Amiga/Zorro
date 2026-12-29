@@ -637,7 +637,7 @@
 - Παγίδα: το texteditor.gadget 47.51 διαβάζει έξω από τη μνήμη του (0x36EA) με τυχαία πλήκτρα, και χωρίς ZorroClip
 - Στο CaffeineOS η δοκιμαστική μηχανή σταματά πού και πού να απαντά, το ίδιο με το 1.80
 - Τεστ: `tools/farm/zorroclip.py` (FARM_CAF=1 για 3.9), `clip.py net`, βοηθός `zfield.c`
-- Μένει για την έκδοση: το ZorroClip στο πακέτο, στο Install-Zorro (ερώτηση για WBStartup) και στο ZorroUpdate
+- Το ZorroClip στο πακέτο και στους installers: έγινε, βλ. παρακάτω
 
 ## 29/12/2026 – Έλεγχος για σφάλματα στο clipboard (δεν έχει δημοσιευτεί)
 - **Η γραμμή διαδρομής ήταν άδεια στο 3.2** στα 38da604 και be8f4bb (όχι στο 1.80, ούτε στο 3.9): το `string.gadget` 47 δεν ζωγραφίζει ό,τι του βάζει το πρόγραμμα, όταν υπάρχει άλλη κλάση πάνω από τη δική του. Τώρα το `OM_SET` το ακολουθεί δικό μας `GM_RENDER` (`draw_change`, cliptext.h), και στο ZorroClip. Τεστ: `clip.py shown`
@@ -646,3 +646,9 @@
 - Σύρσιμο με Shift (μετακίνηση) στο 3.9: δοκιμάστηκε, `clip.py shiftdrag`
 - Παγίδα των δοκιμών: με MuForce η διαγραφή και η αντιγραφή στο Work: σταματούν τη μηχανή (`fix18.py trashsub`, `lists.py drag`), το ίδιο με το 1.80. Χωρίς (FARM_NOMMU=1) περνούν
 - Παγίδα των δοκιμών: «fs-uae ended» σε πολλές μηχανές το ίδιο δευτερόλεπτο είναι το χρονικό όριο του `timeout`, όχι κατάρρευση
+
+## 29/12/2026 – Το ZorroClip στο πακέτο (AmigaX5, δεν έχει δημοσιευτεί)
+- `tools/release.sh`: ZorroClip και εικονίδιο. `Install-Zorro`: το αντιγράφει και ρωτά αν θα ξεκινά με το Workbench. Προεπιλογή όχι, εκτός αν υπάρχει ήδη το `SYS:WBStartup/ZorroClip`. `Install-on-CaffeineOS`: μόνο το αντιγράφει
+- Το ZorroUpdate δεν χρειάστηκε αλλαγή: παίρνει κάθε `Zorro*` του πακέτου, και το εικονίδιο όταν το πρόγραμμα είναι νέο. Δοκιμάστηκε με το ZorroUpdate του 1.80, και με το ZorroClip να τρέχει
+- Τεστ: `tools/farm/inst.py Zorro-1.80-small.lha` (fresh, keep, pages, update), `cafi.py`. Το ίδιο το `release.sh` δεν έτρεξε
+- Μένει για την έκδοση: αριθμός έκδοσης (zorro.h, Install-Zorro, εγχειρίδιο), `release.sh` και υπογραφή στο laptop, μόνο με το ναι του χρήστη

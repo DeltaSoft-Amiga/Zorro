@@ -118,6 +118,13 @@
     (dest #dest)
     (infos))
 
+(copyfiles
+    (prompt "Copying ZorroClip")
+    (help @copyfiles-help)
+    (source "ZorroClip")
+    (dest #dest)
+    (infos))
+
 (set #meter
     (askbool
         (prompt "Start ZorroMeter with Workbench?\n\n(clock, processor, memory, disks, network,\nweather and more at the edge of the screen)")
@@ -145,6 +152,36 @@
         (
             (delete "SYS:WBStartup/ZorroMeter" (optional "force"))
             (delete "SYS:WBStartup/ZorroMeter.info" (optional "force"))
+        )))
+
+; who has it already keeps it, unless they say no
+(set #clip
+    (askbool
+        (prompt "Start ZorroClip with Workbench?\n\n(Ctrl+C, X and V copy, cut and paste\nin the text fields of other programs)")
+        (help "ZorroClip is a small commodity without a window. Zorro's own text fields have these keys without it; it brings them to the fields of other programs. It does not change the Shell and programs with MUI. Exchange turns it off and on.\n\nThe choice is a script in SYS:WBStartup named ZorroClip; delete it to undo.")
+        (choices "Yes" "No")
+        (default (if (exists "SYS:WBStartup/ZorroClip" (noreq)) 1 0))))
+
+(if (= #clip 1)
+    (
+        (textfile
+            (dest "SYS:WBStartup/ZorroClip")
+            (append "; Starts ZorroClip with Workbench (written by Install-Zorro)\n")
+            (append (cat "Run >NIL: \"" (tackon #dest "ZorroClip") "\"\n")))
+        (copyfiles
+            (source "Zorro-Startup.info")
+            (dest "SYS:WBStartup")
+            (newname "ZorroClip.info"))
+        (tooltype
+            (dest "SYS:WBStartup/ZorroClip")
+            (settooltype "STARTPRI" "-98")
+            (settooltype "DONOTWAIT" "")
+            (settooltype "WINDOW" "NIL:"))
+    )
+    (if (exists "SYS:WBStartup/ZorroClip")
+        (
+            (delete "SYS:WBStartup/ZorroClip" (optional "force"))
+            (delete "SYS:WBStartup/ZorroClip.info" (optional "force"))
         )))
 
 ; the letters of the other alphabets, for the names of files and for web pages:

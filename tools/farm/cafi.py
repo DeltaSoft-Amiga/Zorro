@@ -3,8 +3,8 @@ from caf import *
 import subprocess
 def pack(a):
     p = a.work + "/Z"; os.makedirs(p + "/Themes"); d = ZORRO + "/dist/"
-    for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "Zorro.text", "Zorro.tools", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate"): shutil.copy(ZORRO + "/" + f, p)
-    for f in ("Zorro", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate"): shutil.copy(d + "Zorro.info", p + "/%s.info" % f)
+    for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "Zorro.text", "Zorro.tools", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate", "ZorroClip"): shutil.copy(ZORRO + "/" + f, p)
+    for f in ("Zorro", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate", "ZorroClip"): shutil.copy(d + "Zorro.info", p + "/%s.info" % f)
     for f in ("Zorro.guide", "Zorro.guide.info", "Install-on-CaffeineOS", "Install-on-CaffeineOS.info"): shutil.copy(d + f, p)
     shutil.copytree(ZORRO + "/C", p + "/C"); shutil.copytree(d + "caffeine", p + "/CaffeineOS"); shutil.copy(d + "Zorro.info", p + "/Themes/x.info")
     mode = H + "/FS-UAE/Zorro-Test/SYS/Prefs/Env-Archive/Sys/screenmode.prefs"; shutil.copy(mode, a.sys + "/Prefs/Env-Archive/Sys/screenmode.prefs.UAE")
@@ -15,7 +15,7 @@ def restart(a):
 E2 = lambda a, n: open(a.sys + "/Prefs/Env-Archive/" + n, encoding="latin-1").read().strip() if os.path.exists(a.sys + "/Prefs/Env-Archive/" + n) else "none"
 def go(a):
     o = ["before: WBENV=" + E2(a, "WBENV")]
-    o.append(a.do("CD Work:Z", "Execute Install-on-CaffeineOS quiet", "Echo RC=$RC", t=60)); o.append("after: WBENV=%s before=%s, %d files" % (E2(a, "WBENV"), E2(a, "Zorro/Desktop-before"), len(os.listdir(a.sys + "/Utilities/Zorro-CaffeineOS"))))
+    o.append(a.do("CD Work:Z", "Execute Install-on-CaffeineOS quiet", "Echo RC=$RC", t=60)); o.append("ZorroClip: %s" % [f for f in sorted(os.listdir(a.sys + "/Utilities")) if f.startswith("ZorroClip")]); o.append("after: WBENV=%s before=%s, %d files" % (E2(a, "WBENV"), E2(a, "Zorro/Desktop-before"), len(os.listdir(a.sys + "/Utilities/Zorro-CaffeineOS"))))
     restart(a); a.do("Wait 6"); a.shot(OUT + "/caf-i-desk.png"); o.append(a.do("@wins")); m = a.menus(); o.append(" / ".join("%s:%s" % (x["menu"], x["t"]) for x in m if x["menu"] == "Programs" and x["s"] < 0)[:900] or str(m[:6])); o.append("%d lines in Programs" % len([x for x in m if x["menu"] == "Programs"]))
     def pick(t, w=5, shot=None):
         x = [x for x in m if x["t"] == t and x["menu"] == "Programs"][0]; a.click(1200, 660); a.pick(x["m"], x["i"], x["s"]); a.do("Wait %d" % w, t=30)
