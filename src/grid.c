@@ -113,9 +113,11 @@ static LONG rows_of(struct Gadget *g, struct TextFont *tf)
     return r > 0 ? r : 1;
 }
 
+/* always the screen's, as in flist.c. The window's RastPort may have another one (Prefs/Font: System Default Text), and
+ * the layout draws us with a RastPort of its own: cells drawn later had another height and covered the names above */
 static struct TextFont *gfont(void)
 {
-    return zwin ? zwin->RPort->Font : zscr ? zscr->RastPort.Font : NULL;
+    return zdri && zdri->dri_Font ? zdri->dri_Font : zscr ? zscr->RastPort.Font : NULL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -275,7 +277,7 @@ static void draw_cell(struct RastPort *rp, struct DrawInfo *dri, Pane *p,
 static void render(struct Gadget *g, struct RastPort *rp, struct DrawInfo *dri, Pane *p)
 {
     GridState *s = &p->gst;
-    struct TextFont *tf = rp->Font;
+    struct TextFont *tf = gfont(), *old = rp->Font;
     WORD ch = cell_h(tf);
     LONG cols = cols_of(g), rows = rows_of(g, tf);
     LONG i, first = s->top * cols, last = (s->top + rows) * cols;
@@ -285,6 +287,7 @@ static void render(struct Gadget *g, struct RastPort *rp, struct DrawInfo *dri, 
     if (rp->Layer) LockLayerRom(rp->Layer);
     SetAPen(rp, dri->dri_Pens[BACKGROUNDPEN]);
     RectFill(rp, x0, y0, x0 + g->Width - 1, y0 + g->Height - 1);
+    SetFont(rp, tf);
     zl_lock();
     for (i = first; i < last && i < p->nrows; i++) {
         LONG c = (i - first) % cols, r = (i - first) / cols;
@@ -292,6 +295,8 @@ static void render(struct Gadget *g, struct RastPort *rp, struct DrawInfo *dri, 
                   i == p->cursor && p->id == p->ctx->active);
     }
     zl_unlock();
+    if (old)
+        SetFont(rp, old);
     if (rp->Layer) UnlockLayerRom(rp->Layer);
 }
 
@@ -353,9 +358,9 @@ static ULONG grid_dispatch(register Class *cl __asm("a0"), register Object *o __
         s = &gi->pane->gst;
         if (!ie || ie->ie_Class != IECLASS_RAWMOUSE)
             return GMR_NOREUSE;
-        ch = cell_h(in->gpi_GInfo->gi_RastPort ? in->gpi_GInfo->gi_RastPort->Font : gfont());
+        ch = cell_h(gfont());
         cols = cols_of(g);
-        rows = rows_of(g, in->gpi_GInfo->gi_Window ? in->gpi_GInfo->gi_Window->RPort->Font : gfont());
+        rows = rows_of(g, gfont());
         pad = (g->Width - cols * CELL_W) / 2;
         c = (in->gpi_Mouse.X - pad) / CELL_W;
         r = in->gpi_Mouse.Y / ch;
@@ -427,7 +432,7 @@ static ULONG grid_dispatch(register Class *cl __asm("a0"), register Object *o __
             zoomreq -= d;               /* the main task does it */
             return GMR_NOREUSE;
         }
-        tf = in->gpi_GInfo && in->gpi_GInfo->gi_Window ? in->gpi_GInfo->gi_Window->RPort->Font : gfont();
+        tf = gfont();
         cols = cols_of(g);
         rows = rows_of(g, tf);
         total = (gi->pane->nrows + cols - 1) / cols;

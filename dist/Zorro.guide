@@ -719,6 +719,8 @@ Next version
     the clipboard), ZorroShot (pictures of the screen) and ZorroKeys
     (Alt+Shift changes the language of the keyboard, with a sign in the
     screen's bar)
+  - icon view: with another font in Prefs/Font for the default text than for
+    the screen, names were cut until the window was scrolled
   - Copy Path as Text and Copy Name as Text (right-click menus, Edit menu,
     Ctrl+Shift+C): for a Shell, an editor or a web browser. Of many files
     each is on a line of its own
