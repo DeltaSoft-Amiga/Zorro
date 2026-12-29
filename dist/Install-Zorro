@@ -126,6 +126,35 @@
     (dest #dest)
     (infos))
 
+; the tools of Zorro's menu Project > Tools
+(copyfiles
+    (prompt "Copying ZorroDisk")
+    (help @copyfiles-help)
+    (source "ZorroDisk")
+    (dest #dest)
+    (infos))
+
+(copyfiles
+    (prompt "Copying ZorroHistory")
+    (help @copyfiles-help)
+    (source "ZorroHistory")
+    (dest #dest)
+    (infos))
+
+(copyfiles
+    (prompt "Copying ZorroShot")
+    (help @copyfiles-help)
+    (source "ZorroShot")
+    (dest #dest)
+    (infos))
+
+(copyfiles
+    (prompt "Copying ZorroKeys")
+    (help @copyfiles-help)
+    (source "ZorroKeys")
+    (dest #dest)
+    (infos))
+
 (set #meter
     (askbool
         (prompt "Start ZorroMeter with Workbench?\n\n(clock, processor, memory, disks, network,\nweather and more at the edge of the screen)")

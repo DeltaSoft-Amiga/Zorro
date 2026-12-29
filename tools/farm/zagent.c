@@ -6,6 +6,7 @@
  *   @click X Y [RIGHT] [DOUBLE] [SHIFT] [CTRL] [ALT] [MIDDLE]
  *   @down X Y / @up X Y / @move X Y   (+ RIGHT)
  *   @key CODE [QUAL]     rawkey, hex
+ *   @raw CODE [QUAL]     one event: a key down, or up (+80)
  *   @text STRING         typed through the keymap
  *   @wins                the windows of the front screen
  *   @menus               the menu strip of the active window
@@ -262,6 +263,14 @@ static void builtin(char *l)
     if (!strncmp(l, "key ", 4)) {
         unsigned k = 0, m = 0;
         sscanf(l + 4, "%x %x", &k, &m); rawkey(k, m); return;
+    }
+    if (!strncmp(l, "raw ", 4)) {       /* one event, nothing with it */
+        unsigned int k = 0, m = 0;
+        struct InputEvent ie;
+        sscanf(l + 4, "%x %x", &k, &m);
+        memset(&ie, 0, sizeof(ie));
+        ie.ie_Class = IECLASS_RAWKEY; ie.ie_Code = k; ie.ie_Qualifier = m;
+        send(&ie); return;
     }
     if (!strncmp(l, "pick ", 5)) {
         int s = -1;

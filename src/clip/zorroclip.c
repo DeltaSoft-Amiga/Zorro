@@ -60,6 +60,7 @@ static struct IOStdReq *inputreq;
 
 #define LINE    2048
 #define ALTS    (IEQUALIFIER_LALT | IEQUALIFIER_RALT)
+#define SHIFTS  (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)      /* with V: ZorroHistory's key */
 
 static struct Task *me;
 static BYTE changesig = -1, worksig = -1;
@@ -667,7 +668,7 @@ static void see_key(CxMsg *m, CxObj *o)
     if (typing && ie->ie_Code == 0x45)
         stop = TRUE;
     else if (ie->ie_Code < 0x40 && (ie->ie_Qualifier & IEQUALIFIER_RCOMMAND) &&
-             !(ie->ie_Qualifier & (ALTS | IEQUALIFIER_LCOMMAND)) && clip_key(ie, &native) == 'v' &&
+             !(ie->ie_Qualifier & (ALTS | SHIFTS | IEQUALIFIER_LCOMMAND)) && clip_key(ie, &native) == 'v' &&
              (typing || (ie->ie_Qualifier & IEQUALIFIER_CONTROL) || !others_v(IntuitionBase->ActiveWindow))) {
         if (!typing && !(ie->ie_Qualifier & IEQUALIFIER_REPEAT)) {
             stop = FALSE;

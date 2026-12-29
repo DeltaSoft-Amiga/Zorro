@@ -658,3 +658,17 @@
 - Παγίδα: με `AddIEvents()` το παράθυρο του Shell στο 3.2 κολλάει, όταν έρχονται γραμμές ενώ τρέχει εντολή (7 στις 12). Με `IND_WRITEEVENT`, ένα ένα, ποτέ. Τεστ: `zorroclip.py type...` (Ed, MicroEMACS, Shell, πεδία). Το ίδιο το WordPerfect δεν δοκιμάστηκε
 - **Κύρια πλήκτρα πια το δεξί Amiga+C/X/V** (απόφαση του χρήστη· τα Ctrl μένουν). Το δεξί Amiga+V διαλέγει (`others_v`): ενεργό πεδίο → επικόλληση· V στο μενού του προγράμματος, παράθυρο CON: (χωρίς UserPort: Shell, Ed), Workbench ή MUI (το BackFill hook του παραθύρου είναι μέσα στη muimaster.library) → δεν το πειράζουμε· αλλού πληκτρολογεί. Σε πεδίο της Intuition με C/X/V στο μενού μένει όπως χωρίς ZorroClip. Στο μενού του Zorro: «Copy, Paste in All Programs». Τεστ: `zorroclip.py amiga...`, βοηθός `zwin.c`
 - Παγίδα των τεστ: το σύστημα δοκιμών έχει StringSnip (δικό του δεξί Amiga+C/V στα πεδία), και το zfield δεν αλλάζει ενεργό πεδίο όσο ένα άλλο είναι ενεργό (πρώτα Return)
+
+## 29/12/2026 – Εργαλεία: ZorroDisk, ZorroHistory, ZorroShot, ZorroKeys (AmigaX5, δεν έχει δημοσιευτεί)
+Τέσσερα μικρά ξεχωριστά προγράμματα (`src/ztools/`, κοινά στο `zt.h`), στο Project > Tools και Desktop > Tools, ARexx `CMD DISKTOOL / CLIPHISTORY / SCREENSHOT / KEYBOARD`. Απόφαση του χρήστη: τα τρία του δίσκου μαζί με καρτέλες, τα άλλα χωριστά.
+- **ZorroDisk**: Space (τι πιάνει χώρο), Floppy (ADF) (ανάγνωση/εγγραφή δισκέτας με έλεγχο), Duplicates and Checksum (SHA-256, SHA-1, MD5, CRC-32). Η διαγραφή πάει στον κάδο (`C:zdel`), ένα από κάθε ομάδα μένει πάντα, και ξανασυγκρίνονται πριν σβηστούν
+- **ZorroHistory**: τα 50 τελευταία κείμενα του clipboard, μόνο στη μνήμη. **Δεξί Amiga+Shift+V**. Το παράθυρο ανοίγει χωρίς να γίνει ενεργό, και τα βέλη, Return, Del, Esc τα παίρνει ο χειριστής εισόδου: η Intuition δεν λέει ποιο πεδίο string είναι ενεργό, οπότε κανείς δεν μπορεί να το ξαναενεργοποιήσει
+- **ZorroShot**: οθόνη, παράθυρο ή περιοχή σε PNG ή IFF. **Δεξί Amiga+Shift+P**
+- **ZorroKeys**: ένδειξη EN/GR τέρμα δεξιά στη μπάρα της οθόνης. Alt+Shift, αριστερό Amiga+Space ή κλικ. Ένα δικό μας keymap που ξαναγράφεται επί τόπου, γι' αυτό ακολουθούν και τα ανοιχτά Shell. Με Ctrl/Amiga πατημένο γράφει λατινικά
+- Ξεκινούν με το Zorro όσα έχουν αρχείο `ENVARC:Zorro/Start-<όνομα>` (`tools_start`, deps.c)
+- Παγίδα: Amiga+Alt μαζί δεν κάνει για συντόμευση, η Intuition τα παίρνει για κουμπί του ποντικιού. Γι' αυτό Shift
+- Παγίδα: ένα `Seek` πίσω σε αρχείο με `Write` χωρίς buffer έβγαζε IFF με μέγεθος 0 στο FORM· τώρα γράφει με δικό του buffer (`png.h`)
+- Το ZorroClip αφήνει πια το δεξί Amiga+Shift+V
+- Δοκιμές: `tools/farm/tools.py` (FARM_CAF=1 για 3.9, FARM_68020=1 για απλή A1200· εκεί το `shots` συγκρίνει μόνο σε 1280×720, η λήψη ελέγχθηκε με το μάτι)
+- Δεν δοκιμάστηκαν: πραγματική δισκέτα, πραγματικό πληκτρολόγιο, κάρτα γραφικών
+- Στο CaffeineOS η δοκιμαστική μηχανή παγώνει πού και πού και χωρίς τα εργαλεία (`zorroclip.py greekmap`). Το `SetKeyboard` του 3.9 δεν αλλάζει το πληκτρολόγιο ούτε χωρίς το ZorroKeys (`tools.py setkb`)

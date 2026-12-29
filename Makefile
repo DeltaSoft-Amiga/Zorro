@@ -26,9 +26,10 @@ endif
 
 TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
 
+ZTOOLS := ZorroDisk ZorroHistory ZorroShot ZorroKeys
 ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu zweb)
 
-all: Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip $(ZCMDS)
+all: Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip $(ZTOOLS) $(ZCMDS)
 
 # the z-commands: small Shell commands that work with Zorro
 C/%: src/zcmd/%.c src/zcmd/zcmd.h src/webpaths.h
@@ -104,6 +105,16 @@ ZorroClip: src/clip/zorroclip.c src/cliptext.h src/keylatin.h | build
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
 	@ls -l $@ | awk '{print "ZorroClip:", $$5, "bytes"}'
 
+# the small tools (src/ztools)
+$(ZTOOLS): src/ztools/zt.h src/zcmd/zcmd.h src/strfield.c src/strfield.h src/cliptext.h src/keylatin.h
+ZorroDisk: src/ztools/zorrodisk.c src/ztools/hash.h
+ZorroHistory: src/ztools/zorrohistory.c
+ZorroShot: src/ztools/zorroshot.c src/ztools/png.h
+ZorroKeys: src/ztools/zorrokeys.c
+$(ZTOOLS):
+	$(CC) $(CFLAGS) -DSF_ALONE -o $@ src/ztools/$(shell echo $@ | tr A-Z a-z).c src/strfield.c $(LDFLAGS) $(LIBS)
+	@ls -l $@ | awk '{print "$@:", $$5, "bytes"}'
+
 # ZorroUpdate: new versions from GitHub, over AmiSSL
 ZorroUpdate: src/update/zupdate.c src/update/unlha.c src/update/catalogue.c src/update/unlha.h src/update/catalogue.h src/update/keys.h src/webpaths.h src/zcmd/zcmd.h | build
 	$(CC) $(CFLAGS) $(SSLFLAGS) -o $@ $(filter %.c,$^) $(LDFLAGS) $(LIBS)
@@ -144,6 +155,6 @@ test: Zorro
 	cp Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools $(TESTDIR)/
 
 clean:
-	rm -rf build Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip C
+	rm -rf build Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip $(ZTOOLS) C
 
 .PHONY: all test clean

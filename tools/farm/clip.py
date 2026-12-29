@@ -139,7 +139,7 @@ def menuplace(a): return menus(a, "place")
 def closing(a):
     """open and close with a used field: the class goes with the program"""
     m = []
-    for i in range(5):
+    for i in range(int(os.environ.get("ROUNDS", 5))):
         begin(a); a.do("@key 28 8", "@wait 9"); k(a, C, CTRL); need("copy", got(a), "Ram Disk:z"); quit_zorro(a); m.append(a.mem())
     return "memory %s" % m
 def net(a):

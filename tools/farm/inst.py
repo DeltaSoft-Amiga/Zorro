@@ -7,9 +7,9 @@ CLIP = "WBStartup/ZorroClip"
 def package():
     shutil.rmtree(P, ignore_errors=True); os.makedirs(P); subprocess.run(["lha", "xqf", os.path.abspath(sys.argv[1])], cwd=P, check=True)
     d = P + "/" + os.listdir(P)[0]; shutil.copytree(d, P + "/old"); os.rename(d, P + "/Zorro-new"); d = P + "/Zorro-new"
-    for f in "Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip".split(): shutil.copy(ZORRO + "/" + f, d)
+    for f in "Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip ZorroDisk ZorroHistory ZorroShot ZorroKeys".split(): shutil.copy(ZORRO + "/" + f, d)
     for f in "Install-Zorro Zorro.guide Install-on-CaffeineOS".split(): shutil.copy(ZORRO + "/dist/" + f, d)
-    shutil.copy(ZORRO + "/dist/Zorro.info", d + "/ZorroClip.info")
+    for f in "ZorroClip ZorroDisk ZorroHistory ZorroShot ZorroKeys".split(): shutil.copy(ZORRO + "/dist/Zorro.info", d + "/" + f + ".info")
     for f in os.listdir(ZORRO + "/C"): shutil.copy(ZORRO + "/C/" + f, d + "/C/")
 def same(x, y): return os.path.exists(x) and open(x, "rb").read() == open(y, "rb").read()
 def need(what, got, want):
@@ -36,7 +36,7 @@ def begin(a, name):
         if os.path.exists(a.sys + "/" + f): os.remove(a.sys + "/" + f)
 def fresh(a):
     """nobody asked for it: copied, not started"""
-    begin(a, "fresh"); n = installer(a); need("program", same(a.sys + "/Utilities/ZorroClip", ZORRO + "/ZorroClip"), True); need("icon", os.path.exists(a.sys + "/Utilities/ZorroClip.info"), True)
+    begin(a, "fresh"); n = installer(a); need("program", same(a.sys + "/Utilities/ZorroClip", ZORRO + "/ZorroClip"), True); need("icon", os.path.exists(a.sys + "/Utilities/ZorroClip.info"), True); need("tools", [t for t in "ZorroDisk ZorroHistory ZorroShot ZorroKeys".split() if not same(a.sys + "/Utilities/" + t, ZORRO + "/" + t) or not os.path.exists(a.sys + "/Utilities/" + t + ".info")], [])
     need("start", os.path.exists(a.sys + "/" + CLIP), False); return "PASS %d pages" % n
 def keep(a):
     """Zorro starts it, also after the machine starts again, and only once; the menu ends it, and it stays away"""

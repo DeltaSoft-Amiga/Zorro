@@ -24,6 +24,7 @@
    @{" ZorroMeter         " link ZorroMeter}
    @{" ZorroNet           " link ZorroNet}
    @{" ZorroClip          " link ZorroClip}
+   @{" Tools              " link Tools}
    @{" ZorroUpdate        " link ZorroUpdate}
   @{" Zorro on CaffeineOS " link CaffeineOS}
    @{" History            " link History}
@@ -324,6 +325,7 @@ Port: ZORRO
                       SMALLERICONS, NORMALICONS, PALETTE, WEBBROWSER, UNDO,
                       THUMBNAILS, PASSWORDS, COPYPATH, COPYNAME,
                       CLIPKEYS (ZorroClip on or off),
+                      DISKTOOL, CLIPHISTORY, SCREENSHOT, KEYBOARD,
                       INFO, HELP, REQUIREMENTS,
                       THEME0..THEME16, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
@@ -608,6 +610,54 @@ In the plain fields of Intuition and GadTools nothing can be marked: there C and
 It does not change a Shell, where Ctrl+C stops the program (copy and paste there with right Amiga), and programs with MUI, which has settings of its own for these keys.
 @endnode
 
+@node Tools "Tools"
+@{b}Tools: disks, clipboard, pictures, keyboard@{ub}
+
+Four small programs of their own, next to Zorro. They are in Project > Tools, and in the desktop's menu Desktop > Tools. They work without Zorro too.
+
+@{b}ZorroDisk@{ub} has three pages:
+
+  Space        what takes the room on a disk or in a drawer, the biggest
+               first. A double-click goes into a drawer, Parent back,
+               Open Drawer shows it in Zorro
+  Floppy (ADF) Read Disk to ADF makes a file of the whole floppy disk,
+               Write ADF to Disk writes such a file to a disk. Every
+               track is read again and compared, unless you switch it off.
+               Sectors that cannot be read are empty in the file, and you
+               are told how many. Disks of 880 KB and 1.76 MB of AmigaDOS;
+               copy-protected games cannot be read so
+  Duplicates   Find lists the files that are the same, compared byte by
+  and Checksum byte. Mark Copies marks all but one of each; Delete Marked
+               moves them to the Trashcan. One of each always stays. Icons
+               (.info) and links are left out. Be careful in SYS:, where
+               programs need a file at its place.
+               The checksum of a file (SHA-256, SHA-1, MD5, CRC-32): put
+               the one of the download's page into "Should be", and it
+               says if the file is right
+
+@{b}ZorroHistory@{ub} keeps the last 50 texts of the clipboard, only in memory: when the Amiga is off they are gone. Passwords that you copy are among them; Delete or Clear All forgets them.
+
+  right Amiga+Shift+V   shows the list
+  cursor up, down       choose
+  Return                the text goes where you were typing (this needs
+                        ZorroClip, or right Amiga+V of the program)
+  Del, Esc              forget this text; close
+
+With a double-click the text is on the clipboard, and in the program if the field to write in is known; else click the field and press right Amiga+V. The close gadget hides the window, Quit ends the program.
+
+@{b}ZorroShot@{ub} takes a picture of the front screen, whatever program it belongs to: all of it, one window (click it) or a part (draw it with the left button; Esc takes none). PNG or IFF ILBM, on screens of the Amiga's chips and of graphics cards. The files are named by date and time. While it runs, right Amiga+Shift+P takes one with the settings of the window.
+
+@{b}ZorroKeys@{ub} changes the language of the keyboard. A sign at the right end of the screen's bar shows which one is on (EN, GR...). To the next one:
+
+  Alt+Shift             press both, let go
+  left Amiga+Space      the same (on some PCs Alt+Shift belongs to the PC)
+  a click on the sign   the same; the right button opens the settings
+
+In the settings you mark the languages, at most eight: they are the keymaps in DEVS:Keymaps and SYS:Storage/Keymaps. Shells that were opened after ZorroKeys follow too. While Ctrl or an Amiga key is down the keyboard has Latin letters, so the keys of menus and Ctrl+C work in Greek and Russian. Programs see the letters with their own font: a Greek text needs a Greek font there. Before you change the screen mode of Workbench, turn it off: its sign is a window.
+
+@{b}Start with Zorro@{ub}: ZorroHistory, ZorroShot and ZorroKeys have this mark in their windows. Then they start with Zorro, without a window.
+@endnode
+
 @node ZorroUpdate "ZorroUpdate"
 @{b}ZorroUpdate: new versions and parts@{ub}
 
@@ -631,7 +681,7 @@ ZorroUpdate looks on GitHub for a newer Zorro and for its parts: Tachyon, the we
 AmiSSL 5 and a connection to the Internet, and the right date in the Amiga: with a wrong one the certificate of the server looks invalid. The packages are unpacked by ZorroUpdate itself, so LhA is not needed. A 68020 at 14 MHz needs about three minutes for a new Zorro, most of them for the encrypted connection. Tachyon can only be ticked on an Amiga with MUI and an FPU.
 
 @{b}What it changes@{ub}
-Zorro: only Zorro, Zorro.sftp, Zorro.smb, Zorro.text, Zorro.tools, ZorroMeter, ZorroNet, ZorroTheme, ZorroUpdate, ZorroClip, the manual, and the shell commands where they are installed. Settings, bookmarks, themes and icons stay as they are. Zorro and ZorroMeter are closed for the change and started again after it; not while files are being copied. The old files go to the drawer Zorro-old, next to Zorro.
+Zorro: only Zorro, Zorro.sftp, Zorro.smb, Zorro.text, Zorro.tools, ZorroMeter, ZorroNet, ZorroTheme, ZorroUpdate, ZorroClip, the tools, the manual, and the shell commands where they are installed. Settings, bookmarks, themes and icons stay as they are. Zorro and ZorroMeter are closed for the change and started again after it; not while files are being copied. The old files go to the drawer Zorro-old, next to Zorro.
 Tachyon: its drawer, where it is; for a new one you are asked where. The old program stays as Tachyon.old, and its settings and bookmarks stay.
 The letters: the drawer FONTS:Unicode.
 
@@ -664,6 +714,11 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 @{b}History@{ub}
 
 Next version
+  - Tools: ZorroDisk (what takes the room, floppy disks to ADF and back,
+    files that are there twice, checksums), ZorroHistory (the last texts of
+    the clipboard), ZorroShot (pictures of the screen) and ZorroKeys
+    (Alt+Shift changes the language of the keyboard, with a sign in the
+    screen's bar)
   - Copy Path as Text and Copy Name as Text (right-click menus, Edit menu,
     Ctrl+Shift+C): for a Shell, an editor or a web browser. Of many files
     each is on a line of its own

@@ -139,11 +139,8 @@ static WORD kbset(void)
         { "greek", 0 }, { "gr", 0 }, { "ellin", 0 }, { "rus", 2 }, { "ukr", 2 }, { "bulg", 2 }, { "cyr", 2 },
         { "pol", 1 }, { "pl", 1 }, { "cz", 1 }, { "cs", 1 }, { "slo", 1 }, { "sk", 1 }, { "hun", 1 }, { "hu", 1 },
         { "mag", 1 }, { "hr", 1 }, { "cro", 1 }, { "yu", 1 }, { "rom", 1 }, { "ro", 1 }, { "tur", 3 }, { "tr", 3 } };
-    static WORD set = -2;
+    WORD set = -1;                      /* asked every time: ZorroKeys changes it while we run */
     struct Library *KeymapBase;
-    if (set != -2)
-        return set;
-    set = -1;
     if ((KeymapBase = OpenLibrary((STRPTR)"keymap.library", 37))) {
         /* the KeyMap from a file in DEVS:Keymaps is part of a KeyMapNode */
         struct KeyMap *k = AskKeyMapDefault();

@@ -27,6 +27,7 @@ Echo "Copying Zorro..."
 FailAt 10
 Copy Zorro Zorro.info Zorro.sftp Zorro.smb Zorro.text Zorro.tools Zorro.guide Zorro.guide.info SYS:Utilities CLONE QUIET
 Copy ZorroMeter ZorroMeter.info ZorroNet ZorroNet.info ZorroTheme ZorroTheme.info ZorroUpdate ZorroUpdate.info ZorroClip ZorroClip.info SYS:Utilities CLONE QUIET
+Copy ZorroDisk ZorroDisk.info ZorroHistory ZorroHistory.info ZorroShot ZorroShot.info ZorroKeys ZorroKeys.info SYS:Utilities CLONE QUIET
 If NOT EXISTS SYS:Utilities/Themes
   MakeDir SYS:Utilities/Themes
 EndIf

@@ -54,7 +54,8 @@ static const char *cmd_names[CMD_COUNT] = {
     "FIND", "OPENWITH", "EDITOPENWITH",
     "REOPENWINDOWS", "WALLPAPER", "THEMES",
     "LARGERICONS", "SMALLERICONS", "NORMALICONS", "COMPARE", "PALETTE", "NEWVERSION", "WEBBROWSER", "UNDO", "THUMBNAILS", "PASSWORDS",
-    "COPYPATH", "COPYNAME", "CLIPKEYS"
+    "COPYPATH", "COPYNAME", "CLIPKEYS",
+    "DISKTOOL", "CLIPHISTORY", "SCREENSHOT", "KEYBOARD"
 };
 
 ULONG cmd_from_name(const char *name)
@@ -125,6 +126,7 @@ RXF(rx_cmd)
     switch (c) {                        /* these do without a window */
     case CMD_NEWWINDOW: case CMD_QUIT: case CMD_ABOUT: case CMD_HELP: case CMD_REQS: case CMD_NEWVERSION: case CMD_WEBBROWSER: case CMD_UNDO:
     case CMD_EDITOPENWITH: case CMD_WALLPAPER: case CMD_THEMES: case CMD_INSTALLTHEME: case CMD_ABORT: case CMD_CLIPKEYS:
+    case CMD_DISKTOOL: case CMD_HISTORY: case CMD_SCREENSHOT: case CMD_KEYBOARD:
         break;
     default:
         if (!need_window(ac))

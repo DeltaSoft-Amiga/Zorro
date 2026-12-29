@@ -415,6 +415,7 @@ BOOL   deps_have(int d);
 BOOL   deps_need(int d);        /* FALSE: missing, and the user was told */
 void   deps_missing(int d);
 void   deps_report(void);
+void   tools_start(void);      /* those that start with Zorro */
 void   tool_run(const char *prog, const char *args);  /* ZorroNet, ZorroUpdate */
 void   web_run(void);                /* the web browser, through C:zweb */
 void   update_check(void);     /* the weekly one */

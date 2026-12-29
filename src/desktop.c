@@ -119,7 +119,7 @@ enum {
     DM_ABOUT, DM_QUIT, DM_FORMAT, DM_EMPTYTRASH, DM_SHELL,
     DM_WALLPAPER, DM_SETWALL,
     DM_BYNAME, DM_BYTYPE, DM_BYDATE, DM_BYSIZE,     /* Clean Up By */
-    DM_NETWORK, DM_NEWVERSION, DM_EDITPROGRAMS, DM_WEB, DM_UNDO,
+    DM_NETWORK, DM_NEWVERSION, DM_EDITPROGRAMS, DM_WEB, DM_UNDO, DM_DISKTOOL, DM_HISTORY, DM_SCREENSHOT, DM_KEYBOARD,
     DM_APPBASE = 1000,          /* + index in toolserial[]: a Tools menu item */
     DM_PROGBASE = 2000          /* + line of the Programs menu (programs.c) */
 };
@@ -133,6 +133,11 @@ static struct NewMenu dnewmenu[] = {
     {  NM_ITEM, (STRPTR)"File Manager",         (STRPTR)"N", 0, 0, (APTR)DM_BROWSER },
     {  NM_ITEM, (STRPTR)"Web Browser",          (STRPTR)"B", 0, 0, (APTR)DM_WEB },
     {  NM_ITEM, (STRPTR)"Execute Command...",   (STRPTR)"E", 0, 0, (APTR)DM_EXECUTE },
+    {  NM_ITEM, (STRPTR)"Tools",                0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"Disk Space, ADF, Duplicates...", 0, 0, 0, (APTR)DM_DISKTOOL },
+    {   NM_SUB, (STRPTR)"Clipboard History...", 0, 0, 0, (APTR)DM_HISTORY },
+    {   NM_SUB, (STRPTR)"Screenshot...",        0, 0, 0, (APTR)DM_SCREENSHOT },
+    {   NM_SUB, (STRPTR)"Keyboard Languages...", 0, 0, 0, (APTR)DM_KEYBOARD },
     {  NM_ITEM, (STRPTR)"Undo",                 (STRPTR)"Z", 0, 0, (APTR)DM_UNDO },
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Redraw All",           0, 0, 0, (APTR)DM_REDRAW },
@@ -1360,6 +1365,10 @@ static BOOL menu_pick(ULONG id)
     case DM_WALLPAPER: wallpaper_pick(zdesk); break;
     case DM_NETWORK:  tool_run("ZorroNet", NULL); break;
     case DM_WEB:      web_run(); break;
+    case DM_DISKTOOL: tool_run("ZorroDisk", NULL); break;
+    case DM_HISTORY:  tool_run("ZorroHistory", NULL); break;
+    case DM_SCREENSHOT: tool_run("ZorroShot", NULL); break;
+    case DM_KEYBOARD: tool_run("ZorroKeys", NULL); break;
     case DM_EDITPROGRAMS: programs_edit(); break;
     case DM_UNDO:       fileops_undo(); break;
     case DM_NEWVERSION: tool_run("ZorroUpdate", NULL); break;

@@ -194,6 +194,22 @@ static BOOL start_tool(const char *prog, const char *args)
     return TRUE;
 }
 
+/* the tools whose windows have "Start with Zorro" marked (src/ztools/zt.h): hidden, and one that runs stays */
+void tools_start(void)
+{
+    static const char *const t[] = { "ZorroKeys", "ZorroHistory", "ZorroShot" };
+    char p[40];
+    UWORD i;
+    for (i = 0; i < 3; i++) {
+        BPTR l;
+        snprintf(p, sizeof(p), "ENV:Zorro/Start-%s", t[i]);
+        if ((l = Lock((STRPTR)p, SHARED_LOCK))) {
+            UnLock(l);
+            start_tool(t[i], "KEEP");
+        }
+    }
+}
+
 void tool_run(const char *prog, const char *args)
 {
     if (!start_tool(prog, args)) {
