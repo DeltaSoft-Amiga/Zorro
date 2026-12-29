@@ -118,7 +118,7 @@
     (dest #dest)
     (infos))
 
-; Zorro starts it (Project > Ctrl+C, X, V in All Programs)
+; Zorro starts it (Project > Copy, Paste in All Programs)
 (copyfiles
     (prompt "Copying ZorroClip")
     (help @copyfiles-help)

@@ -156,7 +156,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"All Commands...  Ctrl+Shift+P", 0, 0, 0, (APTR)CMD_PALETTE },
     {  NM_ITEM, (STRPTR)"Edit Open With Rules...", 0, 0, 0, (APTR)CMD_EDITOPENWITH },
     {  NM_ITEM, (STRPTR)"Reopen Windows at Start", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_SESSION },
-    {  NM_ITEM, (STRPTR)"Ctrl+C, X, V in All Programs", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_CLIPKEYS },
+    {  NM_ITEM, (STRPTR)"Copy, Paste in All Programs", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_CLIPKEYS },
     {  NM_ITEM, (STRPTR)"Manual...  Help",    0, 0, 0, (APTR)CMD_HELP },
     {  NM_ITEM, (STRPTR)"Requirements...",    0, 0, 0, (APTR)CMD_REQS },
     {  NM_ITEM, (STRPTR)"Check for New Version...", 0, 0, 0, (APTR)CMD_NEWVERSION },

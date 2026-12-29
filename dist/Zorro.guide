@@ -588,19 +588,20 @@ Titles of windows and messages are written by the system: there the names are in
 @endnode
 
 @node ZorroClip "ZorroClip"
-@{b}ZorroClip: Ctrl+C, X and V in all programs@{ub}
+@{b}ZorroClip: copy and paste in all programs@{ub}
 
-ZorroClip brings the clipboard to the text fields of other programs, on the keys that Zorro's own fields have:
+ZorroClip brings the clipboard to the text fields of other programs, on the usual keys of the Amiga, and on Ctrl as on a PC:
 
-  Ctrl+C / Ctrl+X / Ctrl+V  copy / cut / paste
+  right Amiga+C / X / V     copy / cut / paste
+  Ctrl+C / Ctrl+X / Ctrl+V  the same, in text fields
   Ctrl+A                    mark all, where text can be marked
-  Ctrl+right Amiga+V        type the clipboard into any program
+  Ctrl+right Amiga+V        type the clipboard, whatever the program is
 
-It is a commodity without a window, and starts with Zorro. Project > Ctrl+C, X, V in All Programs ends it, and then it does not start any more; the same item brings it back. It goes on when Zorro is closed. Exchange turns it off and on. It works without Zorro too: start it with its icon or from the Shell (Run >NIL: ZorroClip); a second start ends it. Do not put it in WBStartup when Zorro starts it.
+It is a commodity without a window, and starts with Zorro. Project > Copy, Paste in All Programs ends it, and then it does not start any more; the same item brings it back. It goes on when Zorro is closed. Exchange turns it off and on. It works without Zorro too: start it with its icon or from the Shell (Run >NIL: ZorroClip); a second start ends it. Do not put it in WBStartup when Zorro starts it.
 
-@{b}Which programs:@{ub} all whose text fields are those of AmigaOS: the file, name and search windows of most programs, ReAction programs and AmigaOS 3.2's TextEdit. It cannot reach text that a program draws itself, as the page of a word processor (WordPerfect, Final Writer, Wordworth) or of many text editors. There Ctrl+right Amiga+V pastes; to copy out of it, use the program's own Copy, if that uses the clipboard of AmigaOS.
+@{b}Which programs:@{ub} all whose text fields are those of AmigaOS: the file, name and search windows of most programs, ReAction programs and AmigaOS 3.2's TextEdit. It cannot reach text that a program draws itself, as the page of a word processor (WordPerfect, Final Writer, Wordworth) or of many text editors. There right Amiga+V types the clipboard; to copy out of it, use the program's own Copy, if that uses the clipboard of AmigaOS.
 
-@{b}Ctrl+right Amiga+V@{ub} types the text of the clipboard into the active window, all its lines, as if you typed it: at most 32 KB, about 200 letters a second. Esc, a mouse click or another active window stops it. Letters that your keymap has no key for are left out, and the screen flashes. In a field for one line it types the first line only. In a Shell every line that ends with Return is run as a command. Programs that read the keyboard hardware themselves, as many games, see nothing of it.
+@{b}Right Amiga+V@{ub} pastes where a text field is active. If the program has right Amiga+V in its own menu, the program gets it; a Shell pastes itself, MUI programs do what is set in MUI, and on the Workbench nothing happens. In any other window it types the text of the clipboard, all its lines, as if you typed it: at most 32 KB, about 200 letters a second. Esc, a mouse click or another active window stops it. Letters that your keymap has no key for are left out, and the screen flashes. In a field for one line it types the first line only. In a Shell every line that ends with Return is run as a command. Programs that read the keyboard hardware themselves, as many games, see nothing of it. Ctrl+right Amiga+V types it without asking about menus and MUI: for a program that uses right Amiga+V for something else.
 
 In the plain fields of Intuition and GadTools nothing can be marked: there C and X take the whole line, and Ctrl+A goes to the beginning as before. A field takes one line, and no more than it holds. Passwords are never copied. In a ReAction window that was open before ZorroClip, Ctrl+V works after the window is opened again.
 
@@ -668,10 +669,10 @@ Next version
     each is on a line of its own
   - AmigaOS 3.9: keys with Ctrl, Shift and Alt work in the main window
     (Ctrl+A, Shift+cursor, Alt+cursor up...), and Shift moves what is dragged
-  - ZorroClip: Ctrl+C, X and V in the text fields of other programs. It
-    starts with Zorro; Project > Ctrl+C, X, V in All Programs turns it off.
-    Ctrl+right Amiga+V types the clipboard into any program, also into those
-    that draw their text themselves (word processors, editors)
+  - ZorroClip: right Amiga (or Ctrl) with C, X and V in other programs. It
+    starts with Zorro; Project > Copy, Paste in All Programs turns it off.
+    Right Amiga+V types the clipboard into programs that draw their text
+    themselves (word processors, editors), if they have no such key
   - pasting a long text into a number field (Rename, ZorroNet) stopped the
     Amiga: AmigaOS 3.2's own fault, which Zorro goes around now
   - Ctrl+C, X, V and A work in the text fields too, like right Amiga with

@@ -139,6 +139,33 @@ def typeshell(a, how="clip", n=6):
 def shellhand(a): typeshell(a, "hand")
 def typeshell2(a): typeshell(a)
 def shellhand2(a): typeshell(a, "hand")
+RA = 0x80               # the right Amiga key alone
+def amiga(a):
+    """right Amiga+C, X, V in Intuition's fields, and with a menu that has these keys: that gets them"""
+    up(a); act(a, "string"); k(a, C, RA); need("C", got(a), "first"); put(a, "SENT"); k(a, X_, RA); need("X copies", got(a), "first"); need("X clears", val(a, "string"), ""); put(a, "new\ntwo"); k(a, V, RA); need("V", val(a, "string"), "new")
+    a.key("RET"); act(a, "caps"); put(a, "ab"); k(a, V, RA); a.do("@wait 30"); need("V through a hook", val(a, "caps"), "ABCAPS"); a.key("RET")
+    r = []                              # (the test Amiga has StringSnip, which takes these keys in fields too: so compare)
+    for clip in (True, False):
+        up(a, clip); a.do("Work:zfield M"); act(a, "string"); l = []
+        for c in (C, X_, V): k(a, c, RA); l.append((a.do("Work:zfield N").split(), got(a), val(a, "string")))
+        r.append(l)
+    need("with the menu as without ZorroClip", r[0], r[1])
+    up(a); a.do("Work:zfield M"); act(a, "string"); k(a, C, CTRL); need("Ctrl is ours still", got(a), "first")
+def amiganone(a):
+    """no field active: a window with V in its menu, and the Workbench, get nothing typed"""
+    up(a); put(a, "abc"); a.do("Work:zfield M"); w = next(w for w in a.wins() if w["t"].startswith("GadTools")); a.click(w["x"] + 200, w["y"] + 4); k(a, V, RA); need("the menu's", a.do("Work:zfield N").split(), ["0", "0", "1"])
+    a.click(1000, 600); k(a, V, RA); a.do("@wait 20"); need("alive", len(dump(a)), 8); need("nothing went into a field", val(a, "string"), "first")
+def amigatype(a, which="me"):
+    """into programs that draw their text themselves (Ed: by CON: itself)"""
+    editor(a, which); put(a, LINES); k(a, V, RA); grown(a); need("typed", (saved(a, which) or "").rstrip("\n"), LINES)
+def amigaed(a): amigatype(a, "ed")
+def amigashell(a):
+    """a Shell pastes itself, once"""
+    up(a); a.do("Run >NIL: <NIL: NewShell CON:300/300/500/200/Tst", "Wait 2", "@front Tst", "@wait 20"); put(a, "Echo >>RAM:tt one\n"); k(a, V, RA); time.sleep(3); need("once", a.do("Type RAM:tt").split(), ["one"])
+def amigamui(a):
+    """a window of MUI is left alone (only where MUI is: FARM_CAF=1)"""
+    up(a); a.do("Run >NIL: <NIL: MUI:MUI", "Wait 9"); w = next(w for w in a.wins() if w["t"].startswith("MUI")); a.click(w["x"] + 200, w["y"] + 6); a.do("@wait 20"); b = a.shot().crop((w["x"], w["y"], w["x"] + w["w"], w["y"] + w["h"])).tobytes(); put(a, "\t\t\t"); k(a, V, RA); a.do("@wait 40"); need("nothing changed", a.shot().crop((w["x"], w["y"], w["x"] + w["w"], w["y"] + w["h"])).tobytes() == b, True); k(a, V, BOTH); a.do("@wait 60"); need("but Ctrl+Amiga+V types there", a.shot().crop((w["x"], w["y"], w["x"] + w["w"], w["y"] + w["h"])).tobytes() != b, True)
+AMIGA = [amiga, amiganone, amigatype, amigaed, amigashell] + ([amigamui] if os.environ.get("FARM_CAF") else [])
 def typeoff(a):
     """disabled or empty: nothing happens, and it can end in the middle"""
     editor(a, "me"); a.do("Work:zclip CLEAR"); k(a, V, BOTH); put(a, "abc\n" * 4000); k(a, V, BOTH); time.sleep(2); a.do("Work:ZorroClip QUIT", "Wait 2"); need("ended", "ZorroClip" in a.do("Status"), False); grown(a); g = saved(a, "me"); need("a part", 3 < len(g) < 15000, True); return "%d" % len(g)
@@ -146,7 +173,7 @@ def typegreek(a):
     up(a); a.do("SetKeyboard greek", "@wait 20"); act(a, "string"); k(a, X_, CTRL); put(a, "\u03b1\u03b2\u03b3 \u03ac"); k(a, V, BOTH); time.sleep(1); need("ISO-8859-7", val(a, "string").encode("latin-1").decode("iso8859-7"), "\u03b1\u03b2\u03b3 \u03ac")
 TYPE = [typeed, typeme, typelong, typelonged, typeutf, typeraw, typeesc, typeaway, typefield, typeshell, typeshell2, shellhand, shellhand2, typeoff, typegreek]
 def pic2(a, n): a.shot(OUT + "/zorroclip-%s%s.png" % (n, os.environ.get("FARM_CAF", ""))); return "ok"
-ALL = [plain, integer, caps, react, password, pwpaste, rint, ip, text, greekmap, onoff, shell, withzorro, alone, monkey, monkey2, monkey3] + TYPE
+ALL = [plain, integer, caps, react, password, pwpaste, rint, ip, text, greekmap, onoff, shell, withzorro, alone, monkey, monkey2, monkey3] + TYPE + AMIGA
 def setup2(a):
     setup(a); shutil.copy(os.path.dirname(os.path.abspath(__file__)) + "/zfield", a.work + "/zfield"); shutil.copy(os.environ.get("ZCLIP") or ZORRO + "/ZorroClip", a.work + "/ZorroClip")
 if __name__ == "__main__":

@@ -59,7 +59,11 @@ int main(int argc, char **argv)
         struct NewGadget ng;
         struct Window *w, *rw = NULL;
         Object *wo, *lay, *o[6];
-        BOOL done = FALSE;
+        BOOL done = FALSE, on = FALSE;
+        static int picks[3];
+        static struct NewMenu nm[] = { { NM_TITLE, "Edit" }, { NM_ITEM, "Copy", "C" }, { NM_ITEM, "Cut", "X" }, { NM_ITEM, "Paste", "V" }, { NM_END } };
+        struct Menu *menu = CreateMenus(nm, TAG_DONE);
+        LayoutMenus(menu, vi, TAG_DONE);
         memset(&ng, 0, sizeof(ng)); ng.ng_VisualInfo = vi; ng.ng_TextAttr = &topaz; ng.ng_LeftEdge = 20; ng.ng_Width = 260; ng.ng_Height = 14;
         ng.ng_TopEdge = 30;  f[1] = g = CreateGadget(STRING_KIND, g, &ng, GTST_String, (ULONG)"first", GTST_MaxChars, 20, TAG_DONE);
         ng.ng_TopEdge = 50;  f[2] = g = CreateGadget(INTEGER_KIND, g, &ng, GTIN_Number, 123, GTIN_MaxChars, 8, TAG_DONE);
@@ -81,11 +85,16 @@ int main(int argc, char **argv)
             ULONG sig = 0; struct IntuiMessage *im; struct Cmd *c; UWORD code;
             if (wo) GetAttr(WINDOW_SigMask, wo, &sig);
             Wait(sig | 1L << p->mp_SigBit | 1L << w->UserPort->mp_SigBit);
-            while ((im = GT_GetIMsg(w->UserPort))) GT_ReplyIMsg(im);
+            while ((im = GT_GetIMsg(w->UserPort))) {
+                if (im->Class == IDCMP_MENUPICK && im->Code != MENUNULL && ITEMNUM(im->Code) < 3) picks[ITEMNUM(im->Code)]++;
+                GT_ReplyIMsg(im);
+            }
             if (rw) while (RA_HandleInput(wo, &code) != WMHI_LASTMSG) ;
             while ((c = (struct Cmd *)GetMsg(p))) {
                 c->out[0] = 0;
                 if (c->what == 'Q') done = TRUE;
+                if (c->what == 'M') { if (on) ClearMenuStrip(w); else SetMenuStrip(w, menu); on = !on; picks[0] = picks[1] = picks[2] = 0; }
+                if (c->what == 'N') sprintf(c->out, "%ld %ld %ld\n", (long)picks[0], (long)picks[1], (long)picks[2]);
                 if (c->what == 'A' && c->n < 4) { ActivateWindow(w); Delay(5); sprintf(c->out, "%d\n", ActivateGadget(f[c->n], w, NULL)); }
                 else if (c->what == 'A' && rw) { ActivateWindow(rw); Delay(5); ActivateLayoutGadget((struct Gadget *)lay, rw, NULL, (ULONG)o[c->n - 4]); }
                 if (c->what == 'D') {
@@ -100,7 +109,7 @@ int main(int argc, char **argv)
             }
         }
         if (wo) DisposeObject(wo);
-        CloseWindow(w); FreeGadgets(gl); FreeVisualInfo(vi); UnlockPubScreen(NULL, s);
+        ClearMenuStrip(w); CloseWindow(w); FreeMenus(menu); FreeGadgets(gl); FreeVisualInfo(vi); UnlockPubScreen(NULL, s);
     }
     if (TextFieldBase) CloseLibrary(TextFieldBase);
     DeletePort(p); DeleteMsgPort(r);

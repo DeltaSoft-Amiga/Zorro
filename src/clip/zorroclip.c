@@ -1,5 +1,6 @@
 /*
- * ZorroClip - the clipboard on Ctrl+C, Ctrl+X, Ctrl+V (and Ctrl+A) in the text fields of all programs
+ * ZorroClip - the clipboard on right Amiga+C, X, V, the Amiga's own keys for it, and on Ctrl with the same letters
+ * (and Ctrl+A), in the text fields of all programs
  *
  * A commodity without a window: Exchange turns it off and on and ends it, a second start ends it too.
  * Zorro starts it with KEEP (one that runs already stays) and ends it with QUIT.
@@ -11,10 +12,11 @@
  *  - texteditor.gadget. It has C, X and V on the right Amiga key: it gets Ctrl as that. A is ours.
  *  - Intuition's own string gadgets (GadTools, most requesters), by the global edit hook. Nothing can be marked in
  *    them: C and X take the whole line. A field with a hook of its own (it may hide a password, or check every
- *    letter) gets the clipboard as typed keys.
+ *    letter) gets the clipboard as typed keys. On the right Amiga key only where the program's menu has no such key.
  *
- * And for programs that draw their text themselves (word processors, editors): Ctrl+right Amiga+V types the whole
- * clipboard into the active window. A Cx object sees that key before any program does.
+ * And for programs that draw their text themselves (word processors, editors): right Amiga+V types the whole
+ * clipboard into the active window. A Cx object sees that key before any program does, and leaves it alone where
+ * somebody else knows it (see others_v()). Ctrl+right Amiga+V types it in any case.
  *
  * Not touched: a Shell, where Ctrl+C stops the program, and MUI, which has settings for these keys.
  *
@@ -26,6 +28,8 @@
 #include <intuition/classes.h>
 #include <intuition/gadgetclass.h>
 #include <intuition/cghooks.h>
+#include <graphics/clip.h>
+#include <exec/execbase.h>
 #include <intuition/sghooks.h>
 #include <devices/inputevent.h>
 #include <devices/input.h>
@@ -67,7 +71,7 @@ static volatile LONG nhave, ncopied;
 static char keys[256];                  /* to be typed */
 static volatile LONG nkeys;
 
-#define WHOLE   32768                   /* the most that Ctrl+right Amiga+V types */
+#define WHOLE   32768                   /* the most that is typed */
 static volatile BOOL wanted, typing, stop;      /* it was pressed; it is being done; Esc */
 static struct Window *target;           /* where it goes */
 #define OURS    0x5A                    /* ie_SubClass of a key that we typed there */
@@ -295,6 +299,22 @@ static Dispatch stand_before(Class *cl, Dispatch d)
     return was;
 }
 
+/* the program's menu has this letter with the right Amiga key */
+static BOOL menu_has(struct Window *w, UBYTE c)
+{
+    struct Menu *m;
+    struct MenuItem *i, *s;
+    for (m = w ? w->MenuStrip : NULL; m; m = m->NextMenu)
+        for (i = m->FirstItem; i; i = i->NextItem) {
+            if ((i->Flags & COMMSEQ) && ToLower((UBYTE)i->Command) == c)
+                return TRUE;
+            for (s = i->SubItem; s; s = s->NextItem)
+                if ((s->Flags & COMMSEQ) && ToLower((UBYTE)s->Command) == c)
+                    return TRUE;
+        }
+    return FALSE;
+}
+
 /* ------------------------------------------------------------------ */
 /* Intuition's string gadgets                                          */
 
@@ -319,9 +339,9 @@ static ULONG edit_hook(register struct Hook *h __asm("a0"), register struct SGWo
     ENTER();
     if (*cmd == SGH_KEY)
         infield = TRUE;
-    /* the right Amiga key stays as it was: X deletes the line, and C and V may be in the program's menu */
-    if (*cmd != SGH_KEY || !(c = our_key(sgw->IEvent, &native)) || !(sgw->IEvent->ie_Qualifier & IEQUALIFIER_CONTROL) ||
-        (c != 'c' && c != 'x' && c != 'v')) {
+    if (*cmd != SGH_KEY || !(c = our_key(sgw->IEvent, &native)) || (c != 'c' && c != 'x' && c != 'v') ||
+        (!(sgw->IEvent->ie_Qualifier & IEQUALIFIER_CONTROL) &&
+         menu_has(IntuitionBase->ActiveWindow, c))) {
         r = old_hook(sgw, cmd);
         LEAVE();
         return r;
@@ -365,7 +385,9 @@ static ULONG edit_hook(register struct Hook *h __asm("a0"), register struct SGWo
                 sgw->Actions = SGA_USE | SGA_REDISPLAY;
             }
         }
-    } else if (n > 0 && !hidden) {
+    } else if (hidden && !(sgw->IEvent->ie_Qualifier & IEQUALIFIER_CONTROL))
+        r = old_hook(sgw, cmd);         /* X clears it, as ever */
+    else if (n > 0 && !hidden) {
         LONG k = n > LINE ? LINE : n;
         Forbid();
         CopyMem(si->Buffer, copied, k);
@@ -556,7 +578,7 @@ static BOOL taken(struct Window *w)
     return FALSE;
 }
 
-/* Ctrl+right Amiga+V: the clipboard typed into the active window, until another window is active, a click, or Esc */
+/* the clipboard typed into the active window, until another window is active, a click, or Esc */
 static void type_whole(struct MsgPort *port)
 {
     struct Window *w = IntuitionBase->ActiveWindow;
@@ -593,6 +615,37 @@ static void type_whole(struct MsgPort *port)
         DisplayBeep(NULL);
 }
 
+static BOOL active_in(struct Gadget *g)
+{
+    for (; g; g = g->NextGadget)
+        if (g->Activation & GACT_ACTIVEGADGET)
+            return TRUE;
+    return FALSE;
+}
+
+/* right Amiga+V in this window is not for us: somebody else pastes, or there is nothing to paste into */
+static BOOL others_v(struct Window *w)
+{
+    struct Requester *q;
+    struct Library *mui;
+    struct Hook *h;
+    if (!w || !w->UserPort || (w->Flags & WFLG_WBENCHWINDOW))   /* no port: a window of CON:, which pastes itself */
+        return TRUE;
+    if (menu_has(w, 'v') || active_in(w->FirstGadget))          /* a field: the hooks above */
+        return TRUE;
+    for (q = w->FirstRequest; q; q = q->OlderRequest)
+        if (active_in(q->ReqGadget))
+            return TRUE;
+    /* MUI has settings for this key. Its windows are painted by a hook in its library, not far from its LibOpen() */
+    h = w->WLayer ? w->WLayer->BackFill : NULL;
+    if ((ULONG)h > 1 && (mui = (struct Library *)FindName(&SysBase->LibList, (STRPTR)"muimaster.library"))) {
+        LONG d = (LONG)h->h_Entry - *(LONG *)((UBYTE *)mui - 4);
+        if (d > -0x40000 && d < 0x40000)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 /* every event before the programs get it, in input.device */
 static void see_key(CxMsg *m, CxObj *o)
 {
@@ -613,8 +666,9 @@ static void see_key(CxMsg *m, CxObj *o)
         return;
     if (typing && ie->ie_Code == 0x45)
         stop = TRUE;
-    else if (ie->ie_Code < 0x40 && (ie->ie_Qualifier & IEQUALIFIER_CONTROL) && (ie->ie_Qualifier & IEQUALIFIER_RCOMMAND) &&
-             !(ie->ie_Qualifier & (ALTS | IEQUALIFIER_LCOMMAND)) && clip_key(ie, &native) == 'v') {
+    else if (ie->ie_Code < 0x40 && (ie->ie_Qualifier & IEQUALIFIER_RCOMMAND) &&
+             !(ie->ie_Qualifier & (ALTS | IEQUALIFIER_LCOMMAND)) && clip_key(ie, &native) == 'v' &&
+             (typing || (ie->ie_Qualifier & IEQUALIFIER_CONTROL) || !others_v(IntuitionBase->ActiveWindow))) {
         if (!typing && !(ie->ie_Qualifier & IEQUALIFIER_REPEAT)) {
             stop = FALSE;
             typing = wanted = TRUE;
@@ -700,7 +754,7 @@ static BOOL leave(BOOL hooked)
 int main(int argc, char **argv)
 {
     struct NewBroker nb = { NB_VERSION, (STRPTR)"ZorroClip", (STRPTR)"ZorroClip 1.0 (DeltaSoft-Amiga)",
-                            (STRPTR)"Ctrl+C, X, V in all text fields", NBU_UNIQUE | NBU_NOTIFY, 0, 0, NULL, 0 };
+                            (STRPTR)"Copy, cut, paste in all programs", NBU_UNIQUE | NBU_NOTIFY, 0, 0, NULL, 0 };
     struct MsgPort *port = NULL, *cport = NULL, *iport = NULL;
     struct IOClipReq *io = NULL;
     CxObj *broker = NULL, *see;
