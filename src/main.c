@@ -357,6 +357,8 @@ int main(void)
         goto out;
     }
     update_check();
+    if (!zprefs.noclip)
+        clip_keys(TRUE);
     DBG("loop");
     busy = TRUE;
 

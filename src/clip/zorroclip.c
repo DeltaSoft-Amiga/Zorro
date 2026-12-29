@@ -2,6 +2,7 @@
  * ZorroClip - the clipboard on Ctrl+C, Ctrl+X, Ctrl+V (and Ctrl+A) in the text fields of all programs
  *
  * A commodity without a window: Exchange turns it off and on and ends it, a second start ends it too.
+ * Zorro starts it with KEEP (one that runs already stays) and ends it with QUIT.
  * There are three kinds of fields on AmigaOS 3:
  *
  *  - string.gadget (ReAction). Its class is one for all programs, so our dispatcher stands before its own and takes
@@ -491,10 +492,13 @@ int main(int argc, char **argv)
     struct MsgPort *port = NULL, *cport = NULL;
     struct IOClipReq *io = NULL;
     CxObj *broker = NULL;
-    BOOL clip = FALSE, hooked = FALSE, done = FALSE;
+    BOOL clip = FALSE, hooked = FALSE, done = FALSE, keep, quit;
     int rc = 20;
 
-    (void)argc; (void)argv;
+    keep = argc > 1 && !Stricmp((STRPTR)argv[1], (STRPTR)"KEEP");
+    quit = argc > 1 && !Stricmp((STRPTR)argv[1], (STRPTR)"QUIT");
+    if (keep)
+        nb.nb_Unique = NBU_UNIQUE;      /* and the other one hears nothing of it */
     me = FindTask(NULL);
     ((struct Process *)me)->pr_WindowPtr = (APTR)-1;
     CxBase = OpenLibrary((STRPTR)"commodities.library", 37);
@@ -508,6 +512,10 @@ int main(int argc, char **argv)
         goto out;
     nb.nb_Port = port;
     if (!(broker = CxBroker(&nb, NULL))) {      /* it runs already, and ends now */
+        rc = 0;
+        goto out;
+    }
+    if (quit) {                         /* there was none */
         rc = 0;
         goto out;
     }

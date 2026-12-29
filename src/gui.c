@@ -156,6 +156,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"All Commands...  Ctrl+Shift+P", 0, 0, 0, (APTR)CMD_PALETTE },
     {  NM_ITEM, (STRPTR)"Edit Open With Rules...", 0, 0, 0, (APTR)CMD_EDITOPENWITH },
     {  NM_ITEM, (STRPTR)"Reopen Windows at Start", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_SESSION },
+    {  NM_ITEM, (STRPTR)"Ctrl+C, X, V in All Programs", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_CLIPKEYS },
     {  NM_ITEM, (STRPTR)"Manual...  Help",    0, 0, 0, (APTR)CMD_HELP },
     {  NM_ITEM, (STRPTR)"Requirements...",    0, 0, 0, (APTR)CMD_REQS },
     {  NM_ITEM, (STRPTR)"Check for New Version...", 0, 0, 0, (APTR)CMD_NEWVERSION },
@@ -1171,6 +1172,7 @@ BOOL gui_new_window(const char *path, BOOL split)
         menus_init(G->menus);
     menu_check(CMD_TOGGLEINFO, zpane[0].showinfo);
     menu_check(CMD_SESSION, zprefs.session);
+    menu_check(CMD_CLIPKEYS, !zprefs.noclip);
     menu_check(CMD_THUMBS, !zprefs.nothumbs);
     menu_check(CMD_UNSPLIT, zsplit == SPLIT_NONE);
     menu_check(CMD_SPLITV, zsplit == SPLIT_VERT);
@@ -1782,6 +1784,27 @@ void gui_menus_tick(void)
 /* a Linux icon theme (.tar.gz, .tar.xz, .zip...): ZorroTheme converts
  * it, in its own window with a progress bar, and gives it back to us
  * with INSTALLTHEME */
+/* ZorroClip, next to Zorro: one that runs already stays (KEEP). It goes on when Zorro ends. Without the file:
+ * nothing, Zorro's own fields have these keys anyway */
+void clip_keys(BOOL on)
+{
+    char cmd[320];
+    BPTR nil, l = Lock((STRPTR)"PROGDIR:ZorroClip", SHARED_LOCK);
+    BOOL ok;
+    if (!l)
+        return;
+    cmd[0] = '"';
+    ok = NameFromLock(l, (STRPTR)cmd + 1, 300) != 0;
+    UnLock(l);
+    if (!ok)
+        return;
+    strcat(cmd, on ? "\" KEEP" : "\" QUIT");
+    nil = Open((STRPTR)"NIL:", MODE_NEWFILE);
+    if (SystemTags((STRPTR)cmd, SYS_Input, (ULONG)nil, SYS_Output, 0, SYS_Asynch, TRUE,
+                   NP_StackSize, 8192, NP_CurrentDir, 0, NP_Priority, 0, TAG_DONE) == -1 && nil)
+        Close(nil);
+}
+
 static BOOL convert_theme(const char *file)
 {
     static char cmd[ZPATH_MAX + 340];
@@ -2006,6 +2029,18 @@ BOOL gui_command(ULONG cmd)
         FOR_WINDOWS(c) {
             zcur = c;
             menu_check(CMD_SESSION, zprefs.session);
+        }
+        zcur = cur;
+        break;
+    }
+    case CMD_CLIPKEYS: {
+        ZWinCtx *cur = zcur, *c;
+        zprefs.noclip = !zprefs.noclip;
+        prefs_save();
+        clip_keys(!zprefs.noclip);
+        FOR_WINDOWS(c) {
+            zcur = c;
+            menu_check(CMD_CLIPKEYS, !zprefs.noclip);
         }
         zcur = cur;
         break;

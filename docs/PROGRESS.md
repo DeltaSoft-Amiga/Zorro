@@ -648,7 +648,9 @@
 - Παγίδα των δοκιμών: «fs-uae ended» σε πολλές μηχανές το ίδιο δευτερόλεπτο είναι το χρονικό όριο του `timeout`, όχι κατάρρευση
 
 ## 29/12/2026 – Το ZorroClip στο πακέτο (AmigaX5, δεν έχει δημοσιευτεί)
-- `tools/release.sh`: ZorroClip και εικονίδιο. `Install-Zorro`: το αντιγράφει και ρωτά αν θα ξεκινά με το Workbench. Προεπιλογή όχι, εκτός αν υπάρχει ήδη το `SYS:WBStartup/ZorroClip`. `Install-on-CaffeineOS`: μόνο το αντιγράφει
+- `tools/release.sh`: ZorroClip και εικονίδιο. `Install-Zorro` και `Install-on-CaffeineOS`: το αντιγράφουν
+- **Ξεκινά μαζί με το Zorro** (απόφαση του χρήστη): `clip_keys` στο gui.c τρέχει `PROGDIR:ZorroClip KEEP` (όποιο τρέχει ήδη μένει). Project > «Ctrl+C, X, V in All Programs» (ρύθμιση `ZorroClip=0/1`, ARexx `CMD CLIPKEYS`) το κλείνει με `QUIT`. Μένει ανοιχτό όταν κλείσει το Zorro. Να μη μπει και στο WBStartup: η δεύτερη εκκίνηση χωρίς KEEP το κλείνει
+- Όριο: μόνο πεδία κειμένου του AmigaOS. Κείμενο που ζωγραφίζει μόνο του ένα πρόγραμμα (WordPerfect, επεξεργαστές κειμένου) δεν το φτάνει
 - Το ZorroUpdate δεν χρειάστηκε αλλαγή: παίρνει κάθε `Zorro*` του πακέτου, και το εικονίδιο όταν το πρόγραμμα είναι νέο. Δοκιμάστηκε με το ZorroUpdate του 1.80, και με το ZorroClip να τρέχει
 - Τεστ: `tools/farm/inst.py Zorro-1.80-small.lha` (fresh, keep, pages, update), `cafi.py`. Το ίδιο το `release.sh` δεν έτρεξε
 - Μένει για την έκδοση: αριθμός έκδοσης (zorro.h, Install-Zorro, εγχειρίδιο), `release.sh` και υπογραφή στο laptop, μόνο με το ναι του χρήστη

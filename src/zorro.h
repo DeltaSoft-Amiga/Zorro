@@ -288,6 +288,7 @@ typedef struct ZPrefs {
     char path[ZPANES][ZPATH_MAX];
     BOOL nothumbs;              /* no small pictures of images in the icon view */
     BOOL session;               /* reopen the windows at start (session.c) */
+    BOOL noclip;                /* ZorroClip does not start with Zorro */
     char theme[32];             /* icon theme, "" = Amiga icons */
     int  iconsize;              /* icon view: percent, 0 = 100 */
 } ZPrefs;
@@ -417,6 +418,7 @@ void   deps_report(void);
 void   tool_run(const char *prog, const char *args);  /* ZorroNet, ZorroUpdate */
 void   web_run(void);                /* the web browser, through C:zweb */
 void   update_check(void);     /* the weekly one */
+void   clip_keys(BOOL on);      /* ZorroClip starts, or ends */
 
 /* dnd.c */
 void   dnd_cleanup(void);
