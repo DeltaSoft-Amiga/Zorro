@@ -80,10 +80,75 @@ def monkey(a, seed=1):
     need("fields", len(dump(a)), 8); up(a); return "%d keys" % n
 def monkey2(a): return monkey(a, 2)
 def monkey3(a): return monkey(a, 3)
+BOTH = 0x88             # Ctrl + right Amiga
+def editor(a, which, text=""):
+    """a program that draws its text itself, with a file"""
+    a.do("Delete >NIL: RAM:typ.txt QUIET"); up(a)
+    if which == "ed": a.do("Run >NIL: <NIL: C:Ed RAM:typ.txt", "Wait 3")
+    else: a.do("Run >NIL: <NIL: SYS:Tools/MEmacs RAM:typ.txt", "Wait 3")
+    if text: put(a, text); k(a, V, BOTH)
+def saved(a, which):
+    if which == "ed": a.key("ESC"); a.do("@text x", "@key 44", "Wait 2")
+    else: a.do("@key 32 8", "@key 21 8", "Wait 2", "@key 32 8", "@key 33 8", "Wait 1")
+    a.shot(OUT + "/saved-%s.png" % which)
+    f = "u%d" % (time.time() * 1000); a.do("Copy >NIL: RAM:typ.txt Work:" + f); p = a.work + "/" + f
+    return open(p, "rb").read().decode("latin-1") if os.path.exists(p) else None
+def grown(a, wait=1.5):
+    """until nothing more comes (the picture stays)"""
+    old = None
+    for _ in range(90):
+        time.sleep(wait); b = a.shot().tobytes()
+        if b == old: return
+        old = b
+LINES = "Dear Sir,\nHello (World)! 100% \"ok\" #1 @2 {a} [b] ~^`|\\\n\nQ: x/y=z*3; a_b-c+d <e> 'f' $5 & more?\nThe end"
+def typed(a, which):
+    editor(a, which, LINES); grown(a); a.shot(OUT + "/zorroclip-%s%s.png" % (which, os.environ.get("FARM_CAF", ""))); need("typed", (saved(a, which) or "").rstrip("\n"), LINES)
+def typeed(a): typed(a, "ed")
+def typeme(a): typed(a, "me")
+def typelong(a, which="me"):
+    """nothing is lost of a long text"""
+    t = "\n".join("%03d The quick brown fox jumps over it" % i for i in range(150)); editor(a, which, t); t0 = time.time(); grown(a, 2); g = saved(a, which) or ""; need("long, %d of %d" % (len(g), len(t)), g.rstrip("\n") == t, True); return "%d letters, %d s" % (len(t), time.time() - t0)
+def typelonged(a): return typelong(a, "ed")
+def typeutf(a):
+    """UTF-8 as the letters the keys have, dead keys too; what has no key is left out"""
+    editor(a, "me", "caf\u00e9 \u201cna\u00efve\u201d \u4e2d\u2013 ma\u00f1ana\r\nzwei\r\n"); grown(a); need("typed", saved(a, "me").rstrip("\n"), 'caf\u00e9 "na\u00efve" - ma\u00f1ana\nzwei')
+def typeraw(a): editor(a, "me"); put(a, b"\xe9t\xe9 \x01\x1b!", True); k(a, V, BOTH); grown(a); need("typed", saved(a, "me").rstrip("\n"), "\u00e9t\u00e9 !")
+def typeesc(a):
+    """Esc stops it, and the program does not see that Esc; then it works again"""
+    t = "\n".join("%04d abcdefghijklmnopqrstuvwxyz" % i for i in range(900)); editor(a, "me", t); time.sleep(3); a.do("@key 45", "@wait 40"); put(a, "END"); k(a, V, BOTH); grown(a); g = saved(a, "me").rstrip("\n")
+    need("it stopped, at %d of %d" % (len(g), len(t)), 50 < len(g) < len(t) - 500, True); need("then the next", g.endswith("END") and t.startswith(g[:-3]), True); return "%d of %d" % (len(g), len(t))
+def typeaway(a):
+    """another window is active: not one letter goes there"""
+    t = "abcdefghi abcdefghi\n" * 1200; editor(a, "ed", t); time.sleep(3); act(a, "string"); time.sleep(2); need("nothing in the other window", val(a, "string"), "first"); w = next(w for w in a.wins() if w["t"].startswith("ed ")); a.click(w["x"] + 200, w["y"] + 4); a.do("@wait 20"); g = saved(a, "ed"); need("some of it here", 20 < len(g) < len(t), True); return "%d" % len(g)
+def typefield(a):
+    """a field for one line gets one line, and nothing presses the program's buttons"""
+    up(a); act(a, "string"); k(a, X_, CTRL); put(a, "one\ntwo\n"); k(a, V, BOTH); time.sleep(1); need("string", val(a, "string"), "one"); a.do("@text x", "@wait 9"); need("it is still active", val(a, "string"), "onex"); a.key("RET")
+    act(a, "react"); k(a, A_, CTRL); k(a, X_, CTRL); put(a, "uno\ndue"); k(a, V, BOTH); time.sleep(1); need("react", val(a, "react"), "uno"); a.key("RET")       # (its program cannot make another field active while this one is)
+    act(a, "password"); k(a, A_, CTRL); k(a, X_, CTRL); put(a, "Key9"); k(a, V, BOTH); time.sleep(1); need("password", val(a, "password"), "Key9")
+def typeshell(a, how="clip", n=6):
+    """lines for a Shell, one after another while it works; how "hand": typed quickly without ZorroClip"""
+    up(a, "clip" in how); bad = []
+    for i in range(n):
+        a.do("Delete >NIL: RAM:tt QUIET", "Run >NIL: <NIL: NewShell CON:300/300/500/200/Tst%d" % i, "Wait 2", "@front Tst%d" % i, "@wait 20")
+        if how == "clip": put(a, "Echo >RAM:tt one\nEcho >>RAM:tt two\n"); k(a, V, BOTH)
+        else: a.do("@text Echo >RAM:tt one", "@key 44", "@text Echo >>RAM:tt two", "@key 44")
+        time.sleep(3); g = a.do("Type RAM:tt").split()
+        if g != ["one", "two"]: bad.append((i, g)); a.shot(OUT + "/shell-%s%d.png" % (how, i))
+        a.do("@text EndCLI", "@key 44", "Wait 1")
+    need("both commands, every time", bad, [])
+def shellhand(a): typeshell(a, "hand")
+def typeshell2(a): typeshell(a)
+def shellhand2(a): typeshell(a, "hand")
+def typeoff(a):
+    """disabled or empty: nothing happens, and it can end in the middle"""
+    editor(a, "me"); a.do("Work:zclip CLEAR"); k(a, V, BOTH); put(a, "abc\n" * 4000); k(a, V, BOTH); time.sleep(2); a.do("Work:ZorroClip QUIT", "Wait 2"); need("ended", "ZorroClip" in a.do("Status"), False); grown(a); g = saved(a, "me"); need("a part", 3 < len(g) < 15000, True); return "%d" % len(g)
+def typegreek(a):
+    up(a); a.do("SetKeyboard greek", "@wait 20"); act(a, "string"); k(a, X_, CTRL); put(a, "\u03b1\u03b2\u03b3 \u03ac"); k(a, V, BOTH); time.sleep(1); need("ISO-8859-7", val(a, "string").encode("latin-1").decode("iso8859-7"), "\u03b1\u03b2\u03b3 \u03ac")
+TYPE = [typeed, typeme, typelong, typelonged, typeutf, typeraw, typeesc, typeaway, typefield, typeshell, typeshell2, shellhand, shellhand2, typeoff, typegreek]
 def pic2(a, n): a.shot(OUT + "/zorroclip-%s%s.png" % (n, os.environ.get("FARM_CAF", ""))); return "ok"
-ALL = [plain, integer, caps, react, password, pwpaste, rint, ip, text, greekmap, onoff, shell, withzorro, alone, monkey, monkey2, monkey3]
+ALL = [plain, integer, caps, react, password, pwpaste, rint, ip, text, greekmap, onoff, shell, withzorro, alone, monkey, monkey2, monkey3] + TYPE
 def setup2(a):
-    setup(a); shutil.copy(os.path.dirname(os.path.abspath(__file__)) + "/zfield", a.work + "/zfield"); shutil.copy(ZORRO + "/ZorroClip", a.work + "/ZorroClip")
+    setup(a); shutil.copy(os.path.dirname(os.path.abspath(__file__)) + "/zfield", a.work + "/zfield"); shutil.copy(os.environ.get("ZCLIP") or ZORRO + "/ZorroClip", a.work + "/ZorroClip")
 if __name__ == "__main__":
     c = [f for f in ALL if not sys.argv[1:] or f.__name__ in sys.argv[1:]]; t = time.time()
     res = run([(f.__name__, guard(f)) for f in c], setup2, n=min(int(os.environ.get("N", 14)), len(c)), network_card="0")

@@ -13,6 +13,9 @@
  *    them: C and X take the whole line. A field with a hook of its own (it may hide a password, or check every
  *    letter) gets the clipboard as typed keys.
  *
+ * And for programs that draw their text themselves (word processors, editors): Ctrl+right Amiga+V types the whole
+ * clipboard into the active window. A Cx object sees that key before any program does.
+ *
  * Not touched: a Shell, where Ctrl+C stops the program, and MUI, which has settings for these keys.
  *
  * All of that runs in input.device, which must not wait for the clipboard. So the first line of the clipboard is
@@ -25,6 +28,7 @@
 #include <intuition/cghooks.h>
 #include <intuition/sghooks.h>
 #include <devices/inputevent.h>
+#include <devices/input.h>
 #include <devices/clipboard.h>
 #include <libraries/iffparse.h>
 #include <libraries/commodities.h>
@@ -36,6 +40,7 @@
 #include <proto/keymap.h>
 #include <proto/string.h>
 #include <proto/texteditor.h>
+#include <proto/input.h>
 #include <proto/iffparse.h>
 #include <proto/utility.h>
 #include <proto/commodities.h>
@@ -45,6 +50,8 @@
 static const char ver[] __attribute__((used)) = "$VER: ZorroClip 1.0 (28.12.2026)";
 
 struct Library *IFFParseBase, *CxBase, *KeymapBase, *StringBase, *TextFieldBase;
+struct Device *InputBase;
+static struct IOStdReq *inputreq;
 #include "../cliptext.h"
 
 #define LINE    2048
@@ -59,6 +66,12 @@ static char have[LINE], copied[LINE];
 static volatile LONG nhave, ncopied;
 static char keys[256];                  /* to be typed */
 static volatile LONG nkeys;
+
+#define WHOLE   32768                   /* the most that Ctrl+right Amiga+V types */
+static volatile BOOL wanted, typing, stop;      /* it was pressed; it is being done; Esc */
+static struct Window *target;           /* where it goes */
+#define OURS    0x5A                    /* ie_SubClass of a key that we typed there */
+static volatile BOOL infield;           /* a field for one line got a key */
 
 /* ------------------------------------------------------------------ */
 /* string.gadget                                                       */
@@ -210,6 +223,9 @@ static ULONG string_dispatch(register Class *cl __asm("a0"), register Object *o 
 {
     ULONG r;
     ENTER();
+    if (msg->MethodID == GM_HANDLEINPUT && ((struct gpInput *)msg)->gpi_IEvent &&
+        ((struct gpInput *)msg)->gpi_IEvent->ie_Class == IECLASS_RAWKEY)
+        infield = TRUE;
     switch (msg->MethodID) {
     case OM_NEW:
         if ((r = sorig(cl, o, msg)))
@@ -301,6 +317,8 @@ static ULONG edit_hook(register struct Hook *h __asm("a0"), register struct SGWo
 
     (void)h;
     ENTER();
+    if (*cmd == SGH_KEY)
+        infield = TRUE;
     /* the right Amiga key stays as it was: X deletes the line, and C and V may be in the program's menu */
     if (*cmd != SGH_KEY || !(c = our_key(sgw->IEvent, &native)) || !(sgw->IEvent->ie_Qualifier & IEQUALIFIER_CONTROL) ||
         (c != 'c' && c != 'x' && c != 'v')) {
@@ -376,41 +394,235 @@ static struct Hook edithook = { { NULL, NULL }, (ULONG (*)())edit_hook, NULL, NU
 /* ------------------------------------------------------------------ */
 /* the main program                                                    */
 
-/* the line as keys, for the field that is active */
+/* a text as keys, for whatever is active; FALSE: the keymap has no key for some of it */
+static BOOL type_keys(const char *s, LONG n, UBYTE mark)
+{
+    static struct InputEvent ev[48];    /* eight letters, with up to two dead keys each */
+    BOOL all = TRUE;
+    while (n > 0) {
+        LONG e = 0, i, j;
+        for (; n > 0 && e <= 48 - 6; s++, n--) {
+            UBYTE key[8];
+            LONG k = 1;
+            if (*s == '\n' || *s == '\t') {
+                key[0] = *s == '\n' ? 0x44 : 0x42;
+                key[1] = 0;
+            } else if (((UBYTE)*s & 0x7F) < 32 || *s == 127 ||         /* (1 would be Ctrl+A) */
+                       (k = MapANSI((STRPTR)s, 1, (STRPTR)key, 3, NULL)) <= 0) {
+                all = FALSE;
+                continue;
+            }
+            for (i = 0; i < k; i++)
+                for (j = 0; j < 2; j++, e++) {          /* down, up */
+                    memset(&ev[e], 0, sizeof(ev[e]));
+                    ev[e].ie_Class = IECLASS_RAWKEY;
+                    ev[e].ie_SubClass = mark;
+                    ev[e].ie_Code = key[i * 2] | (j ? IECODE_UP_PREFIX : 0);
+                    ev[e].ie_Qualifier = key[i * 2 + 1];
+                    if (i > 0) {        /* the dead keys before it */
+                        ev[e].ie_Prev1DownCode = key[i * 2 - 2];
+                        ev[e].ie_Prev1DownQual = key[i * 2 - 1];
+                    }
+                    if (i > 1) {
+                        ev[e].ie_Prev2DownCode = key[i * 2 - 4];
+                        ev[e].ie_Prev2DownQual = key[i * 2 - 3];
+                    }
+                }
+        }
+        /* one by one, as real keys. (Not by AddIEvents(): lines typed so into a Shell while a command runs hang its
+         * window on AmigaOS 3.2) */
+        for (i = 0; i < e; i++) {
+            inputreq->io_Command = IND_WRITEEVENT;
+            inputreq->io_Data = (APTR)&ev[i];
+            inputreq->io_Length = sizeof(ev[i]);
+            DoIO((struct IORequest *)inputreq);
+        }
+    }
+    memset(ev, 0, sizeof(ev));
+    return all;
+}
+
+/* the line for the field that is active */
 static void type_line(void)
 {
     static char line[256];
-    struct InputEvent *ie, *first = NULL;
-    LONG n, i;
+    LONG n;
     Forbid();
     n = nkeys;
     CopyMem(keys, line, n);
     nkeys = 0;
     memset(keys, 0, sizeof(keys));
     Permit();
-    for (i = 0; i < n; i++) {           /* the last one first; what the keymap has no key for is left out */
-        UBYTE key[8];
-        LONG k = MapANSI((STRPTR)&line[n - 1 - i], 1, (STRPTR)key, 4, NULL);
-        while (k-- > 0)
-            if ((ie = AllocMem(sizeof(*ie), MEMF_PUBLIC | MEMF_CLEAR))) {
-                ie->ie_Class = IECLASS_RAWKEY;
-                ie->ie_Code = key[k * 2];
-                ie->ie_Qualifier = key[k * 2 + 1];
-                if (k > 0) {            /* a dead key before it */
-                    ie->ie_Prev1DownCode = key[k * 2 - 2];
-                    ie->ie_Prev1DownQual = key[k * 2 - 1];
-                }
-                ie->ie_NextEvent = first;
-                first = ie;
-            }
-    }
+    type_keys(line, n, 0);
     memset(line, 0, sizeof(line));
-    if (first)
-        AddIEvents(first);
-    while ((ie = first)) {
-        first = ie->ie_NextEvent;
-        FreeMem(ie, sizeof(*ie));
+}
+
+/* the clipboard with all its lines, without control characters */
+static LONG clip_all(char *out, LONG room)
+{
+    struct IFFHandle *iff;
+    LONG n = 0;
+    BOOL cr = FALSE;
+    if ((iff = AllocIFF())) {
+        if ((iff->iff_Stream = (ULONG)OpenClipboard(PRIMARY_CLIP))) {
+            InitIFFasClip(iff);
+            if (!OpenIFF(iff, IFFF_READ)) {
+                if (!StopChunk(iff, MAKE_ID('F','T','X','T'), MAKE_ID('C','H','R','S')))
+                    while (n < room && !ParseIFF(iff, IFFPARSE_SCAN)) {
+                        UBYTE b[64];
+                        LONG k, i;
+                        while (n < room && (k = ReadChunkBytes(iff, b, sizeof(b))) > 0)
+                            for (i = 0; i < k && n < room; i++) {
+                                UBYTE c = b[i];
+                                if (c == '\r' || (c == '\n' && !cr))
+                                    out[n++] = '\n';
+                                else if (c == '\t' || (c >= 32 && c != 127))
+                                    out[n++] = c;
+                                cr = c == '\r';
+                            }
+                    }
+                CloseIFF(iff);
+            }
+            CloseClipboard((struct ClipboardHandle *)iff->iff_Stream);
+        }
+        FreeIFF(iff);
     }
+    return n;
+}
+
+static BOOL greek_keys(void)
+{
+    UBYTE key[8];
+    return MapANSI((STRPTR)"\xE1", 1, (STRPTR)key, 4, NULL) == 1 && key[0] == 0x20 &&   /* alpha on A, lambda on L */
+           MapANSI((STRPTR)"\xEB", 1, (STRPTR)key, 4, NULL) == 1 && key[0] == 0x28;
+}
+
+/* UTF-8 (names that Zorro copied, text of the web) as the letters that the keys give; other text stays */
+static LONG from_utf8(char *t, LONG n)
+{
+    const UBYTE *u = (const UBYTE *)t;
+    LONG i, k = 0, more;
+    BOOL greek;
+    for (i = 0; i < n; i += more + 1) {
+        more = u[i] < 0x80 ? 0 : u[i] >= 0xC2 && u[i] < 0xE0 ? 1 : (u[i] & 0xF0) == 0xE0 ? 2 : u[i] >= 0xF0 && u[i] < 0xF5 ? 3 : -1;
+        if (more < 0)
+            return n;
+        if (i + more >= n && n == WHOLE) {      /* cut there */
+            n = i;
+            break;
+        }
+        for (k = 1; k <= more; k++)
+            if (i + k >= n || (u[i + k] & 0xC0) != 0x80)
+                return n;
+    }
+    greek = greek_keys();
+    for (i = k = 0; i < n; i += more + 1) {
+        ULONG c = u[i];
+        more = c < 0x80 ? 0 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : 3;
+        if (more == 1)
+            c = (c & 31) << 6 | (u[i + 1] & 63);
+        else if (more == 2)
+            c = (c & 15) << 12 | (u[i + 1] & 63) << 6 | (u[i + 2] & 63);
+        else if (more == 3)
+            c = 0x10000;
+        if (greek && c >= 0x384 && c <= 0x3CE)
+            c -= 0x2D0;
+        else if (c == 0x2018 || c == 0x2019) c = '\'';
+        else if (c == 0x201C || c == 0x201D) c = '"';
+        else if (c == 0x2013 || c == 0x2014) c = '-';
+        else if (c == 0xA0) c = ' ';
+        t[k++] = c < 0x100 ? c : 1;             /* 1: there is no key for it */
+    }
+    return k;
+}
+
+/* the program has taken what it got: else a slow one goes on long after Esc */
+static BOOL taken(struct Window *w)
+{
+    int i;
+    for (i = 0; i < 500 && !stop; i++) {
+        BOOL same, busy;
+        Forbid();
+        same = IntuitionBase->ActiveWindow == w;
+        busy = same && (w->IDCMPFlags & (IDCMP_RAWKEY | IDCMP_VANILLAKEY)) && w->UserPort &&
+               w->UserPort->mp_MsgList.lh_TailPred != (struct Node *)&w->UserPort->mp_MsgList;
+        Permit();
+        if (!same)
+            return FALSE;
+        if (!busy)
+            return TRUE;
+        Delay(1);
+    }
+    return FALSE;
+}
+
+/* Ctrl+right Amiga+V: the clipboard typed into the active window, until another window is active, a click, or Esc */
+static void type_whole(struct MsgPort *port)
+{
+    struct Window *w = IntuitionBase->ActiveWindow;
+    char *t = AllocVec(WHOLE, MEMF_ANY);
+    LONG n = 0, at = 0, k;
+    BOOL all = TRUE;
+    int i;
+    if (t && w)
+        n = from_utf8(t, clip_all(t, WHOLE));
+    /* a program may ask which keys are down now */
+    for (i = 0; i < 150 && (PeekQualifier() & (IEQUALIFIER_CONTROL | IEQUALIFIER_RCOMMAND)); i++)
+        Delay(1);
+    infield = FALSE;
+    target = w;
+    while (at < n && !stop && taken(w)) {
+        if ((SetSignal(0, 0) & SIGBREAKF_CTRL_C) || port->mp_MsgList.lh_TailPred != (struct Node *)&port->mp_MsgList)
+            break;                      /* it is to end, or to be off */
+        if (infield && (t[at] == '\n' || (at && t[at - 1] == '\n')))
+            break;                      /* the lines after it would be keys for the program's buttons */
+        if (t[at] == '\n')
+            k = 1;                      /* alone: it may close the window */
+        else
+            for (k = 0; k < 8 && at + k < n && t[at + k] != '\n'; k++) ;
+        if (!type_keys(t + at, k, OURS))
+            all = FALSE;
+        at += k;
+        Delay(1);
+    }
+    if (t) {
+        memset(t, 0, WHOLE);            /* it may be a password */
+        FreeVec(t);
+    }
+    if (!n || !all)
+        DisplayBeep(NULL);
+}
+
+/* every event before the programs get it, in input.device */
+static void see_key(CxMsg *m, CxObj *o)
+{
+    struct InputEvent *ie = (struct InputEvent *)CxMsgData(m);
+    BOOL native;
+    (void)o;
+    if (!ie)
+        return;
+    if (typing && ie->ie_Class == IECLASS_RAWMOUSE && ie->ie_Code != IECODE_NOBUTTON && !(ie->ie_Code & IECODE_UP_PREFIX))
+        stop = TRUE;                    /* a click may make another window active */
+    if (ie->ie_Class == IECLASS_RAWKEY && ie->ie_SubClass == OURS) {
+        ie->ie_SubClass = 0;
+        if (stop || IntuitionBase->ActiveWindow != target)
+            ie->ie_Class = IECLASS_NULL;        /* it was on its way when that changed */
+        return;
+    }
+    if (!on || ie->ie_Class != IECLASS_RAWKEY || (ie->ie_Code & IECODE_UP_PREFIX))
+        return;
+    if (typing && ie->ie_Code == 0x45)
+        stop = TRUE;
+    else if (ie->ie_Code < 0x40 && (ie->ie_Qualifier & IEQUALIFIER_CONTROL) && (ie->ie_Qualifier & IEQUALIFIER_RCOMMAND) &&
+             !(ie->ie_Qualifier & (ALTS | IEQUALIFIER_LCOMMAND)) && clip_key(ie, &native) == 'v') {
+        if (!typing && !(ie->ie_Qualifier & IEQUALIFIER_REPEAT)) {
+            stop = FALSE;
+            typing = wanted = TRUE;
+            Signal(me, 1L << worksig);
+        }
+    } else
+        return;
+    ie->ie_Class = IECLASS_NULL;        /* nobody else gets it */
 }
 
 static void read_clip(void)
@@ -489,9 +701,9 @@ int main(int argc, char **argv)
 {
     struct NewBroker nb = { NB_VERSION, (STRPTR)"ZorroClip", (STRPTR)"ZorroClip 1.0 (DeltaSoft-Amiga)",
                             (STRPTR)"Ctrl+C, X, V in all text fields", NBU_UNIQUE | NBU_NOTIFY, 0, 0, NULL, 0 };
-    struct MsgPort *port = NULL, *cport = NULL;
+    struct MsgPort *port = NULL, *cport = NULL, *iport = NULL;
     struct IOClipReq *io = NULL;
-    CxObj *broker = NULL;
+    CxObj *broker = NULL, *see;
     BOOL clip = FALSE, hooked = FALSE, done = FALSE, keep, quit;
     int rc = 20;
 
@@ -523,6 +735,10 @@ int main(int argc, char **argv)
         OpenDevice((STRPTR)"clipboard.device", PRIMARY_CLIP, (struct IORequest *)io, 0))
         goto out;
     clip = TRUE;
+    if (!(iport = CreateMsgPort()) || !(inputreq = (struct IOStdReq *)CreateIORequest(iport, sizeof(*inputreq))) ||
+        OpenDevice((STRPTR)"input.device", 0, (struct IORequest *)inputreq, 0))
+        goto out;
+    InputBase = inputreq->io_Device;
     tell_changes(io, TRUE);
     read_clip();
 
@@ -534,6 +750,8 @@ int main(int argc, char **argv)
     oldhook = SetEditHook(&edithook);
     Permit();
     hooked = TRUE;
+    if ((see = CxCustom(see_key, 0)))
+        AttachCxObj(broker, see);
     ActivateCxObj(broker, TRUE);
     rc = 0;
 
@@ -544,6 +762,11 @@ int main(int argc, char **argv)
             write_clip();
             if (nkeys)
                 type_line();
+            if (wanted) {
+                wanted = FALSE;
+                type_whole(port);
+                typing = FALSE;
+            }
         }
         if (got & (1L << changesig))
             read_clip();
@@ -577,6 +800,9 @@ out:
         tell_changes(io, FALSE);
         CloseDevice((struct IORequest *)io);
     }
+    if (InputBase) CloseDevice((struct IORequest *)inputreq);
+    if (inputreq) DeleteIORequest((struct IORequest *)inputreq);
+    if (iport) DeleteMsgPort(iport);
     if (io) DeleteIORequest((struct IORequest *)io);
     if (TextFieldBase) CloseLibrary(TextFieldBase);
     if (StringBase) CloseLibrary(StringBase);
