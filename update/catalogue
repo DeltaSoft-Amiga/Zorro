@@ -1,17 +1,19 @@
 ZorroCatalogue 1
-serial 5
-date 2026-12-28
-program 1.80 1107709 4ce31c8d0847b659966ba6cf760d273e1c0e666498fb63dfeb3c7f4317583106 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.80/Zorro-1.80-small.lha
-note Zorro 1.80
-note * Fixed: clicks on the results were lost while a search was still running
-note * Fixed: saved passwords could be lost when their key could not be read for a moment
-note * Fixed: a very fast second click could open the wrong file
-part tachyon 0.14.3.2 4811343 4b670addd977a5180aadf7d7662c46abb5e6fb3645aed7534fdb4a0524dadb13 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/Tachyon-0.14.3.2.lha
+serial 6
+date 2026-12-30
+program 1.81 1222107 704575a0ca189682f5d0192927a2cb7cebd664743214d54982cbccabbcd17c31 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.81/Zorro-1.81-small.lha
+note Zorro 1.81
+note * Copy and paste in every program: right Amiga+C, X, V (ZorroClip)
+note * Copy Path and Copy Name as Text, Ctrl+C, X, V, A in Zorro's text fields
+note * New tools: ZorroDisk, ZorroHistory, ZorroShot, ZorroKeys (Alt+Shift: EN/GR)
+note * Tachyon 0.17.0.1: pages open faster
+note * Fixed: names under icons were cut with another default font
+part tachyon 0.17.0.1 6720174 3554215f9085291d354c86b44e4f75b0a0d40b9db75780b11e567380d6794f93 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.81/Tachyon-0.17.0.1.lha
 name Tachyon, the web browser
 about Opens web pages from Zorro. Wants MUI, an FPU, a fast processor and some tens of MB.
 into tachyon
 needs mui fpu
-space 10500
+space 14500
 part fonts 1 1862647 f9584462c3befb0ba120488452c08bb756888c403b8412feb288086f9d6f9d90 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/ZFonts-1.lha
 name Letters of all alphabets
 about Greek, Cyrillic, Hebrew, Arabic, Thai, the Indian ones and more, in Zorro and Tachyon.
@@ -58,4 +60,4 @@ space 6000
 file 80-NanumGothic-Regular.ttf 2054744
 file 90-DroidSansFallbackFull.ttf 4033420
 end
-signature 0b872b331fd86e7975a78ee13259fcc2eea8ab8e962d8f89fd70767e0e6f6bce5b765fdeaef5881bd77fd6259d68d3393656a52e9411084087958ecdc3aa7a0b
+signature 4e5a1827a9f68b47638076930a0c0a378ad57f3204b063f36406256fd77eacc30448d8030c7c0968c66df21263c6e6b8e4401beed0839e1478f10f5b4a93a009
