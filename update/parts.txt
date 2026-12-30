@@ -1,13 +1,13 @@
 # What ZorroUpdate offers: tools/catalogue.py makes update/catalogue of it, with sizes, sums and the signature.
 # program and part: ... VERSION FILE URL (FILE is the package on this computer). The packages belong to a release.
-program 1.80 ../release/Zorro-1.80-small.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.80/Zorro-1.80-small.lha
+program 1.81 ../release/Zorro-1.81-small.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.81/Zorro-1.81-small.lha
 
-part tachyon 0.14.3.2 ../release/Tachyon-0.14.3.2.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/Tachyon-0.14.3.2.lha
+part tachyon 0.17.0.1 ../release/Tachyon-0.17.0.1.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.81/Tachyon-0.17.0.1.lha
 name Tachyon, the web browser
 about Opens web pages from Zorro. Wants MUI, an FPU, a fast processor and some tens of MB.
 into tachyon
 needs mui fpu
-space 10500
+space 14500
 
 part fonts 1 ../release/ZFonts-1.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/ZFonts-1.lha
 name Letters of all alphabets

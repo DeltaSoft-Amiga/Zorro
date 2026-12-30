@@ -1,4 +1,6 @@
-Zorro 1.80
-* Fixed: clicks on the results were lost while a search was still running
-* Fixed: saved passwords could be lost when their key could not be read for a moment
-* Fixed: a very fast second click could open the wrong file
+Zorro 1.81
+* Copy and paste in every program: right Amiga+C, X, V (ZorroClip)
+* Copy Path and Copy Name as Text, Ctrl+C, X, V, A in Zorro's text fields
+* New tools: ZorroDisk, ZorroHistory, ZorroShot, ZorroKeys (Alt+Shift: EN/GR)
+* Tachyon 0.17.0.1: pages open faster
+* Fixed: names under icons were cut with another default font
