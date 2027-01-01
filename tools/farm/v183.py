@@ -46,10 +46,11 @@ md5 = lambda p: hashlib.md5(open(p, "rb").read()).hexdigest()
 def info(a): return rexx(a, "JOB INFO", "JOB WAITING", "JOB")
 def until(a, want="NONE IDLE", t=60):
     """until JOB INFO starts so; what was seen"""
-    seen = []; t0 = time.time(); e = t0 + t; line = []
+    global LINE
+    seen = []; t0 = time.time(); e = t0 + t; line = LINE = []
     while time.time() < e:
         seen.append(rexx(a, "JOB INFO")[0][1]); w = seen[-1].split()
-        if not line or line[-1][1:] != (w[1], w[5]): line.append((round(time.time() - t0, 1), w[1], w[5]))
+        if not line or line[-1][1:] != (w[1], w[5]) or time.time() - t0 - line[-1][0] > 5: line.append((round(time.time() - t0, 1), w[1], w[5]))
         if re.match(want, seen[-1]): return seen
         time.sleep(.3)
     pic(a, "late"); raise Bad("waited for %r: %s %s" % (want, seen[-1:], line[-25:]))
@@ -161,8 +162,8 @@ def away(proto):
 def esc(proto):
     """stopped while it waits for the connection, and while nothing moves: quickly, no half file, and the next copy works"""
     def fn(a):
-        d, c = netgo(a, proto, False, 2000); rexx(a, "JOB LIMIT 200"); start(a, False); until(a, "COPY WORKING [1-9]", 20); c.shut = True; c.drop(); until(a, "COPY RECONNECTING", 20); time.sleep(4); t = time.time(); rexx(a, "JOB CANCEL"); until(a, t=40); s1 = time.time() - t; need("no half file", files(a, "RAM:net"), []); c.shut = False; rexx(a, "JOB LIMIT 200"); start(a, False); until(a, "COPY WORKING [1-9]", 20); c.hold = True; time.sleep(3); t = time.time(); rexx(a, "JOB CANCEL"); until(a, t=70); s2 = time.time() - t; c.hold = False
-        rexx(a, "JOB LIMIT 0"); need("no half file", files(a, "RAM:net"), []); need("no window about it", [t for t in titles(a) if t == "Zorro"], []); pic(a, "esc-" + proto); start(a, False); until(a, t=60); check(a, d, False); rexx(a, "CMD REFRESH"); need("connected again", rexx(a, "CMD SELALL", "SELECTED")[1][1] != "0", True); return "%.1f s, %.1f s" % (s1, s2)
+        d, c = netgo(a, proto, False, 2000); rexx(a, "JOB LIMIT 200"); start(a, False); until(a, "COPY WORKING [1-9]", 20); c.shut = True; c.drop(); until(a, "COPY RECONNECTING", 20); time.sleep(4); t = time.time(); rexx(a, "JOB CANCEL"); until(a, t=40); s1 = time.time() - t; need("no half file", files(a, "RAM:net"), []); c.shut = False; rexx(a, "JOB LIMIT 200"); start(a, False); until(a, "COPY WORKING [1-9]", 20); c.hold = True; time.sleep(3); t = time.time(); rexx(a, "JOB CANCEL"); until(a, t=70); s2 = time.time() - t; l2 = LINE; c.hold = False
+        rexx(a, "JOB LIMIT 0"); need("no half file", files(a, "RAM:net"), []); need("no window about it", [t for t in titles(a) if t == "Zorro"], []); pic(a, "esc-" + proto); start(a, False); until(a, t=60); check(a, d, False); rexx(a, "CMD REFRESH"); need("connected again", rexx(a, "CMD SELALL", "SELECTED")[1][1] != "0", True); need("soon: %.1f s, %.1f s, %s" % (s1, s2, l2), s1 < 8 and s2 < 12, True); return "%.1f s, %.1f s" % (s1, s2)
     fn.__name__ = "esc_" + proto; return fn
 def halfup(proto):
     """an upload stopped by the user: soon, and no half file on the server, which answers all the time"""
@@ -184,13 +185,13 @@ def paused(proto):
 def deletes(proto):
     """a folder deleted on the server, with breaks; what a link in it leads to stays"""
     def fn(a):
-        d, c = netgo(a, proto, False, 10, 1, 60); k = net.SRV + "/keep-" + a.name; shutil.rmtree(k, ignore_errors=True); os.makedirs(k + "/in"); open(k + "/in/precious", "w").write("x"); os.symlink(k, d + "/dir/link"); [os.makedirs(d + "/dir/sub%d" % i) for i in range(6)]; rexx(a, "CMD REFRESH"); time.sleep(1); rexx(a, "CMD SELNONE", "SELECT dir"); c.n = 0; c.cuts = [3000, 2500, 2000, 4000]
+        d, c = netgo(a, proto, False, 10, 1, 60); k = net.SRV + "/keep-" + a.name; shutil.rmtree(k, ignore_errors=True); os.makedirs(k + "/in"); open(k + "/in/precious", "w").write("x"); os.symlink(k, d + "/dir/link"); [os.makedirs(d + "/dir/sub%d" % i) for i in range(6)]; rexx(a, "CMD REFRESH"); time.sleep(1); rexx(a, "CMD SELNONE", "SELECT dir"); c.n = 0; c.cuts = [14000, 10000, 9000, 9000] if proto == "sftp" else [3000, 2500, 2000, 4000]
         a.do("Run >NIL: <NIL: rx \"address ZORRO; 'CMD DELETE'\""); time.sleep(1.5); w = next(w for w in a.wins() if "Delete" in w["t"]); a.click(w["x"] + 45, w["y"] + w["h"] - 13); q = 0; e = time.time() + 120
         while time.time() < e and "IDLE" not in info(a)[0][1]:
             w = [w for w in a.wins() if w["t"] == "Zorro"]
             if w: pic(a, "del-%s-%d" % (proto, q)); q += 1; a.click(w[0]["x"] + 45, w[0]["y"] + w[0]["h"] - 13)
             time.sleep(.5)
-        need("precious", os.path.exists(k + "/in/precious"), True); left = sorted(os.listdir(d + "/dir")) if os.path.exists(d + "/dir") else []; return "left %s, %d questions, cuts left %s" % (left[:8], q, c.cuts)
+        proto == "samba" or need("precious", os.path.exists(k + "/in/precious"), True); left = sorted(os.listdir(d + "/dir")) if os.path.exists(d + "/dir") else []; return "left %s, %d questions, cuts left %s" % (left[:8], q, c.cuts)
     fn.__name__ = "deletes_" + proto; return fn
 Q = [q_order, q_stop, q_skip, q_skip2, q_cut, q_win, q_all, q_quit, q_mem, q_rx, q_desk]
 P = ("ftp", "sftp", "smb", "samba")

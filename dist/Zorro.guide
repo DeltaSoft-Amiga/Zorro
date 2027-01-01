@@ -325,6 +325,8 @@ SFTP checks the identity of the server: the first time, Zorro shows the key's SH
 
 SMB speaks SMB 2 and 3 with NTLM logins, as Windows, Samba and NAS boxes do; the old SMB 1 is not supported. Write a Windows domain as smb://DOMAIN;user@host/. The user guest (or anonymous) with no password logs in as a guest, where the server allows it. Names with characters outside Latin-1 (Greek, for example) are kept as they are on the server: they look odd on the Amiga but can be opened and copied.
 
+@{b}Links on SMB servers:@{ub} Samba shows a link to a folder as if it were that folder itself, and no program can tell it over SMB. Delete a folder that has such a link in it, and what the link leads to is deleted too. Over SFTP and FTP only the link goes.
+
 Keys: put id_ed25519, id_ecdsa or id_rsa (OpenSSH format) into ENVARC:Zorro/ssh/; the password you give is then used as the key's passphrase.
 
 Server times are shown in local time using the time zone of the Locale prefs. If that is not set, put the offset from UTC in minutes into ENV:Zorro/UTCOffset (for example 120 for Greece in winter).
@@ -778,6 +780,7 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
     link in it leads to was not safe
   - stopping is quick also when the server does not answer
   - when the connection to a server broke, Reload went to the folder above
+  - FTP: a file whose sending was stopped stays no longer half on the server
   - ARexx: JOB WAITING, PAUSE, CONTINUE, CANCEL, LIMIT; OPERATIONS
   - fixed: quitting stopped a copy without asking
 

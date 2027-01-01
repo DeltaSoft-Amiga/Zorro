@@ -391,7 +391,7 @@ LONG sftp_get(ZSftp *z, const char *path, BPTR out, ULONG from, LONG *utc, volat
         *bytes += n;
         net_pace(n);
     }
-    if (!err && !*abort && n < 0) {
+    if (!err && n < 0) {                /* (stopped too: then z->lost matters) */
         set_sftp_err(z, "Download failed");
         err = ERROR_READ_PROTECTED;
     }

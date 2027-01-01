@@ -30,7 +30,8 @@ grep -q "smb2_set_write_time" $SMB/lib/sync.c ||
 cd $SMB/lib                              # so __FILE__ is only the name
 for s in $SRCS; do
   # compat.c's stubs for programs without stdio clash with Zorro's stdio
-  X=""; [ $s = compat ] && X="-Ulibnix"
+  # (its poll() has a name of its own for the others: smb.c wraps it)
+  X="-Dpoll=zsmb_poll"; [ $s = compat ] && X="-Ulibnix"
   $CC $X -O2 -m$CPU -noixemul -fno-common -fomit-frame-pointer -w \
       -include $ROOT/third_party/libsmb2/zsock.h \
       -I$SMB/lib -I$SMB/include -I$SMB/include/smb2 -I$SMB/include/amiga_os \

@@ -247,6 +247,10 @@ static BOOL wait_sock(LONG s, BOOL forwrite, int secs)
     ULONG sig = SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_E;    /* (E: the file job is stopped) */
     FD_ZERO(&fds);
     FD_SET(s, &fds);
+    if (net_stopping() && secs > 2) {
+        secs = 2;                       /* the user does not want to wait */
+        sig = SIGBREAKF_CTRL_C;
+    }
     tv.tv_secs = secs;
     tv.tv_micro = 0;
     return WaitSelect(s + 1, forwrite ? NULL : &fds, forwrite ? &fds : NULL, NULL, &tv, &sig) > 0;

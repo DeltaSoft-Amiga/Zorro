@@ -94,7 +94,7 @@ build/smb.o: CFLAGS += $(SMBFLAGS)
 build/libssh2.a:
 	CPU=$(CPU) tools/build-libssh2.sh $(CPU)
 
-build/libsmb2.a:
+build/libsmb2.a: tools/build-libsmb2.sh
 	CPU=$(CPU) tools/build-libsmb2.sh $(CPU)
 
 ZorroMeter: src/meter/zmeter.c src/net/stack.h src/visinfo.h | build

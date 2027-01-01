@@ -519,8 +519,10 @@ static BOOL again(ZJob *j, ZRemote *f)
     return FALSE;
 }
 
-/* something asked of server f (by job j), again if the connection breaks */
-#define NET(ok) ({ BOOL ok_; while (!(ok_ = (ok)) && again(j, f)) ; ok_; })
+/* something asked of server f (by job j), again if the connection breaks. When a
+ * new one breaks at the same thing five times, it is that thing which the server
+ * cannot do: an error like another */
+#define NET(ok) ({ BOOL ok_; int n_ = 0; while (!(ok_ = (ok)) && again(j, f) && ++n_ < 5) ; ok_; })
 
 /* The same for a question whether something is there. Some servers hang up when
  * it is not (the one of impacket): three times in a row means no, and when a
@@ -1772,8 +1774,15 @@ static void worker(void)
         j->arc = NULL;
     }
     if (j->rem) {
-        if (j->abort && (j->broken || j->rem->lost || (LONG)(pace_now() - j->moved) > 3 * 50 << 6))
-            xstrlcpy(j->silent, j->rem->url.host, sizeof(j->silent));
+        if (j->abort) {                 /* is the server still there? Seconds at most, see net_stopping() */
+            BOOL there = !j->broken && (!j->rem->lost || rem_reopen(j->rem, j->rem->error, sizeof(j->rem->error)));
+            if (there) {
+                rem_isdir(j->rem, j->rem->url.path);
+                there = !j->rem->lost;
+            }
+            if (!there)
+                xstrlcpy(j->silent, j->rem->url.host, sizeof(j->silent));
+        }
         rem_close(j->rem);
         j->rem = NULL;
     }

@@ -70,31 +70,21 @@ int zsmb_fcntl(int fd, int cmd, ...)
     return 0;
 }
 
-/* Waits like WaitSelect(). Stopped by the user (fileops_abort() sends Ctrl+E): what
- * is under way gets two seconds more, then it counts as a broken connection */
 int zsmb_select(int n, fd_set *r, fd_set *w, fd_set *e, struct timeval *tv)
 {
-    fd_set r0, w0, e0;
-    struct timeval two = { 2, 0 };
-    ULONG sig = SIGBREAKF_CTRL_E;
-    int rc;
-    if (r) r0 = *r;
-    if (w) w0 = *w;
-    if (e) e0 = *e;
-    if (net_stopping()) {
-        sig &= ~SIGBREAKF_CTRL_E;
-        if (!tv || tv->tv_sec >= 2)
-            tv = &two;
-    }
-    rc = WaitSelect(n, r, w, e, (APTR)tv, &sig);
-    if (rc <= 0 && (sig & SIGBREAKF_CTRL_E)) {
-        if (r) *r = r0;
-        if (w) *w = w0;
-        if (e) *e = e0;
-        sig = 0;
-        rc = WaitSelect(n, r, w, e, (APTR)&two, &sig);
-    }
-    if (rc <= 0 && net_stopping()) {
+    return WaitSelect(n, r, w, e, tv, NULL);
+}
+
+/* The library waits with its poll(), a second at a time (wait_for_reply). When the
+ * user stops the job, what is under way gets one second more; then it counts as a
+ * broken connection, not as one to wait half a minute for */
+int poll(void *fds, unsigned int n, int ms);
+
+int zsmb_poll(void *fds, unsigned int n, int ms)
+{
+    BOOL stop = net_stopping();
+    int rc = poll(fds, n, stop && (ms < 0 || ms > 1000) ? 1000 : ms);
+    if (rc == 0 && stop) {
         errno = ECONNABORTED;
         return -1;
     }
@@ -418,7 +408,7 @@ LONG smb_get(ZSmb *z, const char *path, BPTR out, ULONG from, LONG *utc, volatil
             err = ERROR_READ_PROTECTED;
         }
     }
-    if (!err && !*abort && n < 0) {
+    if (!err && n < 0) {                /* (stopped too: then z->lost matters) */
         set_err(z, "Download failed");
         err = ERROR_READ_PROTECTED;
     }
