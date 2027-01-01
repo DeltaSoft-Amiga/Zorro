@@ -358,6 +358,7 @@ class Amiga:
         return im
 
     def mem(self):
+        if REAL or os.environ.get("FARM_NOMMU"): return int(self.do("@wait 10", "@mem").split()[1])     # (FLUSH never comes back there, also when nothing ran before)
         return int(self.do("Avail FLUSH >NIL:", "@wait 10", "@mem").split()[1])
 
 

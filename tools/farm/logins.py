@@ -2,7 +2,7 @@
 from net import *
 from net import wait as nwait
 # (impacket's answer to a wrong password is damaged: only Samba and SFTP here)
-U = {"sftp": ("sftp://10.0.2.2:2222/", "t", "t"), "samba": ("smb://10.0.2.2:%d/share/" % SP, os.environ["USER"], "test")}
+U = {"sftp": ("sftp://10.0.2.2:%d/" % TP, "t", "t"), "samba": ("smb://10.0.2.2:%d/share/" % SP, os.environ["USER"], "test")}
 def asks(a): return next((w for w in a.wins() if w["t"].startswith("Connect to 10.")), None)
 def start(a, first=False):
     if asks(a): raise AssertionError("an old window is open")
@@ -71,7 +71,7 @@ def notsaved(a):
     start(a); need("asks again", to(a, url.replace("://", "://%s@" % u)), "ask"); fill_in(a, u, "wrong", True); time.sleep(3); need("a wrong one: asks", bool(asks(a)), True); need("a wrong one is not kept", files(a)["data"], None); a.shot(OUT + "/lg-again.png")
     fill_in(a, u, p, False); time.sleep(4); need("the right one is, the tick stayed", files(a)["data"], lambda d: d is not None)
     # a second and a third server; the first stays
-    start(a); need("sftp asks", to(a, "sftp://t@10.0.2.2:2222/", 90), lambda r: r == "ask" or opened(r)); n = len(files(a)["data"])
+    start(a); need("sftp asks", to(a, "sftp://t@10.0.2.2:%d/" % TP, 90), lambda r: r == "ask" or opened(r)); n = len(files(a)["data"])
     if asks(a): fill_in(a, "t", "t", True); time.sleep(5)
     need("two kept", len(files(a)["data"]), lambda k: k > n); start(a); need("smb", to(a, url), opened); start(a); need("sftp", to(a, U["sftp"][0]), opened)
     # the disk is write protected: it says so and goes on
@@ -80,7 +80,7 @@ def alike(a):
     """no two keys and no two files are the same"""
     ks = []
     for i in range(3):
-        clean(a); to(a, "smb://%s@10.0.2.2:4446/share/" % os.environ["USER"]); fill_in(a, "", "test", True); s = time.time()
+        clean(a); to(a, "smb://%s@10.0.2.2:%d/share/" % (os.environ["USER"], SP)); fill_in(a, "", "test", True); s = time.time()
         while not files(a)["data"] and time.time() - s < 20: time.sleep(.2)
         print("%s after %.1f s, %s" % ("saved" if files(a)["data"] else "NOT saved", time.time() - s, a.rx("PATH", "ERROR").split())); ks.append((files(a)["key"], files(a)["data"]))
     need("all different", len({k for k, _ in ks}), 3); need("files", len({k for _, k in ks}), 3); return "ok " + " ".join(k.hex()[:12] for k, _ in ks)
