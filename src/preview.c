@@ -54,6 +54,7 @@ struct PvState {
     char  *text;                    /* text preview */
     LONG   textlen;
     BOOL   textok;
+    BOOL   wrap;                    /* its lines are paragraphs (AmigaGuide) */
 };
 #define PV ((struct PvState *)zcur->pv)
 
@@ -73,6 +74,7 @@ static void drop_content(void)
     }
     PV->textlen = 0;
     PV->textok = FALSE;
+    PV->wrap = FALSE;
 }
 
 /* is there a picture DataType for this file? (without decoding it) */
@@ -177,6 +179,7 @@ static void load_text(const char *path)
             Close(fh);
             if (m > 0)
                 n = guide_text(g, m, PV->text, TEXTMAX);
+            PV->wrap = TRUE;
         }
         FreeVec(g);
     }
@@ -296,7 +299,23 @@ static void draw(struct RastPort *rp, struct IBox *b)
             if (i < PV->textlen && PV->text[i] == 13) i++;
             if (i < PV->textlen && PV->text[i] == 10) i++;
             (void)s;
-            y = line_text(rp, x, y, w, line, n);
+            if (PV->wrap && n && ut_fit(rp, line, n, w) < n) {
+                /* (one that is moved to the middle with spaces: without them) */
+                const char *q = line;
+                while (n && *q == ' ') q++, n--;
+                while (n && y + rp->TxHeight < bottom) {
+                    LONG f = ut_fit(rp, q, n, w), k = f;
+                    if (f < n) {
+                        while (k > 0 && q[k] != ' ') k--;
+                        if (k <= 0) k = f > 0 ? f : 1;
+                    }
+                    y = line_text(rp, x, y, w, q, k);
+                    q += k;
+                    n -= k;
+                    while (n && *q == ' ') q++, n--;
+                }
+            } else
+                y = line_text(rp, x, y, w, line, n);
         }
     } else if (PV->info.dtype <= 0 && PV->wantpath[0] && !strcmp(PV->wantpath, PV->curpath)) {
         SetAPen(rp, pens[TEXTPEN]);

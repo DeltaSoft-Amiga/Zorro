@@ -1,6 +1,7 @@
 /* what Zorro.tools takes from Zorro, in the order of the table (modapi.h): functions, */
 X(__bcopz)
 X(strlen)
+X(strchr)
 X(strncmp)
 X(url_is_remote)
 X(url_format)

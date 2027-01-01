@@ -201,8 +201,9 @@ static BOOL tidy(const char *typed, char *url, ULONG len)
     ZUrl *u = AllocVec(sizeof(*u), MEMF_ANY);
     BOOL ok = u && url_is_remote(typed) && url_parse(typed, u) && !strpbrk(typed, "\t\n");
     /* (one that is not understood may still have a password in it) */
-    if (ok && (!u->port || !strncmp(u->path, "//", 2) || strstr(u->path, "://")))
-        ok = FALSE;
+    if (ok && (!u->port || !strncmp(u->path, "//", 2) || strstr(u->path, "://") ||
+               (!strcmp(u->user, "anonymous") && strchr(strstr(typed, "://") + 3, ':') && strchr(u->path, '@'))))
+        ok = FALSE;                     /* (name:12/34@host: a password with a / in it) */
     if (ok)
         url_format(u, u->path, url, len);
     if (u)

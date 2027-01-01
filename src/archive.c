@@ -549,7 +549,11 @@ static ULONG plus(ULONG a, ULONG b)
 
 static void count(Sum *s, const char *name, BOOL dir, ULONG packed, ULONG size)
 {
-    ULONG l = strlen(name);
+    ULONG l;
+    if (name[0] == '.' && name[1] == '/')
+        name += 2;                      /* (of a .tar) */
+    if (!(l = strlen(name)))
+        return;
     if (l && name[l - 1] == '/')
         dir = TRUE;
     if (dir) {
@@ -566,6 +570,61 @@ static void count(Sum *s, const char *name, BOOL dir, ULONG packed, ULONG size)
         s->names[s->n] = 0;
     } else
         s->len = s->n;          /* the first ones, without gaps */
+}
+
+#define BL(b, n) (((const ULONG *)(b))[n])
+
+static BOOL block(BPTR fh, ULONG n, ULONG *b)
+{
+    return Seek(fh, n * 512, OFFSET_BEGINNING) >= 0 && Read(fh, b, 512) == 512;
+}
+
+/* the picture of an Amiga floppy disk: its name and what is at its top. XAD
+ * does not read these, and to put it in a drive only for a look is too much */
+static BOOL adf_details(BPTR fh, ULONG size, char *out, ULONG len)
+{
+    static const char *const fs[] = { "OFS", "FFS", "OFS, international", "FFS, international", "OFS, dir cache", "FFS, dir cache" };
+    ULONG *b, *e, root = size / 1024, files = 0, drawers = 0, n = 0, i, hops = 0;
+    char *names, name[32], vol[32];
+    UBYTE boot[4];
+    BOOL ok = FALSE, cut = FALSE;
+    if ((size != 901120 && size != 1802240) || Seek(fh, 0, OFFSET_BEGINNING) < 0 || Read(fh, boot, 4) != 4 ||
+        boot[0] != 'D' || boot[1] != 'O' || boot[2] != 'S' || boot[3] > 5)
+        return FALSE;
+    if (!(b = AllocVec(1024 + len, MEMF_ANY)))
+        return FALSE;
+    e = b + 128;
+    names = (char *)(b + 256);
+    names[0] = 0;
+    if (block(fh, root, b) && BL(b, 0) == 2 && BL(b, 127) == 1) {
+        UBYTE *v = (UBYTE *)b + 432;
+        LONG l = v[0] > 30 ? 30 : v[0];
+        memcpy(vol, v + 1, l);
+        vol[l] = 0;
+        ok = TRUE;
+        for (i = 6; i < 78; i++) {
+            ULONG at = BL(b, i);
+            /* (a damaged chain may go round and round) */
+            while (at && at < root * 2 && ++hops < 2000 && block(fh, at, e) && BL(e, 0) == 2) {
+                LONG sec = (LONG)BL(e, 127);
+                v = (UBYTE *)e + 432;
+                l = v[0] > 30 ? 30 : v[0];
+                memcpy(name, v + 1, l);
+                name[l] = 0;
+                if (sec > 0) drawers++;
+                else files++;
+                if (n + l + 3 < len - 200)
+                    n += snprintf(names + n, len - 200 - n, "%s%s\n", name, sec > 0 ? "/" : "");
+                at = BL(e, 124);
+            }
+            cut |= at != 0;
+        }
+        snprintf(out, len, "Disk \"%s\" (%s)\n%lu file%s, %lu drawer%s%s\n\n%s", vol, fs[boot[3]],
+                 (unsigned long)files, files == 1 ? "" : "s", (unsigned long)drawers, drawers == 1 ? "" : "s",
+                 cut ? "\nThe disk is damaged" : "", names);
+    }
+    FreeVec(b);
+    return ok;
 }
 
 BOOL arc_details(const char *path, ULONG size, char *out, ULONG len)
@@ -588,6 +647,12 @@ BOOL arc_details(const char *path, ULONG size, char *out, ULONG len)
     if ((fh = Open((STRPTR)path, MODE_OLDFILE))) {
         long pos = 0;
         ZipDir z;
+        if (adf_details(fh, size, out, len)) {
+            Close(fh);
+            FreeVec(e);
+            me->pr_WindowPtr = oldwin;
+            return TRUE;
+        }
         memset(e, 0, sizeof(*e));
         if (lha_entry(lha_rd, (void *)fh, 0, e) > 0) {
             strcpy(type, "LhA");
@@ -638,7 +703,7 @@ BOOL arc_details(const char *path, ULONG size, char *out, ULONG len)
                            (unsigned long)s.files, s.files == 1 ? "" : "s", s.cut ? "more than " : "", a, b);
         /* (the packed bytes of a disk image say nothing) */
         if (!s.cut && s.size && s.size != 0xFFFFFFFF && size < s.size)
-            n += size < s.size / 100 ? snprintf(out + n, head - n, " (under 1%%)") :
+            n += size < s.size / 100 ? snprintf(out + n, head - n, " (<1%%)") :
                  snprintf(out + n, head - n, " (%lu%%)", (unsigned long)(size < 40000000 ? size * 100 / s.size : size / (s.size / 100)));
         n += snprintf(out + n, head - n, "\n\n");
         memmove(out + n, s.names, s.n + 1);
