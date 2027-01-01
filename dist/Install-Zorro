@@ -329,7 +329,8 @@
                  (exists "Extras/MUI/MUI/Install-MUI" (noreq)))
             (if (askbool
                     (prompt "Install MUI 5 too?\n\nTachyon does not open without it.\nIt takes about 10 MB.")
-                    (help "MUI, the Magic User Interface, draws the windows of Tachyon and of many other programs. It is shareware by Stefan Stuntz, Thore Boeckelmann and Jens Maus (see Licences/MUI.txt): it works without registration, which only some of its own settings need. It is here complete and unchanged.\n\nIts own installer opens now and asks a few questions of its own, first where to put it; when it ends, this one goes on. MUI works after the next restart.\n\nYou can also install it later: open Extras/MUI/MUI and start Install-MUI.")
+                    (help "MUI, the Magic User Interface, draws the windows of Tachyon and of many other programs. It is shareware by Stefan Stuntz, Thore Boeckelmann and Jens Maus (see Licences/MUI.txt): it works without registration, which only some of its own settings need. It is here complete and unchanged.\n\n"
+                          "Its own installer opens now and asks a few questions of its own, first where to put it; when it ends, this one goes on. MUI works after the next restart.\n\nYou can also install it later: open Extras/MUI/MUI and start Install-MUI.")
                     (choices "Yes" "No")
                     (default 1))
                 (
