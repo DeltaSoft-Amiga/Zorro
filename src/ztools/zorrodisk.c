@@ -2,7 +2,7 @@
  * ZorroDisk - three things about disks in one window
  *
  *  Space        what takes the room in a drawer or on a disk, the biggest first, with bars
- *  Floppy (ADF) a floppy disk to an ADF file and back, every track read again after it is written
+ *  Floppy (ADF) a floppy disk to an ADF file and back, every track read again after it is written; new empty ADF files
  *  Duplicates   files with the same contents (compared byte by byte), and the checksum of a file
  *
  * ZorroDisk [SPACE|FLOPPY|DUPLICATES] [PATH]. One task: long work looks at the window ten times a second (step()).
@@ -18,6 +18,7 @@
 #include <proto/clicktab.h>
 #include <proto/fuelgauge.h>
 #include "hash.h"
+#include "adf.h"
 
 struct IClass *sf_class(void);
 struct IClass *nf_class(void);
@@ -25,10 +26,10 @@ void sf_cleanup(void);
 void gui_pasted(void) {}
 #include "../strfield.h"
 
-static const char ver[] __attribute__((used)) = "$VER: ZorroDisk 1.0 (29.12.2026)";
+static const char ver[] __attribute__((used)) = "$VER: ZorroDisk 1.1 (1.1.2027)";
 
 enum { G_TABS = 1, G_SPATH, G_SPICK, G_SCAN, G_SLIST, G_SUP, G_SENTER, G_SSHOW, G_SINFO,
-       G_FDRIVE, G_FPATH, G_FPICK, G_FVERIFY, G_FREAD, G_FWRITE,
+       G_FDRIVE, G_FPATH, G_FPICK, G_FVERIFY, G_FREAD, G_FWRITE, G_NNAME, G_NSIZE, G_NKIND, G_NMAKE,
        G_DPATH, G_DPICK, G_DFIND, G_DLIST, G_DMARK, G_DSHOW, G_DDEL, G_CFILE, G_CPICK, G_CKIND, G_CCALC, G_CSUM, G_CWANT,
        G_GAUGE, G_STOP, G_STATUS, G_LAST };
 
@@ -116,7 +117,7 @@ static BOOL step(const char *text, ULONG at, ULONG of)
     return !broken;
 }
 
-static const int starters[] = { G_SCAN, G_SUP, G_SENTER, G_FREAD, G_FWRITE, G_DFIND, G_DMARK, G_DDEL, G_CCALC };
+static const int starters[] = { G_SCAN, G_SUP, G_SENTER, G_FREAD, G_FWRITE, G_NMAKE, G_DFIND, G_DMARK, G_DDEL, G_CCALC };
 
 static void begin_work(void)
 {
@@ -551,6 +552,76 @@ static void adf_name(char *p, ULONG len)
     get_str(G_FPATH, p, len);
 }
 
+/* the ADF file to be written; asks for a name, or if it may take the place of one. FALSE: no */
+static BOOL new_file(char *p, ULONG len, const char *title)
+{
+    BPTR l;
+    adf_name(p, len);
+    if (!p[0] || is_dir(p)) {
+        if (!p[0])
+            strcpy(p, "RAM:");
+        AddPart((STRPTR)p, (STRPTR)"Disk.adf", len);
+        if (!pick_path(p, len, title, FALSE, TRUE))
+            return FALSE;
+        if (is_dir(p)) {
+            request("This is a drawer: give the file a name.");
+            return FALSE;
+        }
+        setp(G_FPATH, STRINGA_TextVal, (ULONG)p);
+    }
+    if ((l = Lock((STRPTR)p, SHARED_LOCK))) {
+        UnLock(l);
+        snprintf(msg, sizeof(msg), "%.180s\nis there already.", p);
+        return ask(msg, "Replace It|Cancel");
+    }
+    return TRUE;
+}
+
+/* an empty disk in a file */
+static void do_new(void)
+{
+    static char p[ZC_PATH], name[40];
+    static UBYTE b[22 * ADF_BLOCK];
+    struct DateStamp d;
+    unsigned long date[3];
+    ULONG blocks = get(G_NSIZE, CHOOSER_Selected) ? ADF_HD : ADF_DD, at = 0;
+    int ffs = get(G_NKIND, CHOOSER_Selected) == 0, i;
+    BPTR out;
+    BOOL ok = TRUE;
+    get_str(G_NNAME, name, sizeof(name));
+    if (!adf_name_ok(name)) {
+        request("The name of a disk has 1 to 30 characters,\nwithout : and / in it.");
+        return;
+    }
+    if (!new_file(p, sizeof(p), "Save the empty disk as"))
+        return;
+    DateStamp(&d);
+    date[0] = d.ds_Days; date[1] = d.ds_Minute; date[2] = d.ds_Tick;
+    begin_work();
+    if (!(out = Open((STRPTR)p, MODE_NEWFILE))) {
+        end_work("No file was made.");
+        request("The file cannot be written there.");
+        return;
+    }
+    while (ok && at < blocks && step("Making an empty disk...", at, blocks)) {
+        for (i = 0; i < 22; i++)
+            adf_block(b + i * ADF_BLOCK, at + i, blocks, ffs, name, date);
+        ok = Write(out, b, sizeof(b)) == sizeof(b);
+        at += 22;
+    }
+    if (!Close(out))
+        ok = FALSE;
+    if (!ok || at < blocks) {
+        DeleteFile((STRPTR)p);
+        end_work(ok ? "Stopped; no file was made." : "No file was made.");
+        if (!ok)
+            request("The file could not be written: is the disk it goes to full?");
+        return;
+    }
+    snprintf(msg, sizeof(msg), "Done: an empty disk is in %.180s", p);
+    end_work(msg);
+}
+
 static void do_read(void)
 {
     static char p[ZC_PATH];
@@ -560,23 +631,8 @@ static void do_read(void)
     LONG e = 0;
     BPTR out = 0;
     BOOL ok = FALSE;
-    adf_name(p, sizeof(p));
-    if (!p[0] || is_dir(p)) {
-        strcpy(p, p[0] ? p : "RAM:");
-        AddPart((STRPTR)p, (STRPTR)"Disk.adf", sizeof(p));
-        if (!pick_path(p, sizeof(p), "Save the disk as", FALSE, TRUE))
-            return;
-        setp(G_FPATH, STRINGA_TextVal, (ULONG)p);
-    }
-    {
-        BPTR l = Lock((STRPTR)p, SHARED_LOCK);
-        if (l) {
-            UnLock(l);
-            snprintf(msg, sizeof(msg), "%.180s\nis there already.", p);
-            if (!ask(msg, "Replace It|Cancel"))
-                return;
-        }
-    }
+    if (!new_file(p, sizeof(p), "Save the disk as"))
+        return;
     begin_work();
     status("Looking at the disk...");
     if ((why = floppy_open(&f, FALSE)))
@@ -1130,6 +1186,9 @@ static struct HintInfo hints[] = {
     { G_FVERIFY, -1, (STRPTR)"Reads every track again after it is written", 0 },
     { G_FREAD, -1, (STRPTR)"Reads the disk in the drive and makes the ADF file", 0 },
     { G_FWRITE, -1, (STRPTR)"Writes the ADF file to the disk; what is on it is lost", 0 },
+    { G_NNAME, -1, (STRPTR)"The name the empty disk has on the desktop", 0 },
+    { G_NKIND, -1, (STRPTR)"FFS has more room; OFS is for an Amiga with Kickstart 1.3", 0 },
+    { G_NMAKE, -1, (STRPTR)"Makes the ADF file named above: an empty, formatted disk", 0 },
     { G_DLIST, -1, (STRPTR)"Files with the same contents, one group after the other", 0 },
     { G_DMARK, -1, (STRPTR)"Marks all but one of each group, or unmarks all", 0 },
     { G_CWANT, -1, (STRPTR)"The checksum from the page of the download, to compare", 0 },
@@ -1146,12 +1205,20 @@ static struct ColumnInfo dcols[] = { { 24, (STRPTR)"Size", 0 }, { 32, (STRPTR)"N
 
 static BOOL open_window(struct Screen *scr, int tab, const char *path)
 {
-    static struct List tabs, kindl;
+    static struct List tabs, kindl, sizel, fsl;
+    static const char *sizes[] = { "880 KB (DD)", "1.76 MB (HD)" }, *fss[] = { "FFS", "OFS" };
     static const char *names[] = { "Space", "Floppy (ADF)", "Duplicates and Checksum" };
     Object *p1, *p2, *p3;
     int i;
     NewList(&tabs);
     NewList(&kindl);
+    NewList(&sizel);
+    NewList(&fsl);
+    for (i = 0; i < 2; i++) {
+        struct Node *n = AllocChooserNode(CNA_Text, (ULONG)sizes[i], TAG_DONE);
+        if (n) AddTail(&sizel, n);
+        if ((n = AllocChooserNode(CNA_Text, (ULONG)fss[i], TAG_DONE))) AddTail(&fsl, n);
+    }
     for (i = 0; i < 3; i++) {
         struct Node *n = AllocClickTabNode(TNA_Text, (ULONG)names[i], TNA_Number, i, TAG_DONE);
         if (n) AddTail(&tabs, n);
@@ -1190,6 +1257,19 @@ static BOOL open_window(struct Screen *scr, int tab, const char *path)
         LAYOUT_AddChild, HLayoutObject, LAYOUT_EvenSize, TRUE,
             LAYOUT_AddChild, BUTTON(G_FREAD, "_Read Disk to ADF"),
             LAYOUT_AddChild, BUTTON(G_FWRITE, "_Write ADF to Disk..."),
+        LayoutEnd, CHILD_WeightedHeight, 0,
+        LAYOUT_AddChild, VLayoutObject, LAYOUT_BevelStyle, BVS_GROUP, LAYOUT_Label, (ULONG)"New empty disk, in the ADF file above",
+            LAYOUT_SpaceOuter, TRUE,
+            LAYOUT_AddChild, gad[G_NNAME] = StringObject, GA_ID, G_NNAME, GA_RelVerify, TRUE, GA_TabCycle, TRUE,
+                STRINGA_MaxChars, 31, STRINGA_TextVal, (ULONG)"Empty", End,
+            CHILD_Label, LabelObject, LABEL_Text, (ULONG)"Name", LabelEnd,
+            LAYOUT_AddChild, HLayoutObject,
+                LAYOUT_AddChild, gad[G_NSIZE] = ChooserObject, GA_ID, G_NSIZE, GA_RelVerify, TRUE,
+                    CHOOSER_PopUp, TRUE, CHOOSER_Labels, (ULONG)&sizel, ChooserEnd,
+                LAYOUT_AddChild, gad[G_NKIND] = ChooserObject, GA_ID, G_NKIND, GA_RelVerify, TRUE,
+                    CHOOSER_PopUp, TRUE, CHOOSER_Labels, (ULONG)&fsl, ChooserEnd,
+                LAYOUT_AddChild, BUTTON(G_NMAKE, "_Make Empty ADF"),
+            LayoutEnd, CHILD_Label, LabelObject, LABEL_Text, (ULONG)"Size", LabelEnd,
         LayoutEnd, CHILD_WeightedHeight, 0,
         LAYOUT_AddChild, VLayoutObject, LayoutEnd,
     LayoutEnd;
@@ -1312,6 +1392,7 @@ int main(int argc, char **argv)
                     case G_FPICK: pick_into(G_FPATH, "Choose an ADF file", FALSE, FALSE); break;
                     case G_FREAD: do_read(); break;
                     case G_FWRITE: do_write(); break;
+                    case G_NMAKE: do_new(); break;
                     case G_DPICK: pick_into(G_DPATH, "Choose a disk or a drawer", TRUE, FALSE); break;
                     case G_DFIND: do_find(); break;
                     case G_DMARK: do_mark(); break;

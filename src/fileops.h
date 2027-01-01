@@ -46,6 +46,7 @@ void  fileops_done(void);
 void  fileops_cleanup(void);
 void  fileops_abort(void);
 BOOL  fileops_progress(char *buf, ULONG len);
+void  fileops_info(char *buf, ULONG len);                  /* the same for scripts (ARexx: JOB INFO) */
 
 void  clip_set(Pane *p, BOOL cut);
 ULONG clip_count(void);

@@ -35,13 +35,14 @@ cp dist/Zorro.info $P/ZorroNet.info
 cp dist/Zorro.info $P/ZorroTheme.info
 cp dist/Zorro.info $P/ZorroUpdate.info
 cp dist/Zorro.info $P/ZorroClip.info
-for t in ZorroDisk ZorroHistory ZorroShot ZorroKeys; do cp dist/Zorro.info $P/$t.info; done
-cp Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip ZorroDisk ZorroHistory ZorroShot ZorroKeys dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zorro \
+for t in ZorroDisk ZorroHistory ZorroShot ZorroKeys ZorroReport; do cp dist/Zorro.info $P/$t.info; done
+cp Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip ZorroDisk ZorroHistory ZorroShot ZorroKeys ZorroReport dist/Zorro.info dist/Zorro.guide dist/Zorro.guide.info dist/Install-Zorro \
    dist/Install-Zorro.info dist/Zorro-Startup.info $P/
 cp dist/Install-on-CaffeineOS dist/Install-on-CaffeineOS.info $P/; cp -r dist/caffeine $P/CaffeineOS
 mkdir -p $P/C && cp C/* $P/C/          # the z-commands
 # the libraries in Zorro.sftp and Zorro.smb, and their licences
 mkdir -p $P/Licences
+cp LICENSE $P/Licences/Zorro.txt
 { echo "Zorro.sftp contains libssh2 1.11.1 (https://libssh2.org) for SFTP. Its licence:"; echo
   cat ${LIBSSH2_SRC:-$HOME/Amiga/third_party/libssh2-1.11.1}/COPYING; } > $P/Licences/libssh2.txt
 { echo "Zorro.smb contains libsmb2 7.0.0 (https://github.com/sahlberg/libsmb2) for SMB,"

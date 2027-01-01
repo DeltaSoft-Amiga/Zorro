@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.81 (30.12.2026)
+@$VER: Zorro.guide 1.82 (1.1.2027)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.81@{ub}
+                    @{b}Zorro 1.82@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -326,7 +326,7 @@ Port: ZORRO
                       THUMBNAILS, PASSWORDS, COPYPATH, COPYNAME,
                       CLIPKEYS (ZorroClip on or off),
                       DISKTOOL, CLIPHISTORY, SCREENSHOT, KEYBOARD,
-                      INFO, HELP, REQUIREMENTS,
+                      INFO, HELP, REQUIREMENTS, SYSREPORT,
                       THEME0..THEME16, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
   STATUS              returns the status bar text
@@ -334,7 +334,12 @@ Port: ZORRO
   SELECT NAME/A       moves the cursor to a name (quote it: 'SELECT x')
   ERROR               returns the last error of GO
   BUSY PANE/N         returns 1 while file types and icons still load
-  JOB                 returns 1 while files are copied, moved or deleted
+  JOB INFO/S          returns 1 while files are copied, moved or deleted.
+                      INFO: what is done, always these words: operation
+                      (NONE, COPY, MOVE, DELETE, EXTRACT, COMPRESS, SYNC,
+                      UNDO), state (IDLE, SCANNING, WORKING, STOPPING),
+                      percent, files done, of how many, bytes done, of
+                      how many, and the name of the file
   ACTIVATE            brings the window to front
   FILTER TEXT,PANE/N  shows only the names that match (no text: all)
   SEARCH NAME/A,FOLDER,TEXT/K
@@ -348,9 +353,12 @@ Port: ZORRO
                       deletes, without asking. Returns how many are
                       only left, only right, newer left, newer right,
                       different, file against folder, same, unreadable
-  SELECTED INDEX/N,PANE/N
+  SELECTED INDEX/N,PANE/N,ALL/S,TO/K
                       returns how many are selected, or with INDEX
-                      the full path of that one (from 1)
+                      the full path of that one (from 1). ALL: all the
+                      paths, one on each line (RC 5: none selected); more
+                      than 65000 characters do not fit in a result (RC
+                      10): TO writes them in a file and returns how many
   RENAMEALL NAME/A,FIND,REPLACE,START/N
                       renames the selected files (in quotes, write ** for *)
   INSTALLTHEME FILE/A installs a .ztheme icon theme and uses it
@@ -370,6 +378,10 @@ Example:
   'GO Work:'
   'STATUS'
   say result
+
+  'JOB INFO'
+  parse var result op state percent done all bytes allbytes name
+  if op ~= 'NONE' then say op percent'% of' all 'files'
 @endnode
 
 @node Settings "Settings"
@@ -501,6 +513,15 @@ Small commands for the Shell and for scripts. The installer puts them in C: if y
   opens HTML files with a double click.
     zweb http://aminet.net
     zweb Work:Docs/index.html
+
+@{b}zreport@{ub} TO/K,SHOW/S
+  What a report of a fault needs to know about your Amiga: AmigaOS, the
+  processor, memory, screen and boards, the versions of Zorro, of the
+  libraries it uses and of LhA, Zip and the browser. Names of people,
+  disks, servers and files are not in it. Without words it prints, TO
+  writes a file, SHOW opens it too. Zorro has the same in Project > System
+  Report... and the desktop in its menu: RAM:Zorro-Report.txt
+    zreport TO RAM:report.txt
 @endnode
 
 @node ZorroNet "ZorroNet"
@@ -626,7 +647,11 @@ Four small programs of their own, next to Zorro. They are in Project > Tools, an
                track is read again and compared, unless you switch it off.
                Sectors that cannot be read are empty in the file, and you
                are told how many. Disks of 880 KB and 1.76 MB of AmigaDOS;
-               copy-protected games cannot be read so
+               copy-protected games cannot be read so.
+               Make Empty ADF makes a new file with an empty disk in it,
+               formatted, with the name you give: 880 KB or 1.76 MB, FFS
+               or OFS (for Kickstart 1.3). Open it in Zorro, or write it
+               to a floppy disk
   Duplicates   Find lists the files that are the same, compared byte by
   and Checksum byte. Mark Copies marks all but one of each; Delete Marked
                moves them to the Trashcan. One of each always stays. Icons
@@ -713,6 +738,18 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 
 @node History "History"
 @{b}History@{ub}
+
+1.82 (1.1.2027)
+  - Project > System Report... (also on the desktop, and the Shell command
+    zreport) writes what we need to know when something does not work: the
+    versions of AmigaOS, Zorro and the libraries, processor, memory, screen
+  - ZorroDisk makes new, empty ADF files: 880 KB or 1.76 MB, FFS or OFS
+  - the installer offers MUI 5, which Tachyon needs: it is in the package now
+  - the installer shows which Tachyon and AmiSSL you have and which are in
+    the package, and leaves yours if it is not older
+  - ARexx: SELECTED ALL returns all the selected files at once, JOB INFO how
+    far a copy is, SYSREPORT
+  - ARexx and zsel saw only the first 512 of the selected files
 
 1.81 (30.12.2026)
   - Tachyon, the web browser, is now 0.17.0.1: FreeMEM's 0.17.0 with our

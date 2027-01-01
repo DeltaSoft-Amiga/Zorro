@@ -31,6 +31,7 @@
 BOOL zquit_request;
 static Object *rxobj;
 static char rxresult[ZPATH_MAX];
+static char *rxall;                     /* SELECTED ALL: until the class has copied it */
 
 static const char *cmd_names[CMD_COUNT] = {
     "", "OPEN", "LOCATION", "ABOUT", "QUIT", "CLOSE",
@@ -55,7 +56,7 @@ static const char *cmd_names[CMD_COUNT] = {
     "REOPENWINDOWS", "WALLPAPER", "THEMES",
     "LARGERICONS", "SMALLERICONS", "NORMALICONS", "COMPARE", "PALETTE", "NEWVERSION", "WEBBROWSER", "UNDO", "THUMBNAILS", "PASSWORDS",
     "COPYPATH", "COPYNAME", "CLIPKEYS",
-    "DISKTOOL", "CLIPHISTORY", "SCREENSHOT", "KEYBOARD"
+    "DISKTOOL", "CLIPHISTORY", "SCREENSHOT", "KEYBOARD", "SYSREPORT"
 };
 
 ULONG cmd_from_name(const char *name)
@@ -126,7 +127,7 @@ RXF(rx_cmd)
     switch (c) {                        /* these do without a window */
     case CMD_NEWWINDOW: case CMD_QUIT: case CMD_ABOUT: case CMD_HELP: case CMD_REQS: case CMD_NEWVERSION: case CMD_WEBBROWSER: case CMD_UNDO:
     case CMD_EDITOPENWITH: case CMD_WALLPAPER: case CMD_THEMES: case CMD_INSTALLTHEME: case CMD_ABORT: case CMD_CLIPKEYS:
-    case CMD_DISKTOOL: case CMD_HISTORY: case CMD_SCREENSHOT: case CMD_KEYBOARD:
+    case CMD_DISKTOOL: case CMD_HISTORY: case CMD_SCREENSHOT: case CMD_KEYBOARD: case CMD_REPORT:
         break;
     default:
         if (!need_window(ac))
@@ -184,20 +185,77 @@ RXF(rx_search)
     quiet(FALSE);
 }
 
-/* SELECTED [INDEX/N] [PANE/N]: how many are selected, or the full path
- * of the INDEXth (from 1) */
+/* SELECTED [INDEX/N] [PANE/N] [ALL] [TO file]: how many are selected, the
+ * full path of the INDEXth (from 1), or with ALL all of them, one on each
+ * line: as the result, or in a file (RESULT is then how many). RC 5: nothing
+ * is selected; RC 10: more than a result of ARexx can hold, or no file */
+#define RX_MAX 65000                    /* an argstring has 65535 at most */
 RXF(rx_selected)
 {
     Pane *p = arg_pane((ULONG *)ac->ac_ArgList[1]);
-    ZEntry *v[512];
-    ULONG n = pane_selected_entries(p, v, 512);
+    ZEntry *e = NULL;
+    ULONG n = 0, len = 0, want;
     ULONG *ix = (ULONG *)ac->ac_ArgList[0];
+    BPTR fh = 0;
+    LONG i;
+    BOOL ok = TRUE;
     rxresult[0] = 0;
     ac->ac_RC = 0;
+    ac->ac_Result = NULL;
+    FreeVec(rxall);
+    rxall = NULL;
+    want = ix ? *ix : 0;
+    for (i = 0; i < p->nrows; i++)
+        if (p->rows[i]->sel && ++n == want)
+            e = p->rows[i];
+    if (ac->ac_ArgList[2] && !ix) {
+        const char *to = (const char *)ac->ac_ArgList[3];
+        if (!n) {
+            ac->ac_RC = 5;
+            return;
+        }
+        quiet(TRUE);
+        if (to)
+            ok = (fh = Open((STRPTR)to, MODE_NEWFILE)) != 0;
+        else
+            ok = (rxall = AllocVec(RX_MAX, MEMF_ANY)) != NULL;
+        for (i = 0; ok && i < p->nrows; i++) {
+            ULONG k;
+            if (!p->rows[i]->sel)
+                continue;
+            pane_entry_path(p, p->rows[i], rxresult, sizeof(rxresult) - 1);
+            k = strlen(rxresult);
+            if (fh) {
+                rxresult[k++] = '\n';
+                ok = FWrite(fh, (STRPTR)rxresult, 1, k) == (LONG)k;
+            } else if (len + k + 2 > RX_MAX)
+                ok = FALSE;
+            else {
+                if (len)
+                    rxall[len++] = '\n';
+                memcpy(rxall + len, rxresult, k + 1);
+                len += k;
+            }
+        }
+        if (fh && !Close(fh))
+            ok = FALSE;
+        quiet(FALSE);
+        if (!ok) {
+            if (fh)
+                DeleteFile((STRPTR)to);
+            xstrlcpy(zlasterr, to ? "The file could not be written." : "Too many names for one result: use TO file.", sizeof(zlasterr));
+            ac->ac_RC = 10;
+            return;
+        }
+        if (to)
+            snprintf(rxresult, sizeof(rxresult), "%lu", (unsigned long)n);
+        ac->ac_Result = to ? rxresult : rxall;
+        return;
+    }
     if (!ix)
         snprintf(rxresult, sizeof(rxresult), "%lu", (unsigned long)n);
-    else if (*ix >= 1 && *ix <= n)
-        pane_entry_path(p, v[*ix - 1], rxresult, sizeof(rxresult));
+    else if (e)
+        pane_entry_path(p, e, rxresult, sizeof(rxresult));
     else {
         ac->ac_RC = 5;
         return;
@@ -266,9 +324,16 @@ RXF(rx_activate)
     }
 }
 
-/* 1 while files are copied, moved, deleted or packed: ZorroUpdate asks */
+/* 1 while files are copied, moved, deleted or packed: ZorroUpdate asks.
+ * INFO: OPERATION STATE PERCENT FILES ALLFILES BYTES ALLBYTES NAME, always
+ * with these words in this order (fileops_info) */
 RXF(rx_job)
 {
+    if (ac->ac_ArgList[0]) {
+        fileops_info(rxresult, sizeof(rxresult));
+        ac->ac_Result = rxresult;
+        return;
+    }
     ac->ac_Result = (STRPTR)(zjob ? "1" : "0");
 }
 
@@ -363,14 +428,14 @@ static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"BUSY",   11, (APTR)rx_busy,  (STRPTR)"PANE/N",        0, NULL, 0, 0, NULL },
     { (STRPTR)"FILTER", 12, (APTR)rx_filter, (STRPTR)"TEXT,PANE/N",  0, NULL, 0, 0, NULL },
     { (STRPTR)"SEARCH", 13, (APTR)rx_search, (STRPTR)"NAME/A,FOLDER,TEXT/K", 0, NULL, 0, 0, NULL },
-    { (STRPTR)"SELECTED", 14, (APTR)rx_selected, (STRPTR)"INDEX/N,PANE/N", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"SELECTED", 14, (APTR)rx_selected, (STRPTR)"INDEX/N,PANE/N,ALL/S,TO/K", 0, NULL, 0, 0, NULL },
     { (STRPTR)"RENAMEALL", 16, (APTR)rx_rename, (STRPTR)"NAME/A,FIND,REPLACE,START/N", 0, NULL, 0, 0, NULL },
     { (STRPTR)"WALLPAPER", 15, (APTR)rx_wallpaper, (STRPTR)"FILE/A", 0, NULL, 0, 0, NULL },
     { (STRPTR)"INSTALLTHEME", 17, (APTR)rx_installtheme, (STRPTR)"FILE/A", 0, NULL, 0, 0, NULL },
     { (STRPTR)"USETHEME", 18, (APTR)rx_usetheme, (STRPTR)"NAME/A/F", 0, NULL, 0, 0, NULL },
     { (STRPTR)"REMOVETHEME", 19, (APTR)rx_removetheme, (STRPTR)"NAME/A/F", 0, NULL, 0, 0, NULL },
     { (STRPTR)"SYNC", 21, (APTR)rx_sync, (STRPTR)"MODE/N/A,NOSUB/S,CONTENTS/S,RUN/S", 0, NULL, 0, 0, NULL },
-    { (STRPTR)"JOB", 22, (APTR)rx_job, NULL, 0, NULL, 0, 0, NULL },
+    { (STRPTR)"JOB", 22, (APTR)rx_job, (STRPTR)"INFO/S", 0, NULL, 0, 0, NULL },
     { (STRPTR)"THEMES", 20, (APTR)rx_themes, NULL, 0, NULL, 0, 0, NULL },
     { NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL }
 };
@@ -411,4 +476,6 @@ void arexx_handle(void)
 {
     if (rxobj)
         RA_HandleRexx(rxobj);
+    FreeVec(rxall);
+    rxall = NULL;
 }

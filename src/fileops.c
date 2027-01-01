@@ -2105,11 +2105,38 @@ void fileops_mkdir(Pane *p)
 }
 
 /* status bar text while a job runs */
+static ULONG percent(const ZJob *j)
+{
+    ULONG pct = 0;
+    if (j->op == OP_DELETE) {
+        if (j->total_files)
+            pct = j->files_done * 100 / j->total_files;
+    } else if (j->total_bytes >= 100)
+        pct = j->bytes_done / (j->total_bytes / 100);
+    else if (j->total_files)
+        pct = j->files_done * 100 / j->total_files;
+    return pct > 100 ? 100 : pct;
+}
+
+void fileops_info(char *buf, ULONG len)
+{
+    static const char *const ops[] = { "COPY", "MOVE", "DELETE", "EXTRACT", "COMPRESS", "SYNC", "UNDO" };
+    ZJob *j = zjob;
+    if (!j) {
+        xstrlcpy(buf, "NONE IDLE 0 0 0 0 0", len);
+        return;
+    }
+    snprintf(buf, len, "%s %s %lu %lu %lu %lu %lu %s", ops[j->op],
+             j->abort ? "STOPPING" : j->phase == PHASE_SCAN ? "SCANNING" : "WORKING",
+             (unsigned long)(j->phase == PHASE_SCAN ? 0 : percent(j)),
+             (unsigned long)j->files_done, (unsigned long)j->total_files,
+             (unsigned long)j->bytes_done, (unsigned long)j->total_bytes, j->current);
+}
+
 BOOL fileops_progress(char *buf, ULONG len)
 {
     ZJob *j = zjob;
     static const char *verbs[] = { "Copying", "Moving", "Deleting", "Extracting", "Compressing", "Syncing", "Undoing" };
-    ULONG pct = 0;
     if (!j)
         return FALSE;
     if (j->abort) {             /* (Zip hears of it only when it has listed all files) */
@@ -2121,16 +2148,8 @@ BOOL fileops_progress(char *buf, ULONG len)
         snprintf(buf, len, "Preparing... %u files found  (Esc cancels)", j->total_files);
         return TRUE;
     }
-    if (j->op == OP_DELETE) {
-        if (j->total_files)
-            pct = j->files_done * 100 / j->total_files;
-    } else if (j->total_bytes >= 100)
-        pct = j->bytes_done / (j->total_bytes / 100);
-    else if (j->total_files)
-        pct = j->files_done * 100 / j->total_files;
-    if (pct > 100) pct = 100;
     snprintf(buf, len, "%s %s  -  %u of %u  (%u%%)  (Esc cancels)",
-             verbs[j->op], j->current, j->files_done, j->total_files, pct);
+             verbs[j->op], j->current, j->files_done, j->total_files, percent(j));
     return TRUE;
 }
 

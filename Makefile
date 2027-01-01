@@ -27,14 +27,19 @@ endif
 TESTDIR := /Storage/FS-UAE/Zorro-Test/Work
 
 ZTOOLS := ZorroDisk ZorroHistory ZorroShot ZorroKeys
-ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu zweb)
+ZCMDS := $(addprefix C/,zopen zsel zdel zps zdu zweb zreport)
 
-all: Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip $(ZTOOLS) $(ZCMDS)
+all: Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip ZorroReport $(ZTOOLS) $(ZCMDS)
 
 # the z-commands: small Shell commands that work with Zorro
 C/%: src/zcmd/%.c src/zcmd/zcmd.h src/webpaths.h
 	@mkdir -p C
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LIBS)
+
+C/zreport: src/zorro.h
+# the same program next to Zorro, for its menus and for ZorroUpdate
+ZorroReport: C/zreport
+	cp C/zreport $@
 
 Zorro: $(OBJS) $(AOBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS) $(AOBJS) $(LDFLAGS) $(LIBS)
@@ -155,6 +160,6 @@ test: Zorro
 	cp Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools $(TESTDIR)/
 
 clean:
-	rm -rf build Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip $(ZTOOLS) C
+	rm -rf build Zorro Zorro.sftp Zorro.smb Zorro.text Zorro.tools ZorroMeter ZorroNet ZorroTheme ZorroUpdate ZorroClip ZorroReport $(ZTOOLS) C
 
 .PHONY: all test clean

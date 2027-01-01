@@ -34,7 +34,7 @@ Zorro has one window with a list or icon view, tabs, an optional second pane and
 **Control**
 - Familiar shortcuts, right-click menus and a searchable list of all commands (Ctrl+Shift+P)
 - Your own menu items for each file type
-- An ARexx port and Shell commands (`zopen`, `zsel`, `zdel`, `zps`, `zdu`, `zweb`)
+- An ARexx port and Shell commands (`zopen`, `zsel`, `zdel`, `zps`, `zdu`, `zweb`, `zreport`)
 
 ## Programs in the package
 
@@ -43,14 +43,15 @@ Zorro has one window with a list or icon view, tabs, an optional second pane and
 | **ZorroMeter** | Desktop widgets: clock, CPU, memory, disks, network, weather |
 | **ZorroNet** | Network settings for Roadshow, AmiTCP_NG and AmiNetXDuo; shows and tests other TCP/IP stacks |
 | **ZorroClip** | Copy and paste in the text fields of other programs (not MUI or the Shell) |
-| **ZorroDisk** | What takes up the room, floppy disks to ADF and back, duplicate files, checksums |
+| **ZorroDisk** | What takes up the room, floppy disks to ADF and back, new empty ADF files, duplicate files, checksums |
 | **ZorroHistory** | The last 50 texts of the clipboard |
 | **ZorroShot** | Screenshots as PNG or IFF ILBM |
 | **ZorroKeys** | Switches the keyboard language |
+| **ZorroReport** | Versions, processor, memory and screen of your Amiga, for a bug report |
 | **ZorroTheme** | Converts Linux icon themes |
 | **ZorroUpdate** | Installs new versions from GitHub, checked against a signed list |
 
-The full package also has [Tachyon](https://github.com/FreeMEM/tachyon), a web browser by FreeMEM, in [our version](https://github.com/DeltaSoft-Amiga/tachyon-zorro). It is a beta, and needs MUI, an FPU, a fast processor and some tens of MB of memory.
+The full package also has [Tachyon](https://github.com/FreeMEM/tachyon), a web browser by FreeMEM, in [our version](https://github.com/DeltaSoft-Amiga/tachyon-zorro). It is a beta, and needs MUI (also in the full package, and shareware), an FPU, a fast processor and some tens of MB of memory.
 
 ## Requirements
 
@@ -72,9 +73,9 @@ Some features need more. Zorro tells you when something is missing and where to 
 ## Installation
 
 1. Download a package from the [releases](https://github.com/DeltaSoft-Amiga/Zorro/releases/latest):
-   - `Zorro-<version>.lha` has everything, including Tachyon, AmiSSL, Zip and fonts for other alphabets.
-   - `Zorro-<version>-small.lha` leaves those four out.
-2. Unpack it on the Amiga, for example `LhA x Zorro-1.81.lha RAM:`
+   - `Zorro-<version>.lha` has everything, including Tachyon, MUI, AmiSSL, Zip and fonts for other alphabets.
+   - `Zorro-<version>-small.lha` leaves those five out.
+2. Unpack it on the Amiga, for example `LhA x Zorro-1.82.lha RAM:`
 3. Double-click **Install-Zorro**. It asks whether Zorro should start as the desktop, as a window, or not at all.
 
 On **CaffeineOS**, use **Install-on-CaffeineOS** instead. It puts Zorro in the place of Directory Opus Magellan, and you can switch back from the Programs menu.
@@ -132,4 +133,4 @@ Open an [issue](https://github.com/DeltaSoft-Amiga/Zorro/issues) with your Zorro
 
 Zorro's own source is under the [MIT licence](LICENSE).
 
-The code of others that it uses keeps its own licence: libssh2 (BSD), libsmb2 and the XAD header file (LGPL 2.1), zlib, XZ Embedded, bzip2, NanoSVG and stb_truetype. The icon themes, fonts, AmiSSL, Zip and Tachyon keep their own licences. The licence texts are in the package, in `Licences` and next to the themes.
+The code of others that it uses keeps its own licence: libssh2 (BSD), libsmb2 and the XAD header file (LGPL 2.1), zlib, XZ Embedded, bzip2, NanoSVG and stb_truetype. The icon themes, fonts, MUI, AmiSSL, Zip and Tachyon keep their own licences. The licence texts are in the package, in `Licences` and next to the themes.

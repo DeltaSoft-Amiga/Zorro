@@ -164,6 +164,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Copy, Paste in All Programs", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_CLIPKEYS },
     {  NM_ITEM, (STRPTR)"Manual...  Help",    0, 0, 0, (APTR)CMD_HELP },
     {  NM_ITEM, (STRPTR)"Requirements...",    0, 0, 0, (APTR)CMD_REQS },
+    {  NM_ITEM, (STRPTR)"System Report...",   0, 0, 0, (APTR)CMD_REPORT },
     {  NM_ITEM, (STRPTR)"Check for New Version...", 0, 0, 0, (APTR)CMD_NEWVERSION },
     {  NM_ITEM, (STRPTR)"About Zorro...",    0, 0, 0, (APTR)CMD_ABOUT },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
@@ -2108,6 +2109,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_HISTORY:    tool_run("ZorroHistory", NULL); break;
     case CMD_SCREENSHOT: tool_run("ZorroShot", NULL); break;
     case CMD_KEYBOARD:   tool_run("ZorroKeys", NULL); break;
+    case CMD_REPORT:     tool_run("ZorroReport", "SHOW"); break;
     case CMD_UNDO:       fileops_undo(); break;
     case CMD_BOOKMARK:   add_bookmark(p->virt ? "" : p->path); break;
     case CMD_RENAME:     fileops_rename(p); break;

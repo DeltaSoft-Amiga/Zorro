@@ -9,7 +9,7 @@ from Xlib import X, display
 from PIL import Image
 
 H = os.path.expanduser("~")
-FARM = H + "/Amiga/farm"
+FARM = os.environ.get("FARM_DIR", H + "/Amiga/farm")       # another one: what two people do there does not meet
 BASE = os.environ.get("FARM_BASE", H + "/FS-UAE/Zorro-Test")
 ZORRO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # the tree this file is in
 XVFB = H + "/Amiga/tools/xvfb/root/usr/bin/Xvfb"
@@ -62,7 +62,7 @@ class Dead(Exception):
 
 class Amiga:
     def __init__(self, name, no, **conf):
-        self.name, self.disp = name, ":%d" % (100 + no)
+        self.name, self.disp = name, ":%d" % (int(os.environ.get("FARM_DISPLAY", 100)) + no)
         self.dir = os.path.join(FARM, name)
         self.work, self.sys = self.dir + "/Work", self.dir + "/SYS"
         self.conf = dict(CONF, **conf)

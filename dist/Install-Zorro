@@ -1,4 +1,4 @@
-; $VER: Install-Zorro 1.81 (30.12.2026)
+; $VER: Install-Zorro 1.82 (1.1.2027)
 ; Installer script for Zorro, a file manager for AmigaOS 3.2+
 
 (set @app-name "Zorro")
@@ -6,7 +6,7 @@
 (if (< (/ (getversion "intuition.library" (resident)) 65536) 47)
     (abort "Zorro needs AmigaOS 3.2 or newer.\n\nOn CaffeineOS, use Install-on-CaffeineOS."))
 
-(welcome "Welcome to the installation of Zorro 1.81, a modern file manager and desktop for AmigaOS 3.2.")
+(welcome "Welcome to the installation of Zorro 1.82, a modern file manager and desktop for AmigaOS 3.2.")
 
 (set #dest
     (askdir
@@ -155,6 +155,14 @@
     (dest #dest)
     (infos))
 
+; Project > System Report...; C/zreport is the same program
+(copyfiles
+    (prompt "Copying ZorroReport")
+    (help @copyfiles-help)
+    (source "ZorroReport")
+    (dest #dest)
+    (infos))
+
 (set #meter
     (askbool
         (prompt "Start ZorroMeter with Workbench?\n\n(clock, processor, memory, disks, network,\nweather and more at the edge of the screen)")
@@ -217,8 +225,8 @@
 
 (set #cmds
     (askbool
-        (prompt "Install the Shell commands in C:?\n\nzopen  open a folder in Zorro, or a file\nzsel   the files selected in Zorro\nzdel   delete into the Trashcan\nzps    all tasks and processes\nzdu    how much room drawers take\nzweb   open a web page in the browser (Tachyon)")
-        (help "Small commands for any Shell or script: copy `zsel` RAM: copies what is selected in Zorro; zopen SYS:Devs shows a drawer in Zorro; zdel old#? moves files into the Trashcan, so they can come back. Each one shows its template with ?. Their manual is the \"Shell commands\" page of Zorro.guide.\n\nTo remove them, delete C:zopen, C:zsel, C:zdel, C:zps, C:zdu and C:zweb.")
+        (prompt "Install the Shell commands in C:?\n\nzopen  open a folder in Zorro, or a file\nzsel   the files selected in Zorro\nzdel   delete into the Trashcan\nzps    all tasks and processes\nzdu    how much room drawers take\nzweb   open a web page in the browser (Tachyon)\nzreport  versions, processor, memory: for a report of a fault")
+        (help "Small commands for any Shell or script: copy `zsel` RAM: copies what is selected in Zorro; zopen SYS:Devs shows a drawer in Zorro; zdel old#? moves files into the Trashcan, so they can come back. Each one shows its template with ?. Their manual is the \"Shell commands\" page of Zorro.guide.\n\nTo remove them, delete C:zopen, C:zsel, C:zdel, C:zps, C:zdu, C:zweb and C:zreport.")
         (choices "Yes" "No")
         (default 0)))
 (if (= #cmds 1)
@@ -278,13 +286,33 @@
 (if (exists "Work:Internet/Tachyon/Tachyon" (noreq)) (set #webdir "Work:Internet"))
 (if (exists "SYS:Tachyon/Tachyon" (noreq)) (set #webdir "SYS:"))
 (if (exists "SYS:Internet/Tachyon/Tachyon" (noreq)) (set #webdir "SYS:Internet"))
+; the one that is there, and which is newer: C/zreport reads them (see its source)
+(set #webhave "")
+(set #webask "Install the web browser Tachyon too?\n\nZorro opens web pages and HTML files with it.\nIt takes about 10 MB and needs MUI, which\nis offered next if you do not have it.")
+(set #webdef 1)
+(set #webold (tackon (tackon #webdir "Tachyon") "Tachyon"))
+(if (and (exists "Extras/Tachyon/Tachyon" (noreq)) (= 1 (exists #webold (noreq))))
+    (
+        (makedir "ENV:Zorro" (safe))
+        (run (cat "C/zreport >ENV:Zorro/Inst1 VERSION \"" #webold "\""))
+        (run "C/zreport >ENV:Zorro/Inst2 VERSION \"Extras/Tachyon/Tachyon\"")
+        (set #webhave (getenv "Zorro/Inst1"))
+        (set #webnew (getenv "Zorro/Inst2"))
+        (if (= 5 (run (cat "C/zreport OLDER \"" #webold "\" THAN \"Extras/Tachyon/Tachyon\"")))
+            (set #webask (cat "Bring the web browser Tachyon up to date?\n\nYou have: " #webhave "\nIn this package: " #webnew "\n\nYour settings stay."))
+            (
+                (set #webask (cat "Install the web browser Tachyon again?\n\nYou have: " #webhave "\nIn this package: " #webnew "\n\nYours is the same or newer: there is no need to."))
+                (set #webdef 0)
+            ))
+        (run "Delete >NIL: ENV:Zorro/Inst1 ENV:Zorro/Inst2 QUIET")
+    ))
 (if (and (exists "Extras/Tachyon/Tachyon" (noreq)) (<> (database "fpu") "NOFPU"))
     (set #web
         (askbool
-            (prompt "Install the web browser Tachyon too?\n\nZorro opens web pages and HTML files with it.\nIt takes about 10 MB and needs MUI, which\nis offered next if you do not have it.")
+            (prompt #webask)
             (help "Tachyon is a web browser by FreeMEM (MIT licence, see its drawer Licencias), here in the version of Zorro's makers: github.com/DeltaSoft-Amiga/tachyon-zorro. It is still a beta. It wants a fast processor with an FPU (PiStorm, 68060, UAE with JIT), some tens of MB of Fast memory and a graphics card.\n\nMUI 5 is in this package too. For https, nearly every site, it needs AmiSSL 5, and a TCP/IP stack as everything on the net.\n\nWithout it everything else in Zorro works.")
             (choices "Yes" "No")
-            (default 1))))
+            (default #webdef))))
 (if (= #web 1)
     (
         (set #webdir
@@ -342,13 +370,23 @@
             (set #notes (cat #notes "\n- MUI (muidev.de): Tachyon")))
     ))
 
-; AmiSSL: missing, or older than 5
+; AmiSSL: missing, or older than the one here
 (set #sslver 0)
+(set #sslhave 0)
+(set #sslnew 0)
 (if (exists "LIBS:amisslmaster.library" (noreq))
-    (set #sslver (/ (getversion "LIBS:amisslmaster.library") 65536)))
-(if (and (< #sslver 5) (exists "Extras/AmiSSL/Install-AmiSSL" (noreq)))
+    (set #sslhave (getversion "LIBS:amisslmaster.library")))
+(set #sslver (/ #sslhave 65536))
+(if (exists "Extras/AmiSSL/Libs/AmigaOS3/amisslmaster.library" (noreq))
+    (set #sslnew (getversion "Extras/AmiSSL/Libs/AmigaOS3/amisslmaster.library")))
+(set #sslask "Install AmiSSL 5 too?\n\nZorro needs it for SFTP (secure file\ntransfer), Tachyon for https.\nIt takes about 7 MB.")
+(if (> #sslhave 0)
+    (set #sslask (cat "Bring AmiSSL up to date?\n\nYou have: " #sslver "." (- #sslhave (* #sslver 65536))
+                      "\nIn this package: " (/ #sslnew 65536) "." (- #sslnew (* (/ #sslnew 65536) 65536))
+                      "\n\nZorro uses it for SFTP, Tachyon for https.")))
+(if (and (or (< #sslver 5) (< #sslhave #sslnew)) (exists "Extras/AmiSSL/Install-AmiSSL" (noreq)))
     (if (askbool
-            (prompt "Install AmiSSL 5 too?\n\nZorro needs it for SFTP (secure file\ntransfer), Tachyon for https.\nIt takes about 7 MB.")
+            (prompt #sslask)
             (help "AmiSSL is the encryption library of the Amiga, by the AmiSSL Open Source Team (Apache License 2.0, see Licences/AmiSSL.txt). Its own installer opens now and asks a few questions of its own; when it ends, this one goes on. AmiSSL works after the next restart.\n\nWithout it everything but SFTP (and https in Tachyon) works. You can also install it later: open Extras/AmiSSL and start Install-AmiSSL.")
             (choices "Yes" "No")
             (default 1))
