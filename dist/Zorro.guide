@@ -64,7 +64,7 @@ Optional (a plain AmigaOS 3.2 has only DAControl of these):
   - C:Zip : make .zip archives      in the package (Extras)
   - Tachyon : web pages, see @{"Web browser" link Web}      in the package (Extras)
 
-The installer asks about the missing ones. AmiSSL, Zip and Tachyon come with Zorro, in the drawer Extras, with their licences in Licences (the package with -small in its name is without them). XAD and LhA may not be passed on with Zorro: fetch them from Aminet and the installer copies them from where you show it, or tells you later what is still missing. Project > Requirements in Zorro lists what is there, and when a feature needs something that is missing, Zorro names it, says what it is for and where to get it.
+The installer asks about the missing ones. AmiSSL, Zip, MUI and Tachyon come with Zorro, in the drawer Extras, with their licences in Licences (the package with -small in its name is without them). XAD and LhA may not be passed on with Zorro: fetch them from Aminet and the installer copies them from where you show it, or tells you later what is still missing. Project > Requirements in Zorro lists what is there, and when a feature needs something that is missing, Zorro names it, says what it is for and where to get it.
 @endnode
 
 @node Install "Installation"
@@ -573,7 +573,8 @@ Tachyon is a program of its own, by FreeMEM (github.com/FreeMEM/tachyon). The on
 It needs:
   - a fast processor with an FPU: PiStorm, 68060, UAE with JIT
   - some tens of MB of Fast memory, and best a graphics card
-  - MUI 3.8 or 5 (muidev.de); it is not in the package
+  - MUI 3.8 or 5; MUI 5 is in the package (Extras/MUI), and the installer
+    asks if you want it
   - a TCP/IP stack, and AmiSSL 5 for https
 
 The installer asks if you want it. Later, or on CaffeineOS: tick it in @{"ZorroUpdate" link ZorroUpdate}, which also keeps it up to date (without the Internet: copy the drawer Extras/Tachyon to SYS:Internet, and C/zweb to C:). For another browser, put its full path in ENVARC:Zorro/Browser. The program before an update stays next to it as Tachyon.old.

@@ -60,6 +60,17 @@ rm -rf $X && mkdir -p $X/ssl $X/zip $P/Extras/Zip
 (cd $X/ssl && lha xqf $E/AmiSSL-v5-OS3.lha)
 (cd $X/zip && lha xqf $E/ZIP232.lha)
 cp -r $X/ssl/AmiSSL $P/Extras/AmiSSL
+# MUI, which Tachyon needs: its licence wants the whole archive, unchanged, with all its documentation and examples
+# (https://github.com/amiga-mui/muidev/releases/tag/MUI-5.0-20210831)
+echo "8a869a037db465828dbe42fa7854114121280ed2691afa61fe53a25bf427a847  $E/MUI-5.0-20210831-os3.lha" | sha256sum -c --quiet
+mkdir -p $X/mui && (cd $X/mui && lha xqf $E/MUI-5.0-20210831-os3.lha)
+cp -r $X/mui $P/Extras/MUI
+{ echo "Extras/MUI is MUI 5.0-20210831, the Magic User Interface, complete and unchanged"
+  echo "(https://github.com/amiga-mui/muidev). It is shareware, and not a part of Zorro."
+  echo "(c) Copyright 1992-2006, Stefan Stuntz"
+  echo "(c) Copyright 2006-2020, Thore Boeckelmann & Jens Maus"
+  echo "Its licence, from MUI/Docs/English/MUI.guide:"; echo
+  sed -n '/^@Node "POL_DISCLAIMER"/,/^@EndNode/p; /^@Node "POL_LICENSE"/,/^@EndNode/p' $X/mui/MUI/Docs/English/MUI.guide | grep -v '^@'; } > $P/Licences/MUI.txt
 # Tachyon, the web browser: the drawer that tools/paquete_zorro.sh of our fork makes (Tachyon and Tachyon.info), kept
 # in EXTRAS_SRC/tachyon
 [ -f $E/tachyon/Tachyon/Tachyon ] || { echo "no $E/tachyon/Tachyon (tools/paquete_zorro.sh of tachyon-zorro)" >&2; exit 1; }
@@ -69,7 +80,7 @@ cp -r $E/tachyon/Tachyon $E/tachyon/Tachyon.info $P/Extras/
   echo "https://github.com/DeltaSoft-Amiga/tachyon-zorro has the source. It is not a"
   echo "part of Zorro. The licences of what is inside it are in its drawer Licencias."
   echo "Its licence:"; echo; cat $E/tachyon/Tachyon/Licencias/Tachyon; } > $P/Licences/Tachyon.txt
-cp dist/Start-AmiSSL $P/Extras/
+cp dist/Start-AmiSSL dist/Start-MUI $P/Extras/
 cp $X/zip/ZIP232/Zip $X/zip/ZIP232/DOCS/MANUAL $P/Extras/Zip/
 cp $X/zip/ZIP232/DOCS/LICENSE $P/Extras/Zip/LICENSE
 { echo "Extras/Zip is Zip 2.32 by Info-ZIP, unchanged (Aminet util/arc/ZIP232.lha)."
@@ -113,7 +124,7 @@ IFS='|'
 AMIRUN_TIMEOUT=900 $AMIRUN $cmds 'Delete >NIL: Work:pkg/#?.ztb' 'CD Work:pkg' \
     "Delete >NIL: Work:Zorro-$V.lha Work:Zorro-$V-small.lha" \
     "C:LhA -r -a -q a Work:Zorro-$V.lha Zorro-$V" "C:LhA -q t Work:Zorro-$V.lha" \
-    "Delete >NIL: Zorro-$V/Extras ALL" "Delete >NIL: Zorro-$V/Licences/AmiSSL.txt Zorro-$V/Licences/Zip.txt Zorro-$V/Licences/Tachyon.txt Zorro-$V/Licences/Fonts.txt" \
+    "Delete >NIL: Zorro-$V/Extras ALL" "Delete >NIL: Zorro-$V/Licences/AmiSSL.txt Zorro-$V/Licences/Zip.txt Zorro-$V/Licences/MUI.txt Zorro-$V/Licences/Tachyon.txt Zorro-$V/Licences/Fonts.txt" \
     "C:LhA -r -a -q a Work:Zorro-$V-small.lha Zorro-$V" "C:LhA -q t Work:Zorro-$V-small.lha"
 unset IFS
 # every icon of the themes must be there: 27 of each size

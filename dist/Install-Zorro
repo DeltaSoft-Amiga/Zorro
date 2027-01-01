@@ -281,8 +281,8 @@
 (if (and (exists "Extras/Tachyon/Tachyon" (noreq)) (<> (database "fpu") "NOFPU"))
     (set #web
         (askbool
-            (prompt "Install the web browser Tachyon too?\n\nZorro opens web pages and HTML files with it.\nIt takes about 10 MB and needs MUI.")
-            (help "Tachyon is a web browser by FreeMEM (MIT licence, see its drawer Licencias), here in the version of Zorro's makers: github.com/DeltaSoft-Amiga/tachyon-zorro. It is still a beta. It wants a fast processor with an FPU (PiStorm, 68060, UAE with JIT), some tens of MB of Fast memory and a graphics card.\n\nMUI is not in this package: get it from muidev.de. For https, nearly every site, it needs AmiSSL 5, and a TCP/IP stack as everything on the net.\n\nWithout it everything else in Zorro works.")
+            (prompt "Install the web browser Tachyon too?\n\nZorro opens web pages and HTML files with it.\nIt takes about 10 MB and needs MUI, which\nis offered next if you do not have it.")
+            (help "Tachyon is a web browser by FreeMEM (MIT licence, see its drawer Licencias), here in the version of Zorro's makers: github.com/DeltaSoft-Amiga/tachyon-zorro. It is still a beta. It wants a fast processor with an FPU (PiStorm, 68060, UAE with JIT), some tens of MB of Fast memory and a graphics card.\n\nMUI 5 is in this package too. For https, nearly every site, it needs AmiSSL 5, and a TCP/IP stack as everything on the net.\n\nWithout it everything else in Zorro works.")
             (choices "Yes" "No")
             (default 1))))
 (if (= #web 1)
@@ -322,7 +322,22 @@
                 (dest "ENVARC:Zorro/Browser")
                 (append (tackon #webdrawer "Tachyon"))))
         (copyfiles (source "ENVARC:Zorro/Browser") (dest "ENV:Zorro"))
-        (if (not (exists "LIBS:muimaster.library" (noreq)))
+        ; MUI, without which Tachyon does not open. Its own installer makes the
+        ; assign MUI: at its end; LIBS: has it after the next restart
+        (if (and (not (exists "LIBS:muimaster.library" (noreq)))
+                 (not (exists "MUI:Libs/muimaster.library" (noreq)))
+                 (exists "Extras/MUI/MUI/Install-MUI" (noreq)))
+            (if (askbool
+                    (prompt "Install MUI 5 too?\n\nTachyon does not open without it.\nIt takes about 10 MB.")
+                    (help "MUI, the Magic User Interface, draws the windows of Tachyon and of many other programs. It is shareware by Stefan Stuntz, Thore Boeckelmann and Jens Maus (see Licences/MUI.txt): it works without registration, which only some of its own settings need. It is here complete and unchanged.\n\nIts own installer opens now and asks a few questions of its own, first where to put it; when it ends, this one goes on. MUI works after the next restart.\n\nYou can also install it later: open Extras/MUI/MUI and start Install-MUI.")
+                    (choices "Yes" "No")
+                    (default 1))
+                (
+                    (working "The installer of MUI is open.\nThis one goes on when it ends.")
+                    (execute "Extras/Start-MUI")
+                )))
+        (if (not (or (exists "LIBS:muimaster.library" (noreq))
+                     (exists "MUI:Libs/muimaster.library" (noreq))))
             (set #notes (cat #notes "\n- MUI (muidev.de): Tachyon")))
     ))
 
