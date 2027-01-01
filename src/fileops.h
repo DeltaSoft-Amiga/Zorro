@@ -31,6 +31,9 @@ typedef struct ZJob {
     volatile BOOL broken;        /* the connection to the server was lost: trying to get a new one */
     int     tries;               /* ... so many times, */
     ULONG   again;               /* ... and so many were made */
+    ULONG   moved;               /* when something got through last (as due) */
+    char    silent[128];         /* stopped while this server did not answer */
+    BOOL    hangs;               /* this server hangs up instead of saying no */
     ULONG   best, bestf;         /* the bytes and files that were done when one broke last */
     ULONG   due;                 /* speed limit: when the next block may come (net_pace) */
     BOOL    kept;                /* OP_MOVE: some originals stay because of that */

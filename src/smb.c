@@ -70,9 +70,35 @@ int zsmb_fcntl(int fd, int cmd, ...)
     return 0;
 }
 
+/* Waits like WaitSelect(). Stopped by the user (fileops_abort() sends Ctrl+E): what
+ * is under way gets two seconds more, then it counts as a broken connection */
 int zsmb_select(int n, fd_set *r, fd_set *w, fd_set *e, struct timeval *tv)
 {
-    return WaitSelect(n, r, w, e, tv, NULL);
+    fd_set r0, w0, e0;
+    struct timeval two = { 2, 0 };
+    ULONG sig = SIGBREAKF_CTRL_E;
+    int rc;
+    if (r) r0 = *r;
+    if (w) w0 = *w;
+    if (e) e0 = *e;
+    if (net_stopping()) {
+        sig &= ~SIGBREAKF_CTRL_E;
+        if (!tv || tv->tv_sec >= 2)
+            tv = &two;
+    }
+    rc = WaitSelect(n, r, w, e, (APTR)tv, &sig);
+    if (rc <= 0 && (sig & SIGBREAKF_CTRL_E)) {
+        if (r) *r = r0;
+        if (w) *w = w0;
+        if (e) *e = e0;
+        sig = 0;
+        rc = WaitSelect(n, r, w, e, (APTR)&two, &sig);
+    }
+    if (rc <= 0 && net_stopping()) {
+        errno = ECONNABORTED;
+        return -1;
+    }
+    return rc;
 }
 
 /* libnix has no random(): libsmb2 uses it for client challenges and
@@ -104,7 +130,7 @@ static void set_err(ZSmb *z, const char *what)
     snprintf(z->err, sizeof(z->err), "%s%s%s", what, e && *e ? ": " : "", e ? e : "");
     /* the socket went away: everything after this fails too */
     if (e && (strstr(e, "socket") || strstr(e, "Socket") || strstr(e, "timed out") ||
-              strstr(e, "Timeout") || strstr(e, "closed") || strstr(e, "SHUTDOWN") ||
+              strstr(e, "Timeout") || strstr(e, "CIRCUIT_CLOSED") || strstr(e, "SHUTDOWN") ||
               strstr(e, "smb2_service") || strstr(e, "Poll failed") || strstr(e, "IO_TIMEOUT")))
         z->lost = TRUE;
 }
@@ -396,7 +422,8 @@ LONG smb_get(ZSmb *z, const char *path, BPTR out, ULONG from, LONG *utc, volatil
         set_err(z, "Download failed");
         err = ERROR_READ_PROTECTED;
     }
-    smb2_close(z->ctx, fh);
+    if (!z->lost)                       /* (else another half minute; drop() frees it) */
+        smb2_close(z->ctx, fh);
     FreeVec(buf);
     return *abort ? ERROR_BREAK : err;
 }
@@ -444,7 +471,7 @@ LONG smb_put(ZSmb *z, const char *path, BPTR in, LONG utc, volatile BOOL *abort,
         err = IoErr();
     if (utc > 0 && !err && !*abort)     /* a server may refuse: no error */
         smb2_set_write_time(z->ctx, fh, (time_t)((ULONG)utc + EPOCH_DIFF));
-    if (smb2_close(z->ctx, fh) < 0 && !err && !*abort) {
+    if (!z->lost && smb2_close(z->ctx, fh) < 0 && !err && !*abort) {
         set_err(z, "Upload failed");
         err = ERROR_WRITE_PROTECTED;
     }

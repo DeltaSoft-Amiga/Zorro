@@ -144,10 +144,34 @@ long zs_send(int s, const void *buf, long len, int flags)
     return r;
 }
 
+/* Waits like WaitSelect(). Stopped by the user (fileops_abort() sends Ctrl+E): what
+ * is under way gets two seconds more, then it counts as a broken connection */
 int zs_select(int n, fd_set *r, fd_set *w, fd_set *e, struct timeval *tv)
 {
-    ULONG sig = SIGBREAKF_CTRL_C;
-    int rc = WaitSelect(n, r, w, e, (APTR)tv, &sig);
+    fd_set r0, w0, e0;
+    struct timeval two = { 2, 0 };
+    ULONG sig = SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_E;
+    int rc;
+    if (r) r0 = *r;
+    if (w) w0 = *w;
+    if (e) e0 = *e;
+    if (net_stopping()) {
+        sig &= ~SIGBREAKF_CTRL_E;
+        if (!tv || tv->tv_sec >= 2)
+            tv = &two;
+    }
+    rc = WaitSelect(n, r, w, e, (APTR)tv, &sig);
+    if (rc <= 0 && (sig & SIGBREAKF_CTRL_E)) {
+        if (r) *r = r0;
+        if (w) *w = w0;
+        if (e) *e = e0;
+        sig = 0;
+        rc = WaitSelect(n, r, w, e, (APTR)&two, &sig);
+    }
+    if (rc <= 0 && net_stopping()) {
+        errno = ECONNABORTED;
+        return -1;
+    }
     if (rc < 0)
         errno = Errno();
     return rc;

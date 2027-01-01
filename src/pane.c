@@ -684,9 +684,16 @@ static void apply_listing(Pane *p, ZListing *nl)
 
 static BOOL pane_go_local(Pane *p, const char *path, BOOL addhist);
 
+static BOOL quietly;                    /* nobody asked for this: no window about it */
+
 static void fail(const char *what, const char *path, const char *why)
 {
     char msg[ZPATH_MAX + 160];
+    if (quietly) {
+        snprintf(msg, sizeof(msg), "%s %s: %s", what, path, why);
+        gui_flash(msg);
+        return;
+    }
     snprintf(msg, sizeof(msg), "%s \"%s\":\n%s", what, path, why);
     gui_message("Zorro", msg);
 }
@@ -744,7 +751,7 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
     for (tries = 0; tries < 3; tries++) {
         if (!f) {
             if (!(f = rem_open(&u, err, sizeof(err)))) {
-                if (!strncmp(err, "Login failed", 12) && tries < 2) {
+                if (!quietly && !strncmp(err, "Login failed", 12) && tries < 2) {
                     gui_busy(FALSE);
                     if (!login_ask(&u, &keep))
                         return FALSE;
@@ -754,9 +761,9 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
                 }
                 gui_busy(FALSE);
                 /* missing software: say what is needed, not a bare error */
-                if (!deps_have(DEP_TCPIP))
+                if (!quietly && !deps_have(DEP_TCPIP))
                     deps_missing(DEP_TCPIP);
-                else if (!Stricmp((STRPTR)u.scheme, (STRPTR)"sftp") && !deps_have(DEP_AMISSL))
+                else if (!quietly && !Stricmp((STRPTR)u.scheme, (STRPTR)"sftp") && !deps_have(DEP_AMISSL))
                     deps_missing(DEP_AMISSL);
                 else
                     fail("Cannot connect to", u.host, err);
@@ -1088,6 +1095,8 @@ static void keep_thumbs(ZListing *old, ZListing *nl)
     FreeVec(v);
 }
 
+BOOL zreload;                           /* the user wants it: says what goes wrong in a window */
+
 void pane_refresh(Pane *p, BOOL keepsel)
 {
     ZListing nl;
@@ -1107,8 +1116,17 @@ void pane_refresh(Pane *p, BOOL keepsel)
         return;
     }
     listing_init(&nl);
-    if (reread(p, &nl) && nl.count == 0) {
+    if ((p->rem && p->rem->lost) || (reread(p, &nl) && nl.count == 0)) {
         listing_free(&nl);
+        if (p->rem ? p->rem->lost : url_is_remote(p->path)) {
+            /* only the connection is gone: a new one, and the same folder */
+            char here[ZPATH_MAX];
+            xstrlcpy(here, p->path, sizeof(here));
+            quietly = !zreload;
+            pane_go(p, here, FALSE);
+            quietly = FALSE;
+            return;
+        }
         /* the directory is gone: go to the parent */
         {
             char up[ZPATH_MAX];

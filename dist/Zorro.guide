@@ -319,7 +319,7 @@ Go/Saved Passwords... shows for which servers something is saved, and forgets on
 
 The names and passwords are in ENVARC:Zorro/Logins, encrypted (ChaCha20-Poly1305) with a key that Zorro makes at random the first time, so it is different on every Amiga. The key is S:Zorro.key. A copy of ENVARC: alone is of no use to anybody, but who has both files, or sits at this Amiga, can open the servers: do not give S:Zorro.key away, and do not save passwords on an Amiga that others use. Without the key file the saved passwords are lost, and Zorro asks again.
 
-When the connection breaks while files are copied or deleted, Zorro makes a new one by itself, six times within about a minute, and then asks. A big file that is fetched goes on where it stopped, if it is still the same one on the server; one that is sent starts again. The speed can be limited, see @{"File operations" link Operations}.
+When the connection breaks while files are copied or deleted, Zorro makes a new one by itself, tries so for about a minute, and then asks. A big file that is fetched goes on where it stopped, if it is still the same one on the server; one that is sent starts again. The speed can be limited, see @{"File operations" link Operations}.
 
 SFTP checks the identity of the server: the first time, Zorro shows the key's SHA256 fingerprint and remembers it in ENVARC:Zorro/known_hosts when you trust it. If the key of a known server changes, Zorro refuses to connect.
 
@@ -777,6 +777,7 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
   - FTP: with a connection that broke while a folder was deleted, what a
     link in it leads to was not safe
   - stopping is quick also when the server does not answer
+  - when the connection to a server broke, Reload went to the folder above
   - ARexx: JOB WAITING, PAUSE, CONTINUE, CANCEL, LIMIT; OPERATIONS
   - fixed: quitting stopped a copy without asking
 

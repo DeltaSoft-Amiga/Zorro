@@ -452,6 +452,7 @@ void   pane_init(Pane *p, int id);
 void   pane_free(Pane *p);
 BOOL   pane_go(Pane *p, const char *path, BOOL addhist);
 BOOL   pane_preload(Pane *p, const char *path);
+extern BOOL zreload;
 void   pane_refresh(Pane *p, BOOL keepsel);
 void   pane_back(Pane *p);
 void   pane_forward(Pane *p);

@@ -80,6 +80,7 @@ LONG  rem_put(ZRemote *r, const char *path, BPTR in, LONG date, volatile BOOL *a
 /* file jobs: called with every block that went over the network. It waits as long
  * as the speed limit wants, and while the jobs are paused (fileops.c) */
 void  net_pace(ULONG bytes);
+BOOL  net_stopping(void);             /* this task is the file job, and the user stopped it */
 ULONG net_chunk(ULONG most);        /* a good size for the blocks, no more than most */
 LONG  net_local_secs(LONG utc);     /* seconds since 1978, UTC -> local time */
 LONG  net_utc_secs(LONG local);     /* and back */

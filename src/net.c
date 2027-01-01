@@ -302,13 +302,14 @@ static ULONG resolve(const char *host)
     return INADDR_NONE;
 }
 
+/* -1: the connection broke; -2: nothing moves any more */
 static LONG send_all(LONG s, const void *buf, LONG len)
 {
     const char *p = buf;
     while (len > 0) {
         LONG n;
         if (!wait_sock(s, TRUE, NET_TIMEOUT))
-            return -1;
+            return -2;
         if ((n = send(s, (APTR)p, len, 0)) <= 0)
             return -1;
         p += n;
@@ -834,6 +835,7 @@ static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL 
                      volatile BOOL *abort, volatile ULONG *bytes)
 {
     LONG ds, n = 0, err = 0;            /* n: stopped before the first block */
+    BOOL still = FALSE;                 /* the server is silent: no use to wait for its reply too */
     char *buf;
     int c;
 
@@ -856,7 +858,8 @@ static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL 
     }
     if (upload) {
         while (!*abort && (n = Read(fh, buf, net_chunk(32768))) > 0) {
-            if (send_all(ds, buf, n) < 0) { err = ERROR_WRITE_PROTECTED; break; }
+            LONG r = send_all(ds, buf, n);
+            if (r < 0) { err = ERROR_WRITE_PROTECTED; still = r == -2; break; }
             *bytes += n;
             net_pace(n);
         }
@@ -864,7 +867,7 @@ static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL 
     } else {
         for (;;) {
             if (*abort) break;
-            if (!wait_sock(ds, FALSE, NET_TIMEOUT)) { err = ERROR_NOT_A_DOS_DISK; break; }
+            if (!wait_sock(ds, FALSE, NET_TIMEOUT)) { err = ERROR_NOT_A_DOS_DISK; still = TRUE; break; }
             if ((n = recv(ds, buf, net_chunk(32768), 0)) <= 0) {
                 if (n < 0) err = ERROR_NOT_A_DOS_DISK;
                 break;
@@ -880,6 +883,11 @@ static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL 
         ftp_cmd(f, "ABOR");
         f->code = 0;                    /* one or two replies more: not to be used again */
         return ERROR_BREAK;
+    }
+    if (still) {
+        strcpy(f->reply, "Connection lost");
+        f->code = 0;
+        return err;
     }
     if (get_reply(f) != 226 && f->code != 250 && !err)
         err = ERROR_WRITE_PROTECTED;

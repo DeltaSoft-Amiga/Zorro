@@ -276,16 +276,6 @@ static BOOL report(ZJob *j, LONG err, const char *what, const char *path)
     return report_text(j, what, path, f);
 }
 
-/* between two steps of the work: here it stands still while it is paused */
-static void breathe(ZJob *j)
-{
-    while (zhold && !j->abort) {
-        j->still = TRUE;
-        Delay(5);
-    }
-    j->still = FALSE;
-}
-
 /* 1/50 s, 64 parts of each, since the first time it was asked */
 static ULONG pace_now(void)
 {
@@ -295,6 +285,17 @@ static ULONG pace_now(void)
     if (day < 0)
         day = ds.ds_Days;
     return (((ds.ds_Days - day) * 1440 + ds.ds_Minute) * 3000 + ds.ds_Tick) << 6;
+}
+
+/* between two steps of the work: here it stands still while it is paused */
+static void breathe(ZJob *j)
+{
+    while (zhold && !j->abort) {
+        j->still = TRUE;
+        Delay(5);
+    }
+    j->still = FALSE;
+    j->moved = pace_now();
 }
 
 /* n bytes more went over the network, for this task: wait until they may have,
@@ -317,6 +318,11 @@ void net_pace(ULONG n)
         ULONG t = (j->due - now) >> 6;
         Delay(t > 10 ? 10 : t);
     }
+}
+
+BOOL net_stopping(void)
+{
+    return zjob && zjob->task == FindTask(NULL) && zjob->abort;
 }
 
 ULONG net_chunk(ULONG most)
@@ -475,11 +481,11 @@ static ZRemote *job_ftp(ZJob *j, const char *url, char *rpath, ULONG rlen)
 #define remote_down(path, name) down(path, name, ZPATH_MAX)
 
 /* After something failed on server f. TRUE: the connection had broken, and there
- * is a new one: do it again. It is tried six times in about a minute, then the
+ * is a new one: do it again. It is tried seven times in about a minute, then the
  * user is asked; from the start again when something got through in between. */
 static BOOL again(ZJob *j, ZRemote *f)
 {
-    static const UBYTE waits[] = { 1, 2, 5, 10, 20, 30 };
+    static const UBYTE waits[] = { 0, 1, 2, 5, 10, 20, 30 };
     char err[160];
     if (!f->lost)
         return FALSE;
@@ -516,9 +522,22 @@ static BOOL again(ZJob *j, ZRemote *f)
 /* something asked of server f (by job j), again if the connection breaks */
 #define NET(ok) ({ BOOL ok_; while (!(ok_ = (ok)) && again(j, f)) ; ok_; })
 
+/* The same for a question whether something is there. Some servers hang up when
+ * it is not (the one of impacket): three times in a row means no, and when a
+ * server did that once, two times */
+static BOOL hangs_up(ZJob *j, ZRemote *f, int *n)
+{
+    if (!again(j, f))
+        return TRUE;
+    if (++*n < (j->hangs ? 2 : 3))
+        return FALSE;
+    return j->hangs = TRUE;
+}
+#define ASK(ok) ({ BOOL ok_; int n_ = 0; while (!(ok_ = (ok)) && !hangs_up(j, f, &n_)) ; ok_; })
+
 static BOOL is_dir(ZJob *j, ZRemote *f, const char *path)
 {
-    return NET(rem_isdir(f, path));
+    return ASK(rem_isdir(f, path));
 }
 
 /* is e certainly a folder (1), certainly a file (0), or a link (-1)? */
@@ -540,7 +559,7 @@ static void scan_remote(ZJob *j, ZRemote *f, char *rpath, int dir, int depth)
     j->total_files++;
     if (!dir) {
         ULONG sz;
-        if (NET(rem_size(f, rpath, &sz)))
+        if (ASK(rem_size(f, rpath, &sz)))
             j->total_bytes += sz;
         return;
     }
@@ -625,10 +644,25 @@ static BOOL download(ZJob *j, ZRemote *f, char *rpath, char *dst, int dir, ULONG
     {
         ULONG base = j->bytes_done, from = 0;
         char was[80], is[80];
-        BOOL known = size >= GO_ON && NET(rem_stamp(f, rpath, was, sizeof(was)));
+        BOOL known = size >= GO_ON && ASK(rem_stamp(f, rpath, was, sizeof(was)));
+        if (known)
+            size = strtoul(was, NULL, 10);
         for (;;) {
             BOOL cut;
             err = rem_get(f, rpath, fh, from, &date, &j->abort, &j->bytes_done);
+            /* An end that came too early, which the server calls a good one: what
+             * was under way was lost (unless the file is shorter now) */
+            if (!err && !j->abort && size != NO_SIZE) {
+                ULONG now;
+                ULONG conn = j->again;
+                LONG n = Seek(fh, 0, OFFSET_CURRENT);
+                /* (no answer, because that connection broke too: not good either) */
+                if (n >= 0 && (ULONG)n < size && (ASK(rem_size(f, rpath, &now)) ? (ULONG)n < now : j->abort || j->again != conn)) {
+                    err = ERROR_WRITE_PROTECTED;
+                    xstrlcpy(f->error, "The file ended early", sizeof(f->error));
+                    f->lost = TRUE;
+                }
+            }
             if (!err || j->abort)
                 break;
             cut = f->lost && err != ERROR_DISK_FULL;
@@ -637,7 +671,7 @@ static BOOL download(ZJob *j, ZRemote *f, char *rpath, char *dst, int dir, ULONG
             /* what is here already is the start of the file, if that is still
              * the same one on the server */
             from = 0;
-            if (cut && known && NET(rem_stamp(f, rpath, is, sizeof(is))) && !strcmp(was, is)) {
+            if (cut && known && ASK(rem_stamp(f, rpath, is, sizeof(is))) && !strcmp(was, is)) {
                 LONG n = Seek(fh, 0, OFFSET_CURRENT);
                 if (n > 0)
                     from = n;
@@ -728,7 +762,7 @@ static BOOL upload(ZJob *j, ZRemote *f, char *src, char *rdir, struct FileInfoBl
         goto out;
     }
     date = fib->fib_Date.ds_Days * 86400 + fib->fib_Date.ds_Minute * 60 + fib->fib_Date.ds_Tick / TICKS_PER_SECOND;
-    if (j->policy != POL_REPLACE_ALL && NET(rem_size(f, rdir, &osz)) && !may_replace(j, rdir)) {
+    if (j->policy != POL_REPLACE_ALL && ASK(rem_size(f, rdir, &osz)) && !may_replace(j, rdir)) {
         j->files_done++;
         ok = !j->abort && skipped(j);
         goto out;
@@ -742,12 +776,27 @@ static BOOL upload(ZJob *j, ZRemote *f, char *src, char *rdir, struct FileInfoBl
         LONG err;
         BOOL half;
         /* (always from its start: what of it got there cannot be told for sure) */
-        while ((err = rem_put(f, rdir, fh, date, &j->abort, &j->bytes_done)) && !j->abort && again(j, f)) {
+        for (;;) {
+            err = rem_put(f, rdir, fh, date, &j->abort, &j->bytes_done);
+            /* FTP has no other way to say that it ends than to hang up, and the
+             * server cannot tell a broken connection from that */
+            if (!err && f->ftp && !j->abort && (fib->fib_Size >= GO_ON || j->again)
+                && ASK(rem_size(f, rdir, &osz)) && osz < (ULONG)fib->fib_Size) {
+                err = ERROR_WRITE_PROTECTED;
+                xstrlcpy(f->error, "Not all of it arrived", sizeof(f->error));
+                f->lost = TRUE;
+            }
+            if (!err || j->abort || !again(j, f))
+                break;
             j->bytes_done = base;
             if (Seek(fh, 0, OFFSET_BEGINNING) < 0)
                 break;
         }
-        half = err && j->bytes_done > base && !f->lost;
+        half = err && j->bytes_done > base;
+        /* Stopped: FTP cannot go on with its connection then, and needs another
+         * one for this. Not when the server is silent */
+        if (half && f->lost && (!j->abort || j->broken || (LONG)(pace_now() - j->moved) > 3 * 50 << 6 || !rem_reopen(f, f->error, sizeof(f->error))))
+            half = FALSE;
         if (err)
             ok = report_text(j, "Cannot upload", src, f->error);
         if (half)
@@ -779,7 +828,7 @@ static BOOL delete_remote(ZJob *j, ZRemote *f, char *rpath, int dir, int depth)
         if (gone && dir < 0 && f->smb && is_dir(j, f, rpath))
             gone = FALSE;
         /* it went, and the connection before the answer came */
-        if (!gone && conn != j->again && !is_dir(j, f, rpath) && !NET(rem_size(f, rpath, &sz)) && !j->abort)
+        if (!gone && conn != j->again && !is_dir(j, f, rpath) && !ASK(rem_size(f, rpath, &sz)) && !f->lost && !j->abort)
             gone = TRUE;
         if (gone) {
             j->files_done++;
@@ -1723,6 +1772,8 @@ static void worker(void)
         j->arc = NULL;
     }
     if (j->rem) {
+        if (j->abort && (j->broken || j->rem->lost || (LONG)(pace_now() - j->moved) > 3 * 50 << 6))
+            xstrlcpy(j->silent, j->rem->url.host, sizeof(j->silent));
         rem_close(j->rem);
         j->rem = NULL;
     }
@@ -1984,7 +2035,13 @@ void fileops_done(void)
         FOR_WINDOWS(c) {
             zcur = c;
             for (i = 0; i < ZPANES; i++)
-                if (zpane[i].path[0])
+                if (j->silent[0] && zpane[i].rem && !Stricmp((STRPTR)zpane[i].rem->url.host, (STRPTR)j->silent)) {
+                    /* Stopped because that server is gone: asking it for the folder
+                     * would make the window wait for it after all */
+                    zpane[i].rem->lost = TRUE;
+                    zpane[i].dirty = FALSE;
+                    gui_flash("The server does not answer. Reload connects to it again");
+                } else if (zpane[i].path[0])
                     pane_refresh(&zpane[i], TRUE);
         }
         zcur = cur;

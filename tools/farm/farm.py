@@ -73,9 +73,8 @@ class Amiga:
     # --- life ---------------------------------------------------------
     def reset(self):
         self.stop()
-        shutil.rmtree(self.dir, ignore_errors=True)
-        os.makedirs(self.dir)
-        subprocess.run(["cp", "-a", "--reflink=auto", BASE + "/SYS", BASE + "/Work", self.dir + "/"], check=True)
+        os.makedirs(self.dir, exist_ok=True)               # (only what differs is written, by contents: many machines at once are too much for a disk)
+        subprocess.run(["rsync", "-a", "--checksum", "--delete", BASE + "/SYS", BASE + "/Work", self.dir + "/"], check=True)
         for f in os.listdir(self.work):
             if f.split(".")[0] in ("cmd", "kmd", "job"):
                 os.remove(os.path.join(self.work, f))
@@ -358,6 +357,7 @@ class Amiga:
         return im
 
     def mem(self):
+        if REAL or os.environ.get("FARM_NOMMU"): return int(self.do("@wait 10", "@mem").split()[1])     # (FLUSH never comes back there, also when nothing ran before)
         return int(self.do("Avail FLUSH >NIL:", "@wait 10", "@mem").split()[1])
 
 

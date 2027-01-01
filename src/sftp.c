@@ -290,6 +290,14 @@ void sftp_close(ZSftp *z)
 /* ------------------------------------------------------------------ */
 /* operations                                                          */
 
+/* nobody answers any more: no use to wait for it a second time */
+static int close_file(ZSftp *z, LIBSSH2_SFTP_HANDLE *h)
+{
+    if (z->lost)
+        libssh2_session_set_timeout(z->ssh, 1000);
+    return libssh2_sftp_close(h);
+}
+
 static ULONG attr_size(const LIBSSH2_SFTP_ATTRIBUTES *a)
 {
     return !(a->flags & LIBSSH2_SFTP_ATTR_SIZE) ? 0 : a->filesize > 0xFFFFFFFFULL ? 0xFFFFFFFF : (ULONG)a->filesize;
@@ -392,7 +400,7 @@ LONG sftp_get(ZSftp *z, const char *path, BPTR out, ULONG from, LONG *utc, volat
         if (!libssh2_sftp_fstat(h, &a) && (a.flags & LIBSSH2_SFTP_ATTR_ACMODTIME) && a.mtime > EPOCH_DIFF)
             *utc = (LONG)(a.mtime - EPOCH_DIFF);
     }
-    libssh2_sftp_close(h);
+    close_file(z, h);
     FreeVec(buf);
     return *abort ? ERROR_BREAK : err;
 }
@@ -433,7 +441,7 @@ LONG sftp_put(ZSftp *z, const char *path, BPTR in, LONG utc, volatile BOOL *abor
     }
     if (n < 0 && !err)
         err = IoErr();
-    if (libssh2_sftp_close(h) && !err && !*abort) {
+    if (close_file(z, h) && !err && !*abort) {
         set_sftp_err(z, "Upload failed");       /* a full disk can show here only */
         err = ERROR_WRITE_PROTECTED;
     }

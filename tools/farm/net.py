@@ -3,22 +3,31 @@ has a folder of its own there. Copies both ways, moves, renames, deletes; walk: 
 import hashlib, socket
 from walk import *
 SRV = FARM + "/srv"; PY = H + "/Amiga/tools/venv/bin/"
-SP = int(os.environ.get("FARM_SMBPORT", "4446"))     # another one: with folders of its own, next to somebody else's
-URL = {"ftp": "ftp://t:t@10.0.2.2:2121/", "sftp": "sftp://t:t@10.0.2.2:2222/", "smb": "smb://t:t@10.0.2.2:4445/share/", "samba": "smb://t:t@10.0.2.2:%d/share/" % SP,
+OFF = int(os.environ.get("FARM_PORTS", "0"))         # added to all ports: with folders of its own, next to somebody else's round
+FP, TP, MP, SP = 2121 + OFF, 2222 + OFF, 4445 + OFF, 4446 + OFF
+if OFF: SRV += str(OFF)
+URL = {"ftp": "ftp://t:t@10.0.2.2:%d/" % FP, "sftp": "sftp://t:t@10.0.2.2:%d/" % TP, "smb": "smb://t:t@10.0.2.2:%d/share/" % MP, "samba": "smb://t:t@10.0.2.2:%d/share/" % SP,
        "guest": "smb://guest@10.0.2.2:%d/share/" % SP, "user": "smb://%s:test@10.0.2.2:%d/share/" % (os.environ["USER"], SP)}
 def servers():
     os.makedirs(SRV, exist_ok=True)
-    log = open(FARM + "/srv.log", "w")
-    ps = [subprocess.Popen([PY + "python", H + "/Amiga/tools/rig/both.py", SRV], stdout=log, stderr=log),
-          subprocess.Popen([PY + "python", "-u", PY + "smbserver.py", "-smb2support", "-debug", "-port", "4445", "-username", "t", "-password", "t", "SHARE", SRV], stdout=open(FARM + "/imp.log", "w"), stderr=subprocess.STDOUT)]
+    log = open(FARM + "/srv%d.log" % OFF, "w"); both = H + "/Amiga/tools/rig/both.py"
+    if OFF:
+        t = open(both).read().replace("2121", str(FP)).replace("2222", str(TP)).replace("range(40100,40120)", "range(%d,%d)" % (40100 + OFF, 40100 + OFF + 40)); both = FARM + "/both%d.py" % OFF; open(both, "w").write(t)
+    ps = [subprocess.Popen([PY + "python", both, SRV], stdout=log, stderr=log),
+          subprocess.Popen([PY + "python", "-u", PY + "smbserver.py", "-smb2support", "-debug", "-port", str(MP), "-username", "t", "-password", "t", "SHARE", SRV], stdout=open(FARM + "/imp%d.log" % OFF, "w"), stderr=subprocess.STDOUT)]
     T_ = H + "/Amiga/tools/samba"; c = open(T_ + "/smb.conf").read().replace(H + "/Amiga/tools/smbroot", SRV)
-    if SP != 4446:
-        for d in ("run/ncalrpc", "lock", "state", "cache", "log"): os.makedirs(FARM + "/samba/" + d, exist_ok=True)
-        shutil.copytree(T_ + "/private", FARM + "/samba/private", dirs_exist_ok=True); c = c.replace(T_, FARM + "/samba").replace("4446", str(SP))
-    open(FARM + "/smb.conf", "w").write(c)
-    ps.append(subprocess.Popen(["/usr/sbin/smbd", "-F", "--no-process-group", "--debug-stdout", "-s", FARM + "/smb.conf"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=open(FARM + "/samba.log", "w"), stderr=subprocess.STDOUT))
-    atexit.register(lambda: [p.terminate() for p in ps]); time.sleep(4)
-    for p in (2121, 2222, 4445, SP): socket.create_connection(("127.0.0.1", p), 3).close()
+    if OFF:
+        for d in ("run/ncalrpc", "lock", "state", "cache", "log"): os.makedirs(FARM + "/samba%d/" % OFF + d, exist_ok=True)
+        shutil.copytree(T_ + "/private", FARM + "/samba%d/private" % OFF, dirs_exist_ok=True); c = c.replace(T_, FARM + "/samba%d" % OFF).replace("4446", str(SP))
+    open(FARM + "/smb%d.conf" % OFF, "w").write(c)
+    ps.append(subprocess.Popen(["/usr/sbin/smbd", "-F", "--no-process-group", "--debug-stdout", "-s", FARM + "/smb%d.conf" % OFF], start_new_session=True, stdin=subprocess.DEVNULL, stdout=open(FARM + "/samba%d.log" % OFF, "w"), stderr=subprocess.STDOUT))
+    atexit.register(lambda: [p.terminate() for p in ps]); e = time.time() + 40
+    for p in (FP, TP, MP, SP):
+        while True:
+            try: socket.create_connection(("127.0.0.1", p), 3).close(); break
+            except OSError:
+                if time.time() > e: raise
+                time.sleep(.5)
 def fill(a):
     d = SRV + "/" + a.name; shutil.rmtree(d, ignore_errors=True); shutil.copytree(a.work + "/smp", d, ignore=shutil.ignore_patterns("*.uaem")); return d
 def tree(d):

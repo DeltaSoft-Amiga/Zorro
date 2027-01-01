@@ -2067,7 +2067,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_PREVTAB:    tab_cycle(p, -1); break;
     case CMD_SELALL:     pane_select_all(p, TRUE); gui_update_status(); break;
     case CMD_SELNONE:    pane_select_all(p, FALSE); gui_update_status(); break;
-    case CMD_REFRESH:    pane_refresh(p, TRUE); places_refresh(); break;
+    case CMD_REFRESH:    zreload = TRUE; pane_refresh(p, TRUE); zreload = FALSE; places_refresh(); break;
     case CMD_TOGGLEINFO: toggle_info(); break;
     case CMD_UNSPLIT:    gui_set_split(SPLIT_NONE); break;
     case CMD_SPLITV:     gui_set_split(SPLIT_VERT); break;
