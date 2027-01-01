@@ -1,5 +1,5 @@
-Zorro 1.82
-* System Report: versions, processor, memory, for a report of a fault
-* ZorroDisk makes new, empty ADF files
-* ARexx: SELECTED ALL, JOB INFO; scripts see more than 512 selected files
-* The full package has MUI 5, which Tachyon needs
+Zorro 1.83
+* File operations wait for each other: pause, order, cancel
+* Servers: a speed limit; broken connections are made again
+* A big download goes on where it stopped
+* ARexx: JOB PAUSE, CONTINUE, CANCEL, WAITING, LIMIT

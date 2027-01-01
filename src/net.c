@@ -244,7 +244,7 @@ static BOOL wait_sock(LONG s, BOOL forwrite, int secs)
 {
     fd_set fds;
     struct timeval tv;
-    ULONG sig = SIGBREAKF_CTRL_C;
+    ULONG sig = SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_E;    /* (E: the file job is stopped) */
     FD_ZERO(&fds);
     FD_SET(s, &fds);
     tv.tv_secs = secs;
@@ -451,7 +451,8 @@ void ftp_close(ZFtp *f)
     if (!f)
         return;
     if (f->ctrl >= 0) {
-        ftp_cmd(f, "QUIT");
+        if (f->code)                    /* else it is broken, and would only be waited for */
+            ftp_cmd(f, "QUIT");
         CloseSocket(f->ctrl);
     }
     FreeVec(f);
@@ -829,7 +830,7 @@ BOOL ftp_isdir(ZFtp *f, const char *rpath)
     return d;
 }
 
-static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL upload,
+static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL upload, ULONG from,
                      volatile BOOL *abort, volatile ULONG *bytes)
 {
     LONG ds, n = 0, err = 0;            /* n: stopped before the first block */
@@ -842,6 +843,11 @@ static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL 
         FreeVec(buf);
         return ERROR_OBJECT_NOT_FOUND;
     }
+    if (from && ftp_cmd(f, "REST %lu", (unsigned long)from) != 350) {
+        CloseSocket(ds);
+        FreeVec(buf);
+        return f->code ? ERROR_SEEK_ERROR : ERROR_OBJECT_NOT_FOUND;
+    }
     c = ftp_cmd(f, "%s %s", cmd, rpath);
     if (c != 150 && c != 125) {
         CloseSocket(ds);
@@ -849,21 +855,23 @@ static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL 
         return c == 550 ? ERROR_OBJECT_NOT_FOUND : ERROR_WRITE_PROTECTED;
     }
     if (upload) {
-        while (!*abort && (n = Read(fh, buf, 32768)) > 0) {
+        while (!*abort && (n = Read(fh, buf, net_chunk(32768))) > 0) {
             if (send_all(ds, buf, n) < 0) { err = ERROR_WRITE_PROTECTED; break; }
             *bytes += n;
+            net_pace(n);
         }
         if (n < 0) err = IoErr();
     } else {
         for (;;) {
             if (*abort) break;
             if (!wait_sock(ds, FALSE, NET_TIMEOUT)) { err = ERROR_NOT_A_DOS_DISK; break; }
-            if ((n = recv(ds, buf, 32768, 0)) <= 0) {
+            if ((n = recv(ds, buf, net_chunk(32768), 0)) <= 0) {
                 if (n < 0) err = ERROR_NOT_A_DOS_DISK;
                 break;
             }
             if (Write(fh, buf, n) != n) { err = IoErr(); break; }
             *bytes += n;
+            net_pace(n);
         }
     }
     CloseSocket(ds);
@@ -878,14 +886,14 @@ static LONG transfer(ZFtp *f, const char *cmd, const char *rpath, BPTR fh, BOOL 
     return err;
 }
 
-LONG ftp_get(ZFtp *f, const char *rpath, BPTR out, volatile BOOL *abort, volatile ULONG *bytes)
+LONG ftp_get(ZFtp *f, const char *rpath, BPTR out, ULONG from, volatile BOOL *abort, volatile ULONG *bytes)
 {
-    return transfer(f, "RETR", rpath, out, FALSE, abort, bytes);
+    return transfer(f, "RETR", rpath, out, FALSE, from, abort, bytes);
 }
 
 LONG ftp_put(ZFtp *f, const char *rpath, BPTR in, volatile BOOL *abort, volatile ULONG *bytes)
 {
-    return transfer(f, "STOR", rpath, in, TRUE, abort, bytes);
+    return transfer(f, "STOR", rpath, in, TRUE, 0, abort, bytes);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1003,6 +1011,36 @@ void rem_close(ZRemote *r)
     FreeVec(r);
 }
 
+BOOL rem_reopen(ZRemote *r, char *err, ULONG errlen)
+{
+    ZUrl u = r->url;
+    ZRemote *n;
+    if (r->ftp) ftp_close(r->ftp);
+    if (r->sftp) sftp_close(r->sftp);
+    if (r->smb) smb_close(r->smb);
+    r->ftp = NULL;
+    r->sftp = NULL;
+    r->smb = NULL;
+    r->lost = TRUE;
+    if (!(n = rem_open(&u, err, errlen)))
+        return FALSE;
+    r->ftp = n->ftp;
+    r->sftp = n->sftp;
+    r->smb = n->smb;
+    r->lost = FALSE;
+    FreeVec(n);
+    return TRUE;
+}
+
+/* rem_reopen() did not get one: nothing to ask */
+static BOOL gone(ZRemote *r)
+{
+    if (r->ftp || r->sftp || r->smb)
+        return FALSE;
+    xstrlcpy(r->error, "Connection lost", sizeof(r->error));
+    return r->lost = TRUE;
+}
+
 BOOL rem_same(ZRemote *r, const ZUrl *u)
 {
     return r && !Stricmp((STRPTR)r->url.scheme, (STRPTR)u->scheme) &&
@@ -1035,6 +1073,8 @@ static LONG done(ZRemote *r, LONG rc)
 
 LONG rem_list(ZRemote *r, const char *path, ZListing *l)
 {
+    if (gone(r))
+        return l->error = ERROR_OBJECT_NOT_FOUND;
     if (r->ftp)
         return done(r, ftp_list(r->ftp, path, l));
     if (r->smb)
@@ -1044,16 +1084,20 @@ LONG rem_list(ZRemote *r, const char *path, ZListing *l)
 
 /* Many FTP servers say "folder" for a link to a folder where they give exact
  * listings (MLSD); only the plain listing tells them apart. Marks the links
- * in l, the listing of path. For who is going to delete what is in there */
-void rem_mark_links(ZRemote *r, const char *path, ZListing *l)
+ * in l, the listing of path. For who is going to delete what is in there:
+ * FALSE, they could not be told */
+BOOL rem_mark_links(ZRemote *r, const char *path, ZListing *l)
 {
     ZListing t;
     ULONG i, k;
+    BOOL ok;
+    if (gone(r))
+        return FALSE;
     if (!r->ftp || !r->ftp->mlsd)
-        return;
+        return TRUE;
     listing_init(&t);
     r->ftp->mlsd = FALSE;
-    if (!ftp_list(r->ftp, path, &t))
+    if ((ok = !ftp_list(r->ftp, path, &t)))
         for (i = 0; i < t.count; i++) {
             if (!(t.ent[i]->flags & ZEF_LINK))
                 continue;
@@ -1063,7 +1107,10 @@ void rem_mark_links(ZRemote *r, const char *path, ZListing *l)
         }
     r->ftp->mlsd = TRUE;
     r->lost = r->ftp->code == 0;       /* the error text of before stays */
+    if (!ok)
+        xstrlcpy(r->error, r->ftp->reply, sizeof(r->error));
     listing_free(&t);
+    return ok;
 }
 
 /* is path a link? As above */
@@ -1073,7 +1120,7 @@ BOOL rem_islink(ZRemote *r, const char *path)
     ULONG i;
     BOOL link = FALSE, was;
     char up[ZPATH_MAX], *name;
-    if (!r->ftp)
+    if (gone(r) || !r->ftp)
         return FALSE;
     xstrlcpy(up, path, sizeof(up));
     if (!(name = strrchr(up, '/')) || !name[1])
@@ -1095,18 +1142,45 @@ BOOL rem_isdir(ZRemote *r, const char *path)
 {
     BOOL d = FALSE;
     ULONG sz;
+    if (gone(r))
+        return FALSE;
     if (r->ftp) {
         d = ftp_isdir(r->ftp, path);
         r->lost = r->ftp->code == 0;       /* the error text of before stays */
         return d;
     }
     if (r->smb)
-        return !done(r, smb_stat(r->smb, path, &d, &sz)) && d;
-    return !done(r, sftp_stat(r->sftp, path, &d, &sz)) && d;
+        return !done(r, smb_stat(r->smb, path, &d, &sz, NULL)) && d;
+    return !done(r, sftp_stat(r->sftp, path, &d, &sz, NULL)) && d;
+}
+
+BOOL rem_stamp(ZRemote *r, const char *path, char *out, ULONG len)
+{
+    if (gone(r))
+        return FALSE;
+    if (r->ftp) {
+        char sz[32];
+        BOOL ok = ftp_cmd(r->ftp, "SIZE %s", path) == 213;
+        xstrlcpy(sz, r->ftp->reply + 4, sizeof(sz));
+        ok = ok && ftp_cmd(r->ftp, "MDTM %s", path) == 213;
+        if (ok)
+            snprintf(out, len, "%s %.32s", sz, r->ftp->reply + 4);
+        done(r, 0);
+        return ok;
+    } else {
+        BOOL d = FALSE;
+        ULONG size, when = 0;
+        LONG err = r->smb ? smb_stat(r->smb, path, &d, &size, &when) : sftp_stat(r->sftp, path, &d, &size, &when);
+        if (!err)
+            snprintf(out, len, "%lu %lu", (unsigned long)size, (unsigned long)when);
+        return !done(r, err) && !d && when;
+    }
 }
 
 BOOL rem_size(ZRemote *r, const char *path, ULONG *size)
 {
+    if (gone(r))
+        return FALSE;
     if (r->ftp) {
         BOOL ok = ftp_cmd(r->ftp, "SIZE %s", path) == 213;
         if (ok) *size = strtoul(r->ftp->reply + 4, NULL, 10);
@@ -1114,20 +1188,31 @@ BOOL rem_size(ZRemote *r, const char *path, ULONG *size)
         return ok;
     } else {
         BOOL d = FALSE;
-        if (r->smb ? smb_stat(r->smb, path, &d, size) : sftp_stat(r->sftp, path, &d, size))
+        if (done(r, r->smb ? smb_stat(r->smb, path, &d, size, NULL) : sftp_stat(r->sftp, path, &d, size, NULL)))
             return FALSE;
         return !d;
     }
 }
 
-LONG rem_get(ZRemote *r, const char *path, BPTR out, LONG *date, volatile BOOL *abort, volatile ULONG *bytes)
+/* FTP: a transfer that broke off, though the other connection still answers */
+static LONG cut_off(ZRemote *r, LONG err, volatile BOOL *abort)
+{
+    if (err && !*abort && (err == ERROR_NOT_A_DOS_DISK ||
+                           (err == ERROR_WRITE_PROTECTED && r->ftp->code == 426)))
+        r->lost = TRUE;
+    return err;
+}
+
+LONG rem_get(ZRemote *r, const char *path, BPTR out, ULONG from, LONG *date, volatile BOOL *abort, volatile ULONG *bytes)
 {
     LONG err;
     if (date)
         *date = 0;
+    if (gone(r))
+        return ERROR_OBJECT_NOT_FOUND;
     if (r->ftp)
-        return done(r, ftp_get(r->ftp, path, out, abort, bytes));
-    err = r->smb ? smb_get(r->smb, path, out, date, abort, bytes) : sftp_get(r->sftp, path, out, date, abort, bytes);
+        return cut_off(r, done(r, ftp_get(r->ftp, path, out, from, abort, bytes)), abort);
+    err = r->smb ? smb_get(r->smb, path, out, from, date, abort, bytes) : sftp_get(r->sftp, path, out, from, date, abort, bytes);
     if (date)
         *date = net_local_secs(*date);
     return done(r, err);
@@ -1135,8 +1220,10 @@ LONG rem_get(ZRemote *r, const char *path, BPTR out, LONG *date, volatile BOOL *
 
 LONG rem_put(ZRemote *r, const char *path, BPTR in, LONG date, volatile BOOL *abort, volatile ULONG *bytes)
 {
+    if (gone(r))
+        return ERROR_OBJECT_NOT_FOUND;
     if (r->ftp)
-        return done(r, ftp_put(r->ftp, path, in, abort, bytes));
+        return cut_off(r, done(r, ftp_put(r->ftp, path, in, abort, bytes)), abort);
     if (r->smb)
         return done(r, smb_put(r->smb, path, in, net_utc_secs(date), abort, bytes));
     return done(r, sftp_put(r->sftp, path, in, net_utc_secs(date), abort, bytes));
@@ -1144,6 +1231,8 @@ LONG rem_put(ZRemote *r, const char *path, BPTR in, LONG date, volatile BOOL *ab
 
 BOOL rem_mkdir(ZRemote *r, const char *path)
 {
+    if (gone(r))
+        return FALSE;
     if (r->ftp)
         return !done(r, ftp_cmd(r->ftp, "MKD %s", path) == 257 ? 0 : 1);
     if (r->smb)
@@ -1153,6 +1242,8 @@ BOOL rem_mkdir(ZRemote *r, const char *path)
 
 BOOL rem_delete(ZRemote *r, const char *path)
 {
+    if (gone(r))
+        return FALSE;
     if (r->ftp)
         return !done(r, ftp_cmd(r->ftp, "DELE %s", path) / 100 == 2 ? 0 : 1);
     if (r->smb)
@@ -1162,6 +1253,8 @@ BOOL rem_delete(ZRemote *r, const char *path)
 
 BOOL rem_rmdir(ZRemote *r, const char *path)
 {
+    if (gone(r))
+        return FALSE;
     if (r->ftp)
         return !done(r, ftp_cmd(r->ftp, "RMD %s", path) / 100 == 2 ? 0 : 1);
     if (r->smb)
@@ -1171,6 +1264,8 @@ BOOL rem_rmdir(ZRemote *r, const char *path)
 
 BOOL rem_rename(ZRemote *r, const char *from, const char *to)
 {
+    if (gone(r))
+        return FALSE;
     if (r->ftp) {
         BOOL ok = ftp_cmd(r->ftp, "RNFR %s", from) == 350 && ftp_cmd(r->ftp, "RNTO %s", to) / 100 == 2;
         done(r, 0);

@@ -9,7 +9,7 @@
 #define ZORRO_MODAPI_H
 
 #define ZMOD_MAGIC 0x5A4D4F44UL         /* "ZMOD" */
-#define ZMOD_API   3                    /* with every change here or in the lists */
+#define ZMOD_API   4                    /* with every change here or in the lists */
 
 struct ZModImp {
     ULONG  size;                        /* of the table that follows */
@@ -29,6 +29,7 @@ struct ZModHead {
 enum { ZX_OPEN, ZX_CLOSE, ZX_LIST, ZX_STAT, ZX_GET, ZX_PUT, ZX_OP, ZX_ERRTEXT, ZX_LOST,
        ZX_SSLCLOSE, ZX_COUNT };
 enum { ZX_LENGTH, ZX_FIT, ZX_TEXT, ZX_PREPARE, ZX_FREE };         /* of Zorro.text */
-enum { ZX_ENTER, ZX_RENAME, ZX_RENAMEB, ZX_COMPARE, ZX_COMPAREB, ZX_WALLPAPER, ZX_REAP, ZX_THEMES };       /* of Zorro.tools */
+enum { ZX_ENTER, ZX_RENAME, ZX_RENAMEB, ZX_COMPARE, ZX_COMPAREB, ZX_WALLPAPER, ZX_REAP, ZX_THEMES,
+       ZX_OPS, ZX_OPSSIG, ZX_OPSINPUT, ZX_OPSTICK, ZX_OPSCLOSE };       /* of Zorro.tools */
 
 #endif

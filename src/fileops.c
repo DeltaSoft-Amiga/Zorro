@@ -3,7 +3,7 @@
  * rename and new folder in place; the internal clipboard.
  *
  * One job runs at a time in its own process ("Zorro Worker"), so the
- * window stays responsive. The worker writes its progress into the job
+ * window stays responsive; the others wait for their turn (zwaiting). The worker writes its progress into the job
  * structure; the main task shows it in the status bar on every tick.
  * Conflicts and errors are asked about from the worker with EasyRequest
  * (an Intuition requester works from any process).
@@ -39,6 +39,10 @@
 #define COPYBUF_SMALL (16 * 1024)
 
 ZJob *zjob;                     /* the running job, or NULL */
+ZJob *zwaiting;                 /* the ones after it, in their order */
+int   zheld;                    /* why: 0 the user wants it, 1 the last one was stopped, 2 it left something out */
+BOOL  zhold;                    /* paused: the running one stands still, and none is started.
+                                 * Never set when there is no job at all */
 
 /* ------------------------------------------------------------------ */
 /* clipboard                                                           */
@@ -104,6 +108,11 @@ void clip_set(Pane *p, BOOL cut)
     clipcut = cut;
     if (zjob)
         zjob->fromclip = FALSE;         /* it will not empty this one at its end */
+    {
+        ZJob *j;
+        for (j = zwaiting; j; j = j->next)
+            j->fromclip = FALSE;
+    }
     if (nclip) {
         snprintf(msg, sizeof(msg), "%u item%s %s to the clipboard",
                  nclip, nclip == 1 ? "" : "s", cut ? "cut" : "copied");
@@ -267,8 +276,60 @@ static BOOL report(ZJob *j, LONG err, const char *what, const char *path)
     return report_text(j, what, path, f);
 }
 
+/* between two steps of the work: here it stands still while it is paused */
+static void breathe(ZJob *j)
+{
+    while (zhold && !j->abort) {
+        j->still = TRUE;
+        Delay(5);
+    }
+    j->still = FALSE;
+}
+
+/* 1/50 s, 64 parts of each, since the first time it was asked */
+static ULONG pace_now(void)
+{
+    static LONG day = -1;
+    struct DateStamp ds;
+    DateStamp(&ds);
+    if (day < 0)
+        day = ds.ds_Days;
+    return (((ds.ds_Days - day) * 1440 + ds.ds_Minute) * 3000 + ds.ds_Tick) << 6;
+}
+
+/* n bytes more went over the network, for this task: wait until they may have,
+ * with the speed limit */
+void net_pace(ULONG n)
+{
+    ZJob *j = zjob;
+    ULONG limit = zprefs.netlimit, now;
+    if (!j || j->task != FindTask(NULL))
+        return;                         /* a picture to look at, a search: as fast as it goes */
+    breathe(j);
+    if (!limit)
+        return;
+    now = pace_now();
+    /* late by more than half a second: that is not made up for */
+    if ((LONG)(now - j->due) > 25 << 6 || (LONG)(j->due - now) > 3600L * 50 << 6)
+        j->due = now;
+    j->due += n * (50 << 6 >> 7) / (limit << 10 >> 7);
+    while (!j->abort && !zhold && zprefs.netlimit == limit && (LONG)(j->due - (now = pace_now())) >= 1 << 6) {
+        ULONG t = (j->due - now) >> 6;
+        Delay(t > 10 ? 10 : t);
+    }
+}
+
+ULONG net_chunk(ULONG most)
+{
+    ULONG n = zprefs.netlimit << 8;     /* a quarter of a second */
+    if (!n || !zjob || zjob->task != FindTask(NULL) || n >= most)
+        return most;
+    return n < 2048 ? 2048 : n;
+}
+
 static void set_current(ZJob *j, const char *path)
 {
+    breathe(j);
     xstrlcpy(j->current, path_file(path), sizeof(j->current));
 }
 
@@ -413,6 +474,53 @@ static ZRemote *job_ftp(ZJob *j, const char *url, char *rpath, ULONG rlen)
 /* the same for a server's path, "/" is its root */
 #define remote_down(path, name) down(path, name, ZPATH_MAX)
 
+/* After something failed on server f. TRUE: the connection had broken, and there
+ * is a new one: do it again. It is tried six times in about a minute, then the
+ * user is asked; from the start again when something got through in between. */
+static BOOL again(ZJob *j, ZRemote *f)
+{
+    static const UBYTE waits[] = { 1, 2, 5, 10, 20, 30 };
+    char err[160];
+    if (!f->lost)
+        return FALSE;
+    xstrlcpy(err, f->error, sizeof(err));
+    if (j->bytes_done > j->best || j->files_done > j->bestf) {
+        j->best = j->bytes_done;
+        j->bestf = j->files_done;
+        j->tries = 0;
+    }
+    while (!j->abort) {
+        if (j->tries < (int)sizeof(waits)) {
+            ULONG t = waits[j->tries++] * 5;
+            j->broken = TRUE;
+            while (t-- && !j->abort)
+                Delay(10);
+            breathe(j);
+            if (!j->abort && rem_reopen(f, err, sizeof(err))) {
+                j->broken = FALSE;
+                j->again++;
+                return TRUE;
+            }
+            continue;
+        }
+        j->broken = FALSE;
+        if (ask(j, "Zorro", "Try Again|Cancel", "The connection to \"%s\" was lost,\n"
+                "and a new one does not come about:\n\n%s", f->url.host, err) != 1)
+            j->abort = TRUE;
+        j->tries = 0;
+    }
+    j->broken = FALSE;
+    return FALSE;
+}
+
+/* something asked of server f (by job j), again if the connection breaks */
+#define NET(ok) ({ BOOL ok_; while (!(ok_ = (ok)) && again(j, f)) ; ok_; })
+
+static BOOL is_dir(ZJob *j, ZRemote *f, const char *path)
+{
+    return NET(rem_isdir(f, path));
+}
+
 /* is e certainly a folder (1), certainly a file (0), or a link (-1)? */
 static int entry_dir(const ZEntry *e)
 {
@@ -426,17 +534,18 @@ static void scan_remote(ZJob *j, ZRemote *f, char *rpath, int dir, int depth)
     ULONG i, n = strlen(rpath);
     if (depth > DEPTH_MAX || j->abort)
         return;
+    breathe(j);
     if (dir < 0)
-        dir = rem_isdir(f, rpath);
+        dir = is_dir(j, f, rpath);
     j->total_files++;
     if (!dir) {
         ULONG sz;
-        if (rem_size(f, rpath, &sz))
+        if (NET(rem_size(f, rpath, &sz)))
             j->total_bytes += sz;
         return;
     }
     listing_init(&l);
-    if (!rem_list(f, rpath, &l))
+    if (NET(!rem_list(f, rpath, &l)))
         for (i = 0; i < l.count && !j->abort; i++) {
             ZEntry *e = l.ent[i];
             if (entry_dir(e)) {
@@ -451,7 +560,11 @@ static void scan_remote(ZJob *j, ZRemote *f, char *rpath, int dir, int depth)
     listing_free(&l);
 }
 
-static BOOL download(ZJob *j, ZRemote *f, char *rpath, char *dst, int dir, int depth)
+#define NO_SIZE 0xFFFFFFFFUL
+#define GO_ON   (256UL << 10)   /* a file this big is gone on with, after the connection broke */
+
+/* size: of the file, as its folder's listing says; else NO_SIZE */
+static BOOL download(ZJob *j, ZRemote *f, char *rpath, char *dst, int dir, ULONG size, int depth)
 {
     BPTR fh, l;
     LONG err, date;
@@ -470,7 +583,9 @@ static BOOL download(ZJob *j, ZRemote *f, char *rpath, char *dst, int dir, int d
     if (!path_down(dst, name))
         return too_long(j, dst, name);
     if (dir < 0)
-        dir = rem_isdir(f, rpath);
+        dir = is_dir(j, f, rpath);
+    if (j->abort)
+        goto stop;
     if (dir) {
         ZListing ls;
         ULONG i;
@@ -482,11 +597,11 @@ static BOOL download(ZJob *j, ZRemote *f, char *rpath, char *dst, int dir, int d
         }
         j->files_done++;
         listing_init(&ls);
-        if (rem_list(f, rpath, &ls))
+        if (!NET(!rem_list(f, rpath, &ls)))
             ok = report_text(j, "Cannot read", rpath, f->error);
         for (i = 0; i < ls.count && ok && !j->abort; i++) {
             if (remote_down(rpath, ls.ent[i]->name))
-                ok = download(j, f, rpath, dst, entry_dir(ls.ent[i]), depth + 1);
+                ok = download(j, f, rpath, dst, entry_dir(ls.ent[i]), ls.ent[i]->size, depth + 1);
             else
                 ok = too_long(j, rpath, ls.ent[i]->name);
             rpath[rn] = 0;
@@ -507,7 +622,38 @@ static BOOL download(ZJob *j, ZRemote *f, char *rpath, char *dst, int dir, int d
         ok = report(j, IoErr(), "Cannot create", dst);
         goto out;
     }
-    err = rem_get(f, rpath, fh, &date, &j->abort, &j->bytes_done);
+    {
+        ULONG base = j->bytes_done, from = 0;
+        char was[80], is[80];
+        BOOL known = size >= GO_ON && NET(rem_stamp(f, rpath, was, sizeof(was)));
+        for (;;) {
+            BOOL cut;
+            err = rem_get(f, rpath, fh, from, &date, &j->abort, &j->bytes_done);
+            if (!err || j->abort)
+                break;
+            cut = f->lost && err != ERROR_DISK_FULL;
+            if (!(cut ? again(j, f) : from && err == ERROR_SEEK_ERROR))
+                break;
+            /* what is here already is the start of the file, if that is still
+             * the same one on the server */
+            from = 0;
+            if (cut && known && NET(rem_stamp(f, rpath, is, sizeof(is))) && !strcmp(was, is)) {
+                LONG n = Seek(fh, 0, OFFSET_CURRENT);
+                if (n > 0)
+                    from = n;
+            }
+            if (!from) {
+                Close(fh);
+                if (!(fh = Open((STRPTR)dst, MODE_NEWFILE))) {
+                    err = IoErr();
+                    DeleteFile((STRPTR)dst);
+                    ok = report(j, err, "Cannot create", dst);
+                    goto out;
+                }
+            }
+            j->bytes_done = base + from;
+        }
+    }
     if (!Close(fh) && !err)
         err = IoErr();                  /* the last of it did not fit */
     if (!err && date > 0) {
@@ -522,6 +668,9 @@ static BOOL download(ZJob *j, ZRemote *f, char *rpath, char *dst, int dir, int d
         DeleteFile((STRPTR)dst);
         ok = report_text(j, "Cannot download", rpath, f->error);
     }
+    goto out;
+stop:
+    ok = FALSE;
 out:
     dst[dn] = 0;
     return ok;
@@ -559,7 +708,7 @@ static BOOL upload(ZJob *j, ZRemote *f, char *src, char *rdir, struct FileInfoBl
     }
     if (fib->fib_DirEntryType > 0) {
         LONG e;
-        if (!rem_mkdir(f, rdir) && !rem_isdir(f, rdir)) {       /* fine if it exists */
+        if (!NET(rem_mkdir(f, rdir)) && !is_dir(j, f, rdir)) {       /* fine if it exists */
             ok = report_text(j, "Cannot create folder", rdir, f->error);
             goto out;
         }
@@ -579,7 +728,7 @@ static BOOL upload(ZJob *j, ZRemote *f, char *src, char *rdir, struct FileInfoBl
         goto out;
     }
     date = fib->fib_Date.ds_Days * 86400 + fib->fib_Date.ds_Minute * 60 + fib->fib_Date.ds_Tick / TICKS_PER_SECOND;
-    if (j->policy != POL_REPLACE_ALL && rem_size(f, rdir, &osz) && !may_replace(j, rdir)) {
+    if (j->policy != POL_REPLACE_ALL && NET(rem_size(f, rdir, &osz)) && !may_replace(j, rdir)) {
         j->files_done++;
         ok = !j->abort && skipped(j);
         goto out;
@@ -588,8 +737,22 @@ static BOOL upload(ZJob *j, ZRemote *f, char *src, char *rdir, struct FileInfoBl
         ok = report(j, IoErr(), "Cannot open", src);
         goto out;
     }
-    if (rem_put(f, rdir, fh, date, &j->abort, &j->bytes_done))
-        ok = report_text(j, "Cannot upload", src, f->error);
+    {
+        ULONG base = j->bytes_done;
+        LONG err;
+        BOOL half;
+        /* (always from its start: what of it got there cannot be told for sure) */
+        while ((err = rem_put(f, rdir, fh, date, &j->abort, &j->bytes_done)) && !j->abort && again(j, f)) {
+            j->bytes_done = base;
+            if (Seek(fh, 0, OFFSET_BEGINNING) < 0)
+                break;
+        }
+        half = err && j->bytes_done > base && !f->lost;
+        if (err)
+            ok = report_text(j, "Cannot upload", src, f->error);
+        if (half)
+            rem_delete(f, rdir);        /* no half copies */
+    }
     Close(fh);
     j->files_done++;
 out:
@@ -601,7 +764,7 @@ out:
 
 static BOOL delete_remote(ZJob *j, ZRemote *f, char *rpath, int dir, int depth)
 {
-    ULONG n = strlen(rpath), left = j->left;
+    ULONG n = strlen(rpath), left = j->left, conn = j->again, sz;
     BOOL ok = TRUE;
     if (j->abort)
         return FALSE;
@@ -611,26 +774,39 @@ static BOOL delete_remote(ZJob *j, ZRemote *f, char *rpath, int dir, int depth)
     /* A link to a folder goes, never what is in that folder: only what is
      * a folder for certain, or will not go as a file, is emptied */
     if (dir <= 0) {
-        BOOL gone = rem_delete(f, rpath);
+        BOOL gone = NET(rem_delete(f, rpath)), link;
         /* SMB says yes for a folder with something in it, and leaves it */
-        if (gone && dir < 0 && f->smb && rem_isdir(f, rpath))
+        if (gone && dir < 0 && f->smb && is_dir(j, f, rpath))
             gone = FALSE;
+        /* it went, and the connection before the answer came */
+        if (!gone && conn != j->again && !is_dir(j, f, rpath) && !NET(rem_size(f, rpath, &sz)) && !j->abort)
+            gone = TRUE;
         if (gone) {
             j->files_done++;
             return TRUE;
         }
-        if (depth || !rem_isdir(f, rpath) || rem_islink(f, rpath))
+        if (depth || !is_dir(j, f, rpath))
+            return report_text(j, "Cannot delete", rpath, f->error);
+        do
+            link = rem_islink(f, rpath);
+        while (!link && again(j, f));
+        if (link || f->lost)            /* (not known is as good as yes) */
             return report_text(j, "Cannot delete", rpath, f->error);
     }
     {
         ZListing ls;
         ULONG i;
         listing_init(&ls);
-        if (rem_list(f, rpath, &ls))
+        if (!NET(!rem_list(f, rpath, &ls)))
             ok = report_text(j, "Cannot read", rpath, f->error);
         for (i = 0; i < ls.count; i++)
             if (entry_dir(ls.ent[i]) == 1) {
-                rem_mark_links(f, rpath, &ls);
+                if (!NET(rem_mark_links(f, rpath, &ls))) {
+                    /* what a link leads to must not be emptied: leave all of it */
+                    ok = report_text(j, "Cannot read", rpath, f->error);
+                    listing_free(&ls);
+                    return ok;
+                }
                 break;
             }
         for (i = 0; i < ls.count && ok && !j->abort; i++) {
@@ -644,7 +820,8 @@ static BOOL delete_remote(ZJob *j, ZRemote *f, char *rpath, int dir, int depth)
     }
     if (!ok || j->abort || j->left != left)
         return ok;                      /* something in it stays, so it does too */
-    if (!rem_rmdir(f, rpath))
+    conn = j->again;
+    if (!NET(rem_rmdir(f, rpath)) && (conn == j->again || is_dir(j, f, rpath) || j->abort))
         return report_text(j, "Cannot delete", rpath, f->error);
     j->files_done++;
     return TRUE;
@@ -665,7 +842,7 @@ static BOOL remote_copy(ZJob *j, char *src, char *dst, BOOL *ok)
     } else if (!(f = job_ftp(j, rs ? src : dst, rp, sizeof(rp))))
         j->abort = TRUE;
     else if (rs)
-        *ok = download(j, f, rp, dst, -1, 0);
+        *ok = download(j, f, rp, dst, -1, NO_SIZE, 0);
     else
         *ok = upload(j, f, src, rp, NULL, 0);
     return TRUE;
@@ -685,6 +862,7 @@ static void scan_dir(ZJob *j, char *path, struct FileInfoBlock *known, int depth
     ULONG n;
     BPTR l;
 
+    breathe(j);
     j->total_files++;
     if (j->op == OP_DELETE && known && known->fib_DirEntryType != ST_USERDIR)
         return;                         /* only the link goes */
@@ -801,6 +979,7 @@ static BOOL copy_file(ZJob *j, const char *src, const char *dst, struct FileInfo
             break;
         }
         j->bytes_done += n;
+        breathe(j);
         got += n;
         if (n < (LONG)j->bufsize && got == (ULONG)fib->fib_Size)
             break;                          /* all of it: no read for the end */
@@ -1299,6 +1478,7 @@ static void pack(ZJob *j)
         old = CurrentDir(dir);
         while (k < j->nsrc && !j->rc && !j->abort) {
             ULONG first = k, names = 0;
+            breathe(j);
             strcpy(cmd, zip ? "C:Zip -r -q" : "C:LhA -r -q a");
             len = strlen(cmd);
             add_quoted(cmd, &len, j->dest);
@@ -1326,6 +1506,8 @@ static void pack(ZJob *j)
         UnLock(dir);
         if (j->abort && !there)
             DeleteFile((STRPTR)j->dest);        /* no half archive */
+        if (j->rc || links)
+            j->left++;
         if (j->rc && !j->abort)
             ask(j, "Zorro - Compress", "OK", "%s could not pack everything (return code %d):\n"
                 "files may be missing from \"%s\".", zip ? "Zip" : "LhA", (int)j->rc, path_file(j->dest));
@@ -1393,6 +1575,7 @@ static void worker(void)
         undo_all(j);
 
     for (i = 0; i < j->nsrc && !j->abort; i++) {
+        breathe(j);
         BOOL hasinfo = j->op != OP_SYNC && companion(j, i, info, sizeof(info));
         BOOL ok;
         left = j->left;
@@ -1501,6 +1684,7 @@ static void worker(void)
                 if (ask(j, "Zorro", "Skip|Cancel", "Cannot open archive\n\"%s\"\n\n%s",
                         path_file(j->src[i]), arc_error(err)) != 1)
                     j->abort = TRUE;
+                j->left++;
                 break;
             }
             if ((l = CreateDir((STRPTR)dir))) UnLock(l);    /* it is an archive */
@@ -1565,13 +1749,9 @@ ULONG fileops_sigmask(void)
     return donesig >= 0 ? 1UL << donesig : 0;
 }
 
-static BOOL job_start(ZJob *j)
+static BOOL job_run(ZJob *j)
 {
-    if (zjob) {
-        gui_message("Zorro", "Another file operation is still running.\nPlease wait until it has finished.");
-        job_free(j);
-        return FALSE;
-    }
+    j->next = NULL;
     zjob = j;
     j->win = NULL;              /* not ours: it may be closed while the job runs */
     if (!CreateNewProcTags(NP_Entry, (ULONG)worker,
@@ -1585,11 +1765,153 @@ static BOOL job_start(ZJob *j)
                            TAG_DONE)) {
         zjob = NULL;
         job_free(j);
+        zhold = zwaiting != NULL;
         gui_message("Zorro", "Cannot start the file operation.");
         return FALSE;
     }
     gui_job_progress();
     return TRUE;
+}
+
+ULONG fileops_count(void)
+{
+    ULONG n = 0;
+    ZJob *j;
+    for (j = zwaiting; j; j = j->next)
+        n++;
+    return n;
+}
+
+/* the next one, if it may start */
+static void job_next(void)
+{
+    while (!zjob && zwaiting && !zhold) {
+        ZJob *j = zwaiting;
+        zwaiting = j->next;
+        job_run(j);
+    }
+    if (!zjob && !zwaiting)
+        zhold = FALSE;
+}
+
+/* takes j: starts it, or it waits for those before it. FALSE: not possible */
+static BOOL job_start(ZJob *j)
+{
+    static ULONG ids;
+    ZJob **pp;
+    char msg[80];
+    ULONG n;
+    j->id = ++ids;
+    if (!zjob && !zwaiting)
+        return job_run(j);
+    for (pp = &zwaiting; *pp; pp = &(*pp)->next)
+        ;
+    j->next = NULL;
+    *pp = j;
+    n = fileops_count() - (zjob ? 0 : 1);
+    if (zhold)
+        strcpy(msg, "It waits: the file operations are paused (Edit menu)");
+    else
+        snprintf(msg, sizeof(msg), "It starts after the %lu before it", (unsigned long)n);
+    if (!zhold && n == 1)
+        strcpy(msg, "It starts after the one before it");
+    gui_flash(msg);
+    return TRUE;
+}
+
+/* can j spoil something if what was before it was not done? */
+static BOOL takes_away(const ZJob *j)
+{
+    return j->op == OP_DELETE || j->op == OP_MOVE || j->op == OP_SYNC;
+}
+
+void fileops_pause(BOOL on)
+{
+    zhold = on && (zjob || zwaiting);
+    zheld = 0;
+    job_next();
+    gui_update_status();
+}
+
+static ZJob **job_find(ULONG id)
+{
+    ZJob **pp;
+    for (pp = &zwaiting; *pp; pp = &(*pp)->next)
+        if ((*pp)->id == id)
+            return pp;
+    return NULL;
+}
+
+/* one that waits is not to be done. FALSE: it does not wait (any more) */
+BOOL fileops_remove(ULONG id)
+{
+    ZJob **pp = job_find(id), *j;
+    if (!pp)
+        return FALSE;
+    j = *pp;
+    *pp = j->next;
+    job_free(j);
+    job_next();
+    gui_update_status();
+    return TRUE;
+}
+
+/* one that waits earlier (up) or later */
+BOOL fileops_shift(ULONG id, BOOL up)
+{
+    ZJob **pp = job_find(id), **qq, *a, *b;
+    if (!pp)
+        return FALSE;
+    if (up) {
+        for (qq = &zwaiting; *qq && (*qq)->next != *pp; qq = &(*qq)->next)
+            ;
+        if (!*qq)
+            return FALSE;
+        pp = qq;
+    }
+    a = *pp;
+    if (!(b = a->next))
+        return FALSE;
+    a->next = b->next;
+    b->next = a;
+    *pp = b;
+    return TRUE;
+}
+
+/* all of them: the running one is stopped, the others are not done */
+void fileops_cancel_all(void)
+{
+    ZJob *j;
+    while ((j = zwaiting)) {
+        zwaiting = j->next;
+        job_free(j);
+    }
+    fileops_abort();
+    job_next();
+    gui_update_status();
+}
+
+/* "Copy 3 items to Work:Pictures" */
+void fileops_text(const ZJob *j, char *buf, ULONG len)
+{
+    static const char *const ops[] = { "Copy", "Move", "Delete", "Extract", "Compress", "Synchronize", "Undo" };
+    char what[80], to[120];
+    const char *name = j->nsrc ? path_file(j->src[0]) : "";
+    if (j->nsrc == 1 && j->op != OP_SYNC)
+        snprintf(what, sizeof(what), "\"%.60s\"", name[0] ? name : j->src[0]);
+    else
+        snprintf(what, sizeof(what), "%lu %s", (unsigned long)(j->op == OP_UNDO ? j->nundo : j->nsrc), j->op == OP_SYNC ? "files" : "items");
+    to[0] = 0;
+    if (j->dest[0] && (j->op == OP_COPY || j->op == OP_MOVE || j->op == OP_EXTRACT || j->op == OP_PACK)) {
+        ZUrl u;
+        ULONG l;
+        const char *d = j->dest;
+        if (url_is_remote(d) && url_parse(d, &u)) {     /* without a password that may be in it */
+            snprintf(to, sizeof(to), "%s:%s", u.host, u.path);
+        } else
+            xstrlcpy(to, (l = strlen(d)) > 100 ? d + l - 100 : d, sizeof(to));
+    }
+    snprintf(buf, len, "%s %s%s%s", ops[j->op], what, to[0] ? j->op == OP_EXTRACT ? " in " : " to " : "", to);
 }
 
 static ZJob *job_new(int op, char **src, ULONG n, const char *dest)
@@ -1621,8 +1943,9 @@ void fileops_undo(void)
 {
     struct UStep *s = usteps;
     ZJob *j;
-    if (zjob) {
-        gui_message("Zorro", "Another file operation is still running.\nPlease wait until it has finished.");
+    if (zjob || zwaiting) {
+        gui_message("Zorro", zjob ? "Another file operation is still running.\nPlease wait until it has finished."
+                    : "There are file operations that still wait.\nLet them go on, or cancel them (Edit menu).");
         return;
     }
     if (!s) {
@@ -1634,7 +1957,7 @@ void fileops_undo(void)
         char q[160];
         snprintf(q, sizeof(q), "The last thing you did cannot be undone.\n\nUndo the %s of %lu item%s before it?",
                  undo_what[s->kind], (unsigned long)s->n, s->n == 1 ? "" : "s");
-        if (gui_easy(zwin, &es, NULL, (ULONG)q) != 1 || usteps != s || zjob)
+        if (gui_easy(zwin, &es, NULL, (ULONG)q) != 1 || usteps != s || zjob || zwaiting)
             return;
     }
     if (!(j = job_new(OP_UNDO, NULL, 0, NULL)))
@@ -1687,7 +2010,16 @@ void fileops_done(void)
         undo_push(j->ukind, j->undo, j->nundo);
     }
     j->undo = NULL;
+    /* What waits may count on this one: deleting what it was to copy. So none
+     * is started by itself after it was stopped, and none that takes something
+     * away after it left something out */
+    if (zwaiting && !zhold && (j->abort || (j->left && takes_away(zwaiting)))) {
+        zhold = TRUE;
+        zheld = j->abort ? 1 : 2;
+        operations_window(FALSE);
+    }
     job_free(j);
+    job_next();
     gui_update_status();
 }
 
@@ -1704,9 +2036,27 @@ static void pack_stop(void)
     Permit();
 }
 
+/* TRUE: nothing is going on, or the user does not mind */
+BOOL fileops_may_quit(void)
+{
+    struct EasyStruct es = { sizeof(struct EasyStruct), 0, (STRPTR)"Zorro", (STRPTR)"%s", (STRPTR)"Quit|Stay" };
+    char q[120];
+    ULONG n = fileops_count() + (zjob && !zjob->finished);
+    if (!n || zrexx_quiet)
+        return TRUE;
+    snprintf(q, sizeof(q), "%lu file operation%s not finished yet.\nQuit, and leave %s undone?",
+             (unsigned long)n, n == 1 ? " is" : "s are", n == 1 ? "it" : "them");
+    return gui_easy(zwin, &es, NULL, (ULONG)q) == 1;
+}
+
 /* wait for a running job (at quit) */
 void fileops_cleanup(void)
 {
+    ZJob *w;
+    while ((w = zwaiting)) {
+        zwaiting = w->next;
+        job_free(w);
+    }
     if (zjob) {
         fileops_abort();
         while (!zjob->finished) {
@@ -1761,6 +2111,16 @@ void fileops_paste_to(const char *dest)
     if (!nclip) {
         gui_flash("The clipboard is empty");
         return;
+    }
+    if (clipcut) {
+        /* they can be moved once; the clipboard is emptied when that is done */
+        BOOL twice = zjob && zjob->fromclip;
+        for (j = zwaiting; j; j = j->next)
+            twice |= j->fromclip;
+        if (twice) {
+            gui_flash("These files are being moved already");
+            return;
+        }
     }
     if (!(v = AllocVec(nclip * sizeof(char *), MEMF_ANY | MEMF_CLEAR)))
         return;
@@ -1986,9 +2346,10 @@ void fileops_trash(Pane *p)
     snprintf(msg, sizeof(msg), "%u item%s moved to %s (Ctrl+Z brings %s back)",
              n, n == 1 ? "" : "s", path_file(trash), n == 1 ? "it" : "them");
     if ((j = job_new(OP_MOVE, v, n, trash))) {
+        BOOL now = !zjob && !zwaiting;
         j->ukind = U_TRASH;
-        job_start(j);
-        gui_flash(msg);
+        if (job_start(j) && now)
+            gui_flash(msg);
     }
 }
 
@@ -2105,7 +2466,7 @@ void fileops_mkdir(Pane *p)
 }
 
 /* status bar text while a job runs */
-static ULONG percent(const ZJob *j)
+ULONG fileops_percent(const ZJob *j)
 {
     ULONG pct = 0;
     if (j->op == OP_DELETE) {
@@ -2123,12 +2484,12 @@ void fileops_info(char *buf, ULONG len)
     static const char *const ops[] = { "COPY", "MOVE", "DELETE", "EXTRACT", "COMPRESS", "SYNC", "UNDO" };
     ZJob *j = zjob;
     if (!j) {
-        xstrlcpy(buf, "NONE IDLE 0 0 0 0 0", len);
+        xstrlcpy(buf, zhold ? "NONE PAUSED 0 0 0 0 0" : "NONE IDLE 0 0 0 0 0", len);
         return;
     }
     snprintf(buf, len, "%s %s %lu %lu %lu %lu %lu %s", ops[j->op],
-             j->abort ? "STOPPING" : j->phase == PHASE_SCAN ? "SCANNING" : "WORKING",
-             (unsigned long)(j->phase == PHASE_SCAN ? 0 : percent(j)),
+             j->abort ? "STOPPING" : zhold ? "PAUSED" : j->broken ? "RECONNECTING" : j->phase == PHASE_SCAN ? "SCANNING" : "WORKING",
+             (unsigned long)(j->phase == PHASE_SCAN ? 0 : fileops_percent(j)),
              (unsigned long)j->files_done, (unsigned long)j->total_files,
              (unsigned long)j->bytes_done, (unsigned long)j->total_bytes, j->current);
 }
@@ -2137,19 +2498,32 @@ BOOL fileops_progress(char *buf, ULONG len)
 {
     ZJob *j = zjob;
     static const char *verbs[] = { "Copying", "Moving", "Deleting", "Extracting", "Compressing", "Syncing", "Undoing" };
-    if (!j)
-        return FALSE;
+    char more[40];
+    ULONG n = fileops_count();
+    if (!j) {
+        if (!n)
+            return FALSE;
+        snprintf(buf, len, "%lu file operation%s: see Edit, File Operations", (unsigned long)n, n == 1 ? " waits" : "s wait");
+        return TRUE;
+    }
+    more[0] = 0;
+    if (n)
+        snprintf(more, sizeof(more), "  +%lu waiting", (unsigned long)n);
     if (j->abort) {             /* (Zip hears of it only when it has listed all files) */
         pack_stop();
         xstrlcpy(buf, "Stopping...", len);
         return TRUE;
     }
-    if (j->phase == PHASE_SCAN) {
-        snprintf(buf, len, "Preparing... %u files found  (Esc cancels)", j->total_files);
+    if (j->broken) {
+        snprintf(buf, len, "The connection was lost: trying again...%s  (Esc cancels)", more);
         return TRUE;
     }
-    snprintf(buf, len, "%s %s  -  %u of %u  (%u%%)  (Esc cancels)",
-             verbs[j->op], j->current, j->files_done, j->total_files, percent(j));
+    if (j->phase == PHASE_SCAN) {
+        snprintf(buf, len, "%s... %u files found%s  (Esc cancels)", zhold ? "Paused" : "Preparing", j->total_files, more);
+        return TRUE;
+    }
+    snprintf(buf, len, "%s%s %s  -  %u of %u  (%u%%)%s  (Esc cancels)", zhold ? "Paused: " : "",
+             verbs[j->op], j->current, j->files_done, j->total_files, fileops_percent(j), more);
     return TRUE;
 }
 

@@ -14,7 +14,7 @@
 #include <intuition/classusr.h>
 
 #define ZORRO_NAME     "Zorro"
-#define ZORRO_VERSION  "1.82"
+#define ZORRO_VERSION  "1.83"
 #define ZSTR2(x) #x
 #define ZSTR(x) ZSTR2(x)
 #define ZORRO_DATE     "1.1.2027"
@@ -291,6 +291,7 @@ typedef struct ZPrefs {
     BOOL noclip;                /* ZorroClip does not start with Zorro */
     char theme[32];             /* icon theme, "" = Amiga icons */
     int  iconsize;              /* icon view: percent, 0 = 100 */
+    LONG netlimit;              /* file operations over the network: KB a second at most, 0 = no limit */
 } ZPrefs;
 extern ZPrefs zprefs;
 /* session.c: the windows open again at the next start */

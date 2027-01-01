@@ -56,7 +56,7 @@ static const char *cmd_names[CMD_COUNT] = {
     "REOPENWINDOWS", "WALLPAPER", "THEMES",
     "LARGERICONS", "SMALLERICONS", "NORMALICONS", "COMPARE", "PALETTE", "NEWVERSION", "WEBBROWSER", "UNDO", "THUMBNAILS", "PASSWORDS",
     "COPYPATH", "COPYNAME", "CLIPKEYS",
-    "DISKTOOL", "CLIPHISTORY", "SCREENSHOT", "KEYBOARD", "SYSREPORT"
+    "DISKTOOL", "CLIPHISTORY", "SCREENSHOT", "KEYBOARD", "SYSREPORT", "OPERATIONS"
 };
 
 ULONG cmd_from_name(const char *name)
@@ -127,7 +127,7 @@ RXF(rx_cmd)
     switch (c) {                        /* these do without a window */
     case CMD_NEWWINDOW: case CMD_QUIT: case CMD_ABOUT: case CMD_HELP: case CMD_REQS: case CMD_NEWVERSION: case CMD_WEBBROWSER: case CMD_UNDO:
     case CMD_EDITOPENWITH: case CMD_WALLPAPER: case CMD_THEMES: case CMD_INSTALLTHEME: case CMD_ABORT: case CMD_CLIPKEYS:
-    case CMD_DISKTOOL: case CMD_HISTORY: case CMD_SCREENSHOT: case CMD_KEYBOARD: case CMD_REPORT:
+    case CMD_DISKTOOL: case CMD_HISTORY: case CMD_SCREENSHOT: case CMD_KEYBOARD: case CMD_REPORT: case CMD_OPS:
         break;
     default:
         if (!need_window(ac))
@@ -326,15 +326,40 @@ RXF(rx_activate)
 
 /* 1 while files are copied, moved, deleted or packed: ZorroUpdate asks.
  * INFO: OPERATION STATE PERCENT FILES ALLFILES BYTES ALLBYTES NAME, always
- * with these words in this order (fileops_info) */
+ * with these words in this order (fileops_info). WAITING: how many come after
+ * it. PAUSE, CONTINUE; CANCEL: the running one, with ALL those that wait too;
+ * LIMIT: KB a second over the network, 0 for none */
 RXF(rx_job)
 {
+    ac->ac_RC = 0;
     if (ac->ac_ArgList[0]) {
         fileops_info(rxresult, sizeof(rxresult));
         ac->ac_Result = rxresult;
         return;
     }
-    ac->ac_Result = (STRPTR)(zjob ? "1" : "0");
+    if (ac->ac_ArgList[6]) {
+        LONG n = *(LONG *)ac->ac_ArgList[6];
+        if (n < 0 || n > 65000) {
+            ac->ac_RC = 10;
+            return;
+        }
+        zprefs.netlimit = n;
+        prefs_save();
+    }
+    if (ac->ac_ArgList[2] || ac->ac_ArgList[3])
+        fileops_pause(ac->ac_ArgList[2] != 0);
+    if (ac->ac_ArgList[4]) {
+        if (ac->ac_ArgList[5])
+            fileops_cancel_all();
+        else
+            fileops_abort();
+    }
+    if (ac->ac_ArgList[1]) {
+        snprintf(rxresult, sizeof(rxresult), "%lu", (unsigned long)fileops_count());
+        ac->ac_Result = rxresult;
+        return;
+    }
+    ac->ac_Result = (STRPTR)(zjob || zwaiting ? "1" : "0");
 }
 
 RXF(rx_quit)
@@ -435,7 +460,7 @@ static struct ARexxCmd rxcmds[] = {
     { (STRPTR)"USETHEME", 18, (APTR)rx_usetheme, (STRPTR)"NAME/A/F", 0, NULL, 0, 0, NULL },
     { (STRPTR)"REMOVETHEME", 19, (APTR)rx_removetheme, (STRPTR)"NAME/A/F", 0, NULL, 0, 0, NULL },
     { (STRPTR)"SYNC", 21, (APTR)rx_sync, (STRPTR)"MODE/N/A,NOSUB/S,CONTENTS/S,RUN/S", 0, NULL, 0, 0, NULL },
-    { (STRPTR)"JOB", 22, (APTR)rx_job, (STRPTR)"INFO/S", 0, NULL, 0, 0, NULL },
+    { (STRPTR)"JOB", 22, (APTR)rx_job, (STRPTR)"INFO/S,WAITING/S,PAUSE/S,CONTINUE/S,CANCEL/S,ALL/S,LIMIT/K/N", 0, NULL, 0, 0, NULL },
     { (STRPTR)"THEMES", 20, (APTR)rx_themes, NULL, 0, NULL, 0, 0, NULL },
     { NULL, 0, NULL, NULL, 0, NULL, 0, 0, NULL }
 };

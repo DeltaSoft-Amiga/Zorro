@@ -75,8 +75,8 @@ Zorro.smb: build/mod_smb.o build/smb.o build/libsmb2.a
 	@ls -l $@ | awk '{print "Zorro.smb:", $$5, "bytes"}'
 
 # four windows that are seldom opened. Zorro's variables are reached by their address (modmain.c)
-TOOLVARS := $(foreach v,zscr zdri zcur zjob ztheme,'-D$(v)=(*imp_$(v))')
-TOOLOBJS := $(addprefix build/,rename.o sync.o wallwin.o themewin.o)
+TOOLVARS := $(foreach v,zscr zdri zcur zjob zwaiting zhold zheld zprefs ztheme,'-D$(v)=(*imp_$(v))')
+TOOLOBJS := $(addprefix build/,rename.o sync.o wallwin.o themewin.o opswin.o)
 $(TOOLOBJS): CFLAGS += $(TOOLVARS)
 Zorro.tools: build/mod_tools.o $(TOOLOBJS)
 	$(CC) -nostdlib -nostartfiles -m$(CPU) -noixemul -s -o $@ $^ -lamiga -lgcc

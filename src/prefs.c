@@ -28,6 +28,7 @@ static void set_value(const char *k, const char *v)
     else if (!Stricmp((STRPTR)k, (STRPTR)"ZorroClip"))    zprefs.noclip = n == 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"Thumbnails"))   zprefs.nothumbs = n == 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"IconSize"))     zprefs.iconsize = n < 50 || n > 200 ? 0 : n;
+    else if (!Stricmp((STRPTR)k, (STRPTR)"NetworkLimit")) zprefs.netlimit = n < 0 || n > 65000 ? 0 : n;
     else if (!Stricmp((STRPTR)k, (STRPTR)"IconTheme"))    xstrlcpy(zprefs.theme, v, sizeof(zprefs.theme));
     else if (!Strnicmp((STRPTR)k, (STRPTR)"Pane", 4) && k[4] >= '0' && k[4] < '0' + ZPANES) {
         int i = k[4] - '0';
@@ -68,7 +69,7 @@ static ULONG put(char *out, ULONG n, ULONG len, const char *key, int pane, const
 
 void prefs_save(void)
 {
-    static char out[ZPANES * (ZPATH_MAX + 80) + 400];
+    static char out[ZPANES * (ZPATH_MAX + 80) + 700];
     ULONG n;
     BPTR l;
     int i;
@@ -84,6 +85,7 @@ void prefs_save(void)
     n = put(out, n, sizeof(out), "ZorroClip", -1, "", !zprefs.noclip);
     n = put(out, n, sizeof(out), "Thumbnails", -1, "", !zprefs.nothumbs);
     n = put(out, n, sizeof(out), "IconSize", -1, "", zprefs.iconsize);
+    n = put(out, n, sizeof(out), "NetworkLimit", -1, "", zprefs.netlimit);
     for (i = 0; i < ZPANES; i++) {
         n = put(out, n, sizeof(out), "Pane", i, "View", zprefs.view[i]);
         n = put(out, n, sizeof(out), "Pane", i, "Sort", zprefs.sort[i]);

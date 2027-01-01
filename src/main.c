@@ -126,7 +126,7 @@ static void tick(void)
     find_reap(FALSE);
     FOR_WINDOWS(c) {
     zcur = c;
-    if (zjob)
+    if (zjob || zwaiting)
         gui_job_progress();
     gui_flash_tick();
     gui_menus_tick();
@@ -151,6 +151,8 @@ static void tick(void)
     }
     }
     zcur = cur;
+    if ((zticks % 3) == 1)
+        operations_tick();
     if ((zticks % 10) == 4)
         desktop_tick();
     if ((zticks % 600) == 77)
@@ -372,7 +374,8 @@ int main(void)
         ULONG dsig = desktop_sigmask();
         ULONG psig = fwdport ? 1UL << fwdport->mp_SigBit : 0;
         ULONG asig = wbp_sigmask();
-        ULONG mask = wsig | nsig | tsig | rsig | fsig | dsig | psig | asig | thumbs_sigmask() | SIGBREAKF_CTRL_C;
+        ULONG osig = operations_sigmask();
+        ULONG mask = osig | wsig | nsig | tsig | rsig | fsig | dsig | psig | asig | thumbs_sigmask() | SIGBREAKF_CTRL_C;
         ULONG sig;
 
         if (busy) {
@@ -388,6 +391,8 @@ int main(void)
             break;
         if (sig & fsig)
             fileops_done();
+        if (sig & osig)
+            operations_input();
         if (sig & thumbs_sigmask())
             thumbs_done();
         if (sig & nsig)
@@ -437,6 +442,7 @@ out:
         DeleteMsgPort(fwdport);
         fwdport = NULL;
     }
+    operations_close();
     fileops_cleanup();
     find_reap(TRUE);
     if (!zwins)

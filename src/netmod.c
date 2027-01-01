@@ -182,10 +182,10 @@ struct T *p##_open(ZUrl *u, char *err, ULONG errlen) \
 void p##_close(struct T *s) { CALL(M, ZX_CLOSE, void (*)(struct T *))(s); } \
 LONG p##_list(struct T *s, const char *path, ZListing *l, char *err, ULONG errlen) \
 { return CALL(M, ZX_LIST, LONG (*)(struct T *, const char *, ZListing *, char *, ULONG))(s, path, l, err, errlen); } \
-LONG p##_stat(struct T *s, const char *path, BOOL *dir, ULONG *size) \
-{ return CALL(M, ZX_STAT, LONG (*)(struct T *, const char *, BOOL *, ULONG *))(s, path, dir, size); } \
-LONG p##_get(struct T *s, const char *path, BPTR out, LONG *utc, volatile BOOL *abort, volatile ULONG *bytes) \
-{ return CALL(M, ZX_GET, LONG (*)(struct T *, const char *, BPTR, LONG *, volatile BOOL *, volatile ULONG *))(s, path, out, utc, abort, bytes); } \
+LONG p##_stat(struct T *s, const char *path, BOOL *dir, ULONG *size, ULONG *when) \
+{ return CALL(M, ZX_STAT, LONG (*)(struct T *, const char *, BOOL *, ULONG *, ULONG *))(s, path, dir, size, when); } \
+LONG p##_get(struct T *s, const char *path, BPTR out, ULONG from, LONG *utc, volatile BOOL *abort, volatile ULONG *bytes) \
+{ return CALL(M, ZX_GET, LONG (*)(struct T *, const char *, BPTR, ULONG, LONG *, volatile BOOL *, volatile ULONG *))(s, path, out, from, utc, abort, bytes); } \
 LONG p##_put(struct T *s, const char *path, BPTR in, LONG utc, volatile BOOL *abort, volatile ULONG *bytes) \
 { return CALL(M, ZX_PUT, LONG (*)(struct T *, const char *, BPTR, LONG, volatile BOOL *, volatile ULONG *))(s, path, in, utc, abort, bytes); } \
 LONG p##_op(struct T *s, int op, const char *a, const char *b) \
@@ -259,6 +259,35 @@ void themes_window(void)
 {
     if (tools_say())
         CALL(M_TOOLS, ZX_THEMES, void (*)(void))();
+}
+
+void operations_window(BOOL front)
+{
+    char err[160];
+    if (front ? tools_say() : tools(err, sizeof(err)))
+        CALL(M_TOOLS, ZX_OPS, void (*)(BOOL))(front);
+}
+
+ULONG operations_sigmask(void)
+{
+    return mods[M_TOOLS].ex ? CALL(M_TOOLS, ZX_OPSSIG, ULONG (*)(void))() : 0;
+}
+
+void operations_input(void)
+{
+    CALL(M_TOOLS, ZX_OPSINPUT, void (*)(void))();
+}
+
+void operations_tick(void)
+{
+    if (mods[M_TOOLS].ex)
+        CALL(M_TOOLS, ZX_OPSTICK, void (*)(void))();
+}
+
+void operations_close(void)
+{
+    if (mods[M_TOOLS].ex)
+        CALL(M_TOOLS, ZX_OPSCLOSE, void (*)(void))();
 }
 
 /* AmiSSL of the calling task */

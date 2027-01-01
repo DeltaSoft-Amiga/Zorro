@@ -637,8 +637,8 @@ void compare_window(void)
     ULONG shown = 0;
     int i;
 
-    if (zjob) {
-        gui_flash("Wait until the running file operation has finished");
+    if (zjob || zwaiting) {
+        gui_flash("Wait until the file operations have finished");
         return;
     }
     if (!(c = AllocVec(sizeof(Cmp), MEMF_ANY | MEMF_CLEAR)))

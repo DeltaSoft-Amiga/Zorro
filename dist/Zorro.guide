@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.82 (1.1.2027)
+@$VER: Zorro.guide 1.83 (1.1.2027)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.82@{ub}
+                    @{b}Zorro 1.83@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -18,6 +18,7 @@
    @{" Other alphabets    " link Alphabets}
    @{" Keyboard           " link Keys}
    @{" Archives and disks " link Archives}
+   @{" File operations    " link Operations}
    @{" FTP, SFTP and SMB  " link Network}
    @{" ARexx              " link ARexx}
    @{" Settings           " link Settings}
@@ -39,7 +40,7 @@ All files are shown, also those without a .info icon; in the icon view they get 
 
 Images are shown as small pictures there. They are read one by one, those in sight first, and kept in the drawer Thumbs next to Zorro (at most 12 MB; you can delete it at any time), so each is read only once. An image needs a DataType for its format; View > Images as Small Pictures turns this off.
 
-Copying, moving and deleting run in the background: the window stays usable, and the progress is shown in the status bar (Esc stops the job).
+Copying, moving and deleting run in the background: the window stays usable, and the progress is shown in the status bar (Esc stops the job). What you start meanwhile waits for its turn, see @{"File operations" link Operations}.
 @endnode
 
 @node Requirements "Requirements"
@@ -74,7 +75,7 @@ Double-click "Install-Zorro" and choose a drawer (SYS:Utilities by default). The
 
 The start choice is a small script, SYS:WBStartup/Zorro; delete it (and its icon) to undo it.
 
-To install by hand, copy Zorro, Zorro.sftp, Zorro.smb, Zorro.text, Zorro.tools, ZorroUpdate, Zorro.info and Zorro.guide to one drawer, anywhere. Zorro.text writes names in other alphabets, and Zorro.tools has the windows for renaming many files, comparing folders, icon themes and Change Wallpaper: Zorro loads them when they are first needed. Zorro.sftp and Zorro.smb are the parts for those servers: Zorro loads them when you first open one, and does without them (and their memory) until then.
+To install by hand, copy Zorro, Zorro.sftp, Zorro.smb, Zorro.text, Zorro.tools, ZorroUpdate, Zorro.info and Zorro.guide to one drawer, anywhere. Zorro.text writes names in other alphabets, and Zorro.tools has the windows for renaming many files, comparing folders, icon themes, file operations and Change Wallpaper: Zorro loads them when they are first needed. Zorro.sftp and Zorro.smb are the parts for those servers: Zorro loads them when you first open one, and does without them (and their memory) until then.
 @endnode
 
 @node Using "Using Zorro"
@@ -282,6 +283,27 @@ Edit/Extract Here unpacks the selected archives into a folder named after each o
 ADF and HDF images are mounted read-only as DA9: (DA8:...) with DAControl and shown in Devices; they are ejected when Zorro quits.
 @endnode
 
+@node Operations "File operations"
+@{b}File operations@{ub}
+
+One copying, moving, deleting, compressing or extracting is done at a time. Start more of them, and they are done one after the other, in the order you started them; the status bar says how many wait. Edit > File Operations... (also in the menu of the desktop) shows them in a window of its own, which can stay open:
+
+  Pause, Continue   the running one stands still, and no other is started
+  Stop This One     ends the running one (as Esc does)
+  Earlier, Later    change the order of those that wait
+  Remove            the chosen one is not done
+  Cancel All        all of them
+  Network speed     how fast files may go to and from servers, so that
+                    there is something left for others. The change counts
+                    at once, and is kept
+
+What waits may count on what is before it: a file is copied, and then deleted here. So when you stop one, those after it do not start by themselves: the window opens, and Continue starts them. It is the same when something was left out (a file you chose to skip) and the next one in line would move or delete files.
+
+Undo, and Compare and Sync, need all of them to be done first. A packer (LhA, Zip) at work cannot be paused, only stopped.
+
+Quitting Zorro while something runs or waits asks first.
+@endnode
+
 @node Network "FTP, SFTP and SMB"
 @{b}FTP, SFTP and SMB@{ub}
 
@@ -296,6 +318,8 @@ Zorro asks for the user name and the password when they are needed, and keeps th
 Go/Saved Passwords... shows for which servers something is saved, and forgets one of them or all. A saved password that the server does not take any more is asked for again.
 
 The names and passwords are in ENVARC:Zorro/Logins, encrypted (ChaCha20-Poly1305) with a key that Zorro makes at random the first time, so it is different on every Amiga. The key is S:Zorro.key. A copy of ENVARC: alone is of no use to anybody, but who has both files, or sits at this Amiga, can open the servers: do not give S:Zorro.key away, and do not save passwords on an Amiga that others use. Without the key file the saved passwords are lost, and Zorro asks again.
+
+When the connection breaks while files are copied or deleted, Zorro makes a new one by itself, six times within about a minute, and then asks. A big file that is fetched goes on where it stopped, if it is still the same one on the server; one that is sent starts again. The speed can be limited, see @{"File operations" link Operations}.
 
 SFTP checks the identity of the server: the first time, Zorro shows the key's SHA256 fingerprint and remembers it in ENVARC:Zorro/known_hosts when you trust it. If the key of a known server changes, Zorro refuses to connect.
 
@@ -326,7 +350,7 @@ Port: ZORRO
                       THUMBNAILS, PASSWORDS, COPYPATH, COPYNAME,
                       CLIPKEYS (ZorroClip on or off),
                       DISKTOOL, CLIPHISTORY, SCREENSHOT, KEYBOARD,
-                      INFO, HELP, REQUIREMENTS, SYSREPORT,
+                      INFO, HELP, REQUIREMENTS, SYSREPORT, OPERATIONS,
                       THEME0..THEME16, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
   STATUS              returns the status bar text
@@ -334,10 +358,15 @@ Port: ZORRO
   SELECT NAME/A       moves the cursor to a name (quote it: 'SELECT x')
   ERROR               returns the last error of GO
   BUSY PANE/N         returns 1 while file types and icons still load
-  JOB INFO/S          returns 1 while files are copied, moved or deleted.
-                      INFO: what is done, always these words: operation
+  JOB INFO/S,WAITING/S,PAUSE/S,CONTINUE/S,CANCEL/S,ALL/S,LIMIT/K/N
+                      returns 1 while files are copied, moved or deleted,
+                      or something waits. WAITING: how many wait. PAUSE,
+                      CONTINUE: all of them; CANCEL: the running one, or
+                      with ALL every one. LIMIT: KB a second over the
+                      network, 0 for no limit. INFO: what is done, always these words: operation
                       (NONE, COPY, MOVE, DELETE, EXTRACT, COMPRESS, SYNC,
-                      UNDO), state (IDLE, SCANNING, WORKING, STOPPING),
+                      UNDO), state (IDLE, SCANNING, WORKING, STOPPING,
+                      PAUSED, RECONNECTING),
                       percent, files done, of how many, bytes done, of
                       how many, and the name of the file
   ACTIVATE            brings the window to front
@@ -738,6 +767,18 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 
 @node History "History"
 @{b}History@{ub}
+
+1.83 (1.1.2027)
+  - several file operations: what you start while one runs waits for its
+    turn. Edit > File Operations... shows them: pause, order, cancel
+  - servers: a limit for the speed; when the connection breaks, a new one is
+    made, and a big file that is fetched goes on where it stopped
+  - a file that could not be sent whole is not left half on the server
+  - FTP: with a connection that broke while a folder was deleted, what a
+    link in it leads to was not safe
+  - stopping is quick also when the server does not answer
+  - ARexx: JOB WAITING, PAUSE, CONTINUE, CANCEL, LIMIT; OPERATIONS
+  - fixed: quitting stopped a copy without asking
 
 1.82 (1.1.2027)
   - Project > System Report... (also on the desktop, and the Shell command

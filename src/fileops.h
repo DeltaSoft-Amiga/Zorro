@@ -8,6 +8,8 @@ enum { POL_ASK, POL_REPLACE_ALL, POL_SKIP_ALL };
 enum { PHASE_SCAN, PHASE_WORK };
 
 typedef struct ZJob {
+    struct ZJob *next;           /* while it waits */
+    ULONG   id;                  /* a number of its own */
     int     op;
     char  **src;                 /* full paths */
     ULONG   nsrc;
@@ -25,6 +27,12 @@ typedef struct ZJob {
     BOOL    fresh;               /* the folder copied into was made just now: nothing is in it */
     int     policy;
     ULONG   left;                /* things skipped so far */
+    volatile BOOL still;         /* it is paused, and stands still */
+    volatile BOOL broken;        /* the connection to the server was lost: trying to get a new one */
+    int     tries;               /* ... so many times, */
+    ULONG   again;               /* ... and so many were made */
+    ULONG   best, bestf;         /* the bytes and files that were done when one broke last */
+    ULONG   due;                 /* speed limit: when the next block may come (net_pace) */
     BOOL    kept;                /* OP_MOVE: some originals stay because of that */
     char    sbuf[ZPATH_MAX], dbuf[ZPATH_MAX];   /* the paths being worked on */
     struct ZArc *arc;            /* archive being read (worker side) */
@@ -38,7 +46,10 @@ typedef struct ZJob {
     ULONG   bufsize;
 } ZJob;
 
-extern ZJob *zjob;
+extern ZJob *zjob;                                          /* the running one */
+extern ZJob *zwaiting;                                      /* those after it */
+extern BOOL  zhold;                                         /* paused */
+extern int   zheld;                                         /* why: 0 by the user, 1 the last one was stopped, 2 it left something out */
 
 BOOL  fileops_init(void);
 ULONG fileops_sigmask(void);
@@ -47,6 +58,21 @@ void  fileops_cleanup(void);
 void  fileops_abort(void);
 BOOL  fileops_progress(char *buf, ULONG len);
 void  fileops_info(char *buf, ULONG len);                  /* the same for scripts (ARexx: JOB INFO) */
+
+ULONG fileops_percent(const ZJob *j);
+ULONG fileops_count(void);                                  /* how many wait */
+void  fileops_pause(BOOL on);
+BOOL  fileops_remove(ULONG id);                             /* these two: one that waits, by its id */
+BOOL  fileops_shift(ULONG id, BOOL up);
+void  fileops_cancel_all(void);
+void  fileops_text(const ZJob *j, char *buf, ULONG len);    /* "Copy 3 items to Work:Pictures" */
+BOOL  fileops_may_quit(void);                               /* asks when there is something left to do */
+/* opswin.c (Zorro.tools) */
+void  operations_window(BOOL front);                        /* opens it; front: make it the active one */
+ULONG operations_sigmask(void);
+void  operations_input(void);
+void  operations_tick(void);
+void  operations_close(void);
 
 void  clip_set(Pane *p, BOOL cut);
 ULONG clip_count(void);

@@ -182,6 +182,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Move to Other Pane  Shift+F6", 0, 0, 0, (APTR)CMD_MOVE_OTHER },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Compare and Sync Folders...", 0, 0, 0, (APTR)CMD_COMPARE },
+    {  NM_ITEM, (STRPTR)"File Operations...", 0, 0, 0, (APTR)CMD_OPS },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Rename...  F2",      0, 0, 0, (APTR)CMD_RENAME },
     {  NM_ITEM, (STRPTR)"Move to Trash  Del", 0, 0, 0, (APTR)CMD_TRASH },
@@ -912,7 +913,7 @@ void gui_update_status(void)
 {
     if (!zwin || zticks < G->flash_until)
         return;
-    if (zjob) {
+    if (zjob || zwaiting) {
         gui_job_progress();
         return;
     }
@@ -1457,6 +1458,8 @@ void gui_show(const char *path)
  * other windows open, only this window closes */
 static BOOL gui_hide(void)
 {
+    if (!zdesk && nwindows() < 2 && !fileops_may_quit())
+        return TRUE;
     zcur->closing = TRUE;
     return zdesk != NULL || nwindows() > 1;
 }
@@ -1982,7 +1985,7 @@ BOOL gui_command(ULONG cmd)
     case CMD_LOCATION:   activate_path(); break;
     case CMD_QUIT:
         if (!zdesk)
-            return FALSE;
+            return !fileops_may_quit();
         {
             ZWinCtx *c;
             FOR_WINDOWS(c)
@@ -2129,6 +2132,7 @@ BOOL gui_command(ULONG cmd)
         return c ? gui_command(c) : TRUE;
     }
     case CMD_ABORT:      fileops_abort(); break;
+    case CMD_OPS:        operations_window(TRUE); break;
     case CMD_PREVIEW:    toggle_preview(); break;
     case CMD_EXTRACT:    fileops_extract(p); break;
     case CMD_COMPRESS:   fileops_compress(p); break;

@@ -307,10 +307,12 @@ LONG smb_list(ZSmb *z, const char *path, ZListing *l, char *err, ULONG errlen)
     return l->error;
 }
 
-LONG smb_stat(ZSmb *z, const char *path, BOOL *dir, ULONG *size)
+LONG smb_stat(ZSmb *z, const char *path, BOOL *dir, ULONG *size, ULONG *when)
 {
     char share[128], rest[ZPATH_MAX * 2];
     struct smb2_stat_64 st;
+    if (when)
+        *when = 0;
     split(path, share, sizeof(share), rest, sizeof(rest));
     if (!share[0] || !rest[0]) {            /* the server, or a share */
         *dir = TRUE;
@@ -325,6 +327,8 @@ LONG smb_stat(ZSmb *z, const char *path, BOOL *dir, ULONG *size)
     }
     *dir = st.smb2_type == SMB2_TYPE_DIRECTORY;
     *size = st.smb2_size > 0xFFFFFFFFULL ? 0xFFFFFFFF : (ULONG)st.smb2_size;
+    if (when)
+        *when = (ULONG)st.smb2_mtime;
     return 0;
 }
 
@@ -332,12 +336,12 @@ LONG smb_stat(ZSmb *z, const char *path, BOOL *dir, ULONG *size)
 int smb2_set_write_time(struct smb2_context *smb2, struct smb2fh *fh, time_t secs);
 
 /* utc: the file's date, seconds since 1978 (NULL: not wanted) */
-LONG smb_get(ZSmb *z, const char *path, BPTR out, LONG *utc, volatile BOOL *abort, volatile ULONG *bytes)
+LONG smb_get(ZSmb *z, const char *path, BPTR out, ULONG from, LONG *utc, volatile BOOL *abort, volatile ULONG *bytes)
 {
     char share[128], rest[ZPATH_MAX * 2];
     struct smb2fh *fh;
     UBYTE *buf;
-    LONG err = 0, n = 0, chunk;
+    LONG err = 0, n = 0, chunk, most;
 
     split(path, share, sizeof(share), rest, sizeof(rest));
     if (!use_share(z, share))
@@ -345,6 +349,7 @@ LONG smb_get(ZSmb *z, const char *path, BPTR out, LONG *utc, volatile BOOL *abor
     chunk = smb2_get_max_read_size(z->ctx);
     if (chunk <= 0 || chunk > CHUNK)
         chunk = CHUNK;
+    most = chunk;
     if (!(buf = AllocVec(chunk, MEMF_ANY)))
         return ERROR_NO_FREE_STORE;
     if (!(fh = smb2_open(z->ctx, rest, O_RDONLY))) {
@@ -364,7 +369,15 @@ LONG smb_get(ZSmb *z, const char *path, BPTR out, LONG *utc, volatile BOOL *abor
             if (utc && st.smb2_mtime > EPOCH_DIFF)
                 *utc = (LONG)(st.smb2_mtime - EPOCH_DIFF);
         }
-        while (!*abort && left > 0 &&
+        if (from) {
+            if (!sized || from > left || smb2_lseek(z->ctx, fh, from, SEEK_SET, NULL) < 0) {
+                smb2_close(z->ctx, fh);
+                FreeVec(buf);
+                return ERROR_SEEK_ERROR;
+            }
+            left -= from;
+        }
+        while (!*abort && left > 0 && (chunk = net_chunk(most)) > 0 &&
                (n = smb2_read(z->ctx, fh, buf, left < (uint64_t)chunk ? (ULONG)left : (ULONG)chunk)) > 0) {
             if (Write(out, buf, n) != n) {
                 err = IoErr();
@@ -372,6 +385,7 @@ LONG smb_get(ZSmb *z, const char *path, BPTR out, LONG *utc, volatile BOOL *abor
             }
             *bytes += n;
             left -= n;
+            net_pace(n);
         }
         if (sized && left > 0 && !n && !err && !*abort) {
             snprintf(z->err, sizeof(z->err), "Download failed: the file ended early");
@@ -409,7 +423,7 @@ LONG smb_put(ZSmb *z, const char *path, BPTR in, LONG utc, volatile BOOL *abort,
         FreeVec(buf);
         return ERROR_WRITE_PROTECTED;
     }
-    while (!*abort && (n = Read(in, buf, chunk)) > 0) {
+    while (!*abort && (n = Read(in, buf, net_chunk(chunk))) > 0) {
         UBYTE *p = buf;
         while (n > 0) {
             LONG w = smb2_write(z->ctx, fh, p, n);
@@ -421,6 +435,7 @@ LONG smb_put(ZSmb *z, const char *path, BPTR in, LONG utc, volatile BOOL *abort,
             p += w;
             n -= w;
             *bytes += w;
+            net_pace(w);
         }
         if (err)
             break;

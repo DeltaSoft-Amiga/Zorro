@@ -119,7 +119,7 @@ enum {
     DM_ABOUT, DM_QUIT, DM_FORMAT, DM_EMPTYTRASH, DM_SHELL,
     DM_WALLPAPER, DM_SETWALL,
     DM_BYNAME, DM_BYTYPE, DM_BYDATE, DM_BYSIZE,     /* Clean Up By */
-    DM_NETWORK, DM_NEWVERSION, DM_EDITPROGRAMS, DM_WEB, DM_UNDO, DM_DISKTOOL, DM_HISTORY, DM_SCREENSHOT, DM_KEYBOARD, DM_REPORT,
+    DM_NETWORK, DM_NEWVERSION, DM_EDITPROGRAMS, DM_WEB, DM_UNDO, DM_DISKTOOL, DM_HISTORY, DM_SCREENSHOT, DM_KEYBOARD, DM_REPORT, DM_OPS,
     DM_APPBASE = 1000,          /* + index in toolserial[]: a Tools menu item */
     DM_PROGBASE = 2000          /* + line of the Programs menu (programs.c) */
 };
@@ -139,6 +139,7 @@ static struct NewMenu dnewmenu[] = {
     {   NM_SUB, (STRPTR)"Screenshot...",        0, 0, 0, (APTR)DM_SCREENSHOT },
     {   NM_SUB, (STRPTR)"Keyboard Languages...", 0, 0, 0, (APTR)DM_KEYBOARD },
     {  NM_ITEM, (STRPTR)"Undo",                 (STRPTR)"Z", 0, 0, (APTR)DM_UNDO },
+    {  NM_ITEM, (STRPTR)"File Operations...",   0, 0, 0, (APTR)DM_OPS },
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Redraw All",           0, 0, 0, (APTR)DM_REDRAW },
     {  NM_ITEM, (STRPTR)"Update All",           0, 0, 0, (APTR)DM_UPDATE },
@@ -1373,6 +1374,7 @@ static BOOL menu_pick(ULONG id)
     case DM_REPORT:   tool_run("ZorroReport", "SHOW"); break;
     case DM_EDITPROGRAMS: programs_edit(); break;
     case DM_UNDO:       fileops_undo(); break;
+    case DM_OPS:        operations_window(TRUE); break;
     case DM_NEWVERSION: tool_run("ZorroUpdate", NULL); break;
     case DM_SETWALL:
         for (i = 0; i < nic; i++)
@@ -1392,7 +1394,7 @@ static BOOL menu_pick(ULONG id)
         struct EasyStruct es = { sizeof(es), 0, (UBYTE *)"Zorro",
                                  (UBYTE *)"Close the Zorro desktop?\nWorkbench's own icons come back.",
                                  (UBYTE *)"Close|Cancel" };
-        if (gui_easy(zdesk, &es, NULL) == 1)
+        if (gui_easy(zdesk, &es, NULL) == 1 && (zwins || fileops_may_quit()))
             return FALSE;
         break;
     }
@@ -2094,7 +2096,7 @@ void desktop_tick(void)
     if (dmenus_stale)
         build_menus();
     /* copies started from the desktop: progress in the screen title */
-    if (zjob && fileops_progress(title, sizeof(title))) {
+    if ((zjob || zwaiting) && fileops_progress(title, sizeof(title))) {
         SetWindowTitles(zdesk, (UBYTE *)~0, (UBYTE *)title);
         showing = TRUE;
     } else if (showing) {

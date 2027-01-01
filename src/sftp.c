@@ -273,6 +273,8 @@ void sftp_close(ZSftp *z)
 {
     if (!z)
         return;
+    if (z->ssh && z->lost)
+        libssh2_session_set_timeout(z->ssh, 1000);      /* nobody is there to say goodbye to */
     if (z->sftp)
         libssh2_sftp_shutdown(z->sftp);
     if (z->ssh) {
@@ -293,7 +295,7 @@ static ULONG attr_size(const LIBSSH2_SFTP_ATTRIBUTES *a)
     return !(a->flags & LIBSSH2_SFTP_ATTR_SIZE) ? 0 : a->filesize > 0xFFFFFFFFULL ? 0xFFFFFFFF : (ULONG)a->filesize;
 }
 
-LONG sftp_stat(ZSftp *z, const char *path, BOOL *dir, ULONG *size)
+LONG sftp_stat(ZSftp *z, const char *path, BOOL *dir, ULONG *size, ULONG *when)
 {
     LIBSSH2_SFTP_ATTRIBUTES a;
     char p8[ZPATH_MAX * 2];
@@ -304,6 +306,8 @@ LONG sftp_stat(ZSftp *z, const char *path, BOOL *dir, ULONG *size)
     }
     *dir = LIBSSH2_SFTP_S_ISDIR(a.permissions);
     *size = attr_size(&a);
+    if (when)
+        *when = a.flags & LIBSSH2_SFTP_ATTR_ACMODTIME ? a.mtime : 0;
     return 0;
 }
 
@@ -354,7 +358,7 @@ LONG sftp_list(ZSftp *z, const char *path, ZListing *l, char *err, ULONG errlen)
 }
 
 /* utc: the file's date, seconds since 1978 (NULL: not wanted) */
-LONG sftp_get(ZSftp *z, const char *path, BPTR out, LONG *utc, volatile BOOL *abort, volatile ULONG *bytes)
+LONG sftp_get(ZSftp *z, const char *path, BPTR out, ULONG from, LONG *utc, volatile BOOL *abort, volatile ULONG *bytes)
 {
     LIBSSH2_SFTP_HANDLE *h;
     char p8[ZPATH_MAX * 2], *buf;
@@ -369,12 +373,15 @@ LONG sftp_get(ZSftp *z, const char *path, BPTR out, LONG *utc, volatile BOOL *ab
         FreeVec(buf);
         return ERROR_OBJECT_NOT_FOUND;
     }
-    while (!*abort && (n = libssh2_sftp_read(h, buf, CHUNK)) > 0) {
+    if (from)
+        libssh2_sftp_seek64(h, from);
+    while (!*abort && (n = libssh2_sftp_read(h, buf, net_chunk(CHUNK))) > 0) {
         if (Write(out, buf, n) != n) {
             err = IoErr();
             break;
         }
         *bytes += n;
+        net_pace(n);
     }
     if (!err && !*abort && n < 0) {
         set_sftp_err(z, "Download failed");
@@ -407,7 +414,7 @@ LONG sftp_put(ZSftp *z, const char *path, BPTR in, LONG utc, volatile BOOL *abor
         FreeVec(buf);
         return ERROR_WRITE_PROTECTED;
     }
-    while (!*abort && (n = Read(in, buf, CHUNK)) > 0) {
+    while (!*abort && (n = Read(in, buf, net_chunk(CHUNK))) > 0) {
         char *p = buf;
         while (n > 0) {
             ssize_t w = libssh2_sftp_write(h, p, n);
@@ -419,6 +426,7 @@ LONG sftp_put(ZSftp *z, const char *path, BPTR in, LONG utc, volatile BOOL *abor
             p += w;
             n -= w;
             *bytes += w;
+            net_pace(w);
         }
         if (err)
             break;
