@@ -56,12 +56,12 @@ def until(a, want="NONE IDLE", t=60):
     pic(a, "late"); raise Bad("waited for %r: %s %s" % (want, seen[-1:], line[-25:]))
 def files(a, d): return sorted(a.do("FailAt 30", "List >T:n %s FILES LFORMAT %%n" % d, "Type T:n").split())
 def base(a, n=8, kb=3000):
-    d = a.work + "/big"; os.makedirs(d); [open(d + "/b%d" % i, "wb").write(os.urandom(kb * 1000)) for i in range(n)]
+    d = a.work + "/big"; a.do("Delete >NIL: Work:big ALL QUIET", t=40); os.makedirs(d, exist_ok=True); [open(d + "/b%d" % i, "wb").write(os.urandom(kb * 1000)) for i in range(n)]
     a.do("Delete >NIL: RAM:to RAM:big RAM:t2 ALL QUIET", "MakeDir RAM:to RAM:big RAM:t2", "Copy Work:big RAM:big QUIET", "Echo >RAM:one one", "Echo >RAM:two two", t=60)
     fresh(a, "GO RAM:big", "CMD SPLITV", "GO RAM:to 1", "CMD VIEWLIST"); time.sleep(1)
 def copying(a): rexx(a, "ACTIVATE", "CMD SELALL", "CMD COPYOTHER", "JOB PAUSE"); time.sleep(.5); i = info(a); need("it runs, paused", i[0][1].split()[:2], ["COPY", "PAUSED"]); return i
 def same_files(a, n=8):
-    shutil.rmtree(a.work + "/chk", ignore_errors=True); a.do("Copy >NIL: RAM:to Work:chk ALL", t=60); need("files", sum(1 for i in range(n) if os.path.exists(a.work + "/chk/b%d" % i) and md5(a.work + "/chk/b%d" % i) == md5(a.work + "/big/b%d" % i)), n)
+    c = "chk%d" % (time.time() * 10); a.do("Copy >NIL: RAM:to Work:%s ALL" % c, t=60); c = a.work + "/" + c; need("files", sum(1 for i in range(n) if os.path.exists(c + "/b%d" % i) and md5(c + "/b%d" % i) == md5(a.work + "/big/b%d" % i)), n)
 # --- the queue
 def q_order(a):
     """two wait for a paused one, and are done in their order"""
@@ -139,9 +139,9 @@ def start(a, up):
     rexx(a, "CMD SELALL"); a.do("Run >NIL: <NIL: rx \"address ZORRO; 'CMD COPYOTHER'\""); e = time.time() + 5
     while time.time() < e and rexx(a, "JOB")[0][1] == "0": time.sleep(.1)
 def check(a, d, up):
-    shutil.rmtree(a.work + "/chk", ignore_errors=True)
-    if not up: a.do("Copy >NIL: RAM:net Work:chk ALL", t=90)
-    x, y = (net.tree(a.work + "/nsrc"), net.tree(d)) if up else (net.tree(d), net.tree(a.work + "/chk")); need("the same %d files" % len(x), sorted(set(x.items()) ^ set(y.items()))[:6], [])
+    chk = "chk%d" % (time.time() * 10)      # (a new one each time: see net.ram)
+    if not up: a.do("Copy >NIL: RAM:net Work:%s ALL" % chk, t=90)
+    x, y = (net.tree(a.work + "/nsrc"), net.tree(d)) if up else (net.tree(d), net.tree(a.work + "/" + chk)); need("the same %d files" % len(x), sorted(set(x.items()) ^ set(y.items()))[:6], [])
 def limit(proto, up):
     def fn(a):
         d, c = netgo(a, proto, up, 1000); rexx(a, "JOB LIMIT " + os.environ.get("LIM", "100")); t = time.time(); start(a, up); until(a, "COPY WORKING", 20); t = time.time(); until(a, r"COPY WORKING [1-9]\d ", 20); pic(a, "limit-" + proto); until(a, t=40); s = time.time() - t; check(a, d, up); k = 100 / int(os.environ.get("LIM", "100")); need("seconds: %.1f" % s, 8 * k < s < 12 * k + 8, True); return "%.1f s" % s
