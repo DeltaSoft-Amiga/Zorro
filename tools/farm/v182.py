@@ -50,6 +50,10 @@ def job(a):
     if extra(a): a.key("ESC"); time.sleep(1)
     poll(); a.do("Delete >NIL: %sto/#? QUIET" % V); rexx(a, "CMD SELALL", "CMD COPYOTHER", "CMD ABORT"); poll(20); need("stopped", count() < 8, True)
     return "%d looks, %s" % (len(seen), sorted({(w[0], w[1]) for w in seen}))
+def rx_icons(a):
+    """a window that begins with icons: SELECT, and letters typed (1.79 to 1.81 chose nothing, and read wrong memory)"""
+    fresh(a, "CMD VIEWICONS", "GO Work:smp"); time.sleep(1); rexx(a, "CMD CLOSE"); quit_zorro(a); a.do("Run >NIL: <NIL: SYS:Utilities/Zorro Work:smp", "Wait 3"); o = rexx(a, "SELECT empty", "SELECTED", "SELECTED 1", "CMD SELALL", "SELECT pic.png", "SELECTED", "SELECTED 1")
+    need("one", (o[1][1], o[2][1][-5:]), ("1", "empty")); need("only", (o[5][1], o[6][1][-7:]), ("1", "pic.png")); front(a); a.do("@text read"); time.sleep(.5); o = rexx(a, "SELECTED", "SELECTED 1"); pic(a, "icons"); need("typed", (o[0][1], o[1][1][-10:]), ("1", "readme.txt")); a.key("RIGHT"); a.key("LEFT"); return ""
 # --- the report
 def rep(a):
     r = a.do("C:zreport", 'Echo "RC=$RC"', t=60); need("RC", "RC=0" in r, True)
@@ -112,7 +116,7 @@ def adf_pick(a):
     """no file named: it asks; Cancel; then with the keyboard"""
     go(a, "ZorroDisk", "FLOPPY"); at(a, "ZorroDisk", 544, 120); time.sleep(2); pic(a, "pick1"); n = len([w for w in a.wins() if "B" not in w["f"] and w["w"] > 160]); need("asks for a file", n, 2); w = [w for w in a.wins() if "A" in w["f"]][0]; a.click(w["x"] + 8, w["y"] + 5); time.sleep(1); need("Cancel", len([w for w in a.wins() if "B" not in w["f"] and w["w"] > 160]), 1)
     a.do("@key 37"); time.sleep(2); need("key M", len([w for w in a.wins() if "B" not in w["f"] and w["w"] > 160]), 2); a.key("RET"); time.sleep(1); idle(a, "ZorroDisk"); pic(a, "pick2"); need("RAM:Disk.adf", "901120" in a.do("List RAM:Disk.adf"), True); return ""
-CASES = (rx_all, rx_many, rx_mem, rx_desk, job, rep, rep_menu, rep_nomv, rep_ver, adf, adf_os, adf_ask, adf_pick)
+CASES = (rx_all, rx_icons, rx_many, rx_mem, rx_desk, job, rep, rep_menu, rep_nomv, rep_ver, adf, adf_os, adf_ask, adf_pick)
 if __name__ == "__main__":
     import subprocess
     c = [f for f in CASES + (look2,) if f.__name__ in sys.argv[1:] or not sys.argv[1:] and f is not look2]

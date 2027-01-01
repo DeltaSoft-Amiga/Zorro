@@ -403,7 +403,15 @@ void pane_select_all(Pane *p, BOOL on)
 /* select rows [a..b] (any order) and nothing else; the cursor goes to 'cur' */
 static void select_range(Pane *p, LONG a, LONG b, LONG cur)
 {
-    ls_select(&p->ls, a, b, TRUE);
+    LONG i;
+    if (a > b) {
+        i = a;
+        a = b;
+        b = i;
+    }
+    /* (not through p->ls: a pane that began with icons has made no list yet) */
+    for (i = 0; i < p->nrows; i++)
+        p->rows[i]->sel = i >= a && i <= b;
     p->cursor = cur;
     show_row(p, cur);
 }
