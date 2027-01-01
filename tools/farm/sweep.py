@@ -25,6 +25,7 @@ def rows(name, part, of):
         dx, dy = (23, 15) if big else (20, 9)
         ys = list(range(w["y"] + 3, w["y"] + w["h"] - 2, dy))
         ys = [y for y in ys if y < w["y"] + int(TOP)] if TOP else ys[part::of]
+        if os.environ.get("SWEEP_Y"): ys = [int(v) for v in os.environ["SWEEP_Y"].split(",")] * 9        # only these rows
         random.Random(time.time() + part).shuffle(ys)       # time may run out: other rows next time
         for y in ys:
             if time.time() > end: return "%d clicks, time up at row %d of %d" % (clicks, ys.index(y), len(ys))

@@ -1492,16 +1492,17 @@ static BOOL ask_github(void)
 /* is there a newer release of a program of others, in its own repository? Then
  * p is that one. Nothing is said when it cannot be told: what the catalogue
  * has is good, too. FALSE: stopped */
+static BOOL asked[CAT_PARTS];       /* in this check() */
+
 static BOOL ask_makers(const CatPart *part)
 {
     static GhLatest newest[CAT_PARTS];
-    static BOOL asked[CAT_PARTS];
     CatPart *p = &cat.part[part - cat.part];
     GhLatest g;
     char url[160], *j;
     LONG n;
     int k = part - cat.part;
-    if (!p->repo || p->get.version == newest[k].version)
+    if (!p->repo)
         return TRUE;
     if (!asked[k] && (j = AllocVec(ANSWER, MEMF_ANY))) {
         snprintf(url, sizeof(url), "https://api.github.com/repos/%s/releases/latest", p->repo);
@@ -1894,6 +1895,7 @@ static void prefs_save(void)
 static BOOL check(void)
 {
     int i;
+    memset(asked, 0, sizeof(asked));    /* another list may have them in another order */
     if (!ask_github())
         return FALSE;
     /* those that are here; the others are asked about when they are wanted */

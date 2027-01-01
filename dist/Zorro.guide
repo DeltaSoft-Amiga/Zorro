@@ -1,5 +1,5 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.85 (2.1.2027)
+@$VER: Zorro.guide 1.85 (1.1.2027)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
@@ -798,7 +798,7 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 @node History "History"
 @{b}History@{ub}
 
-1.85 (2.1.2027)
+1.85 (1.1.2027)
   - Tools is a menu of its own, in the file manager and on the desktop, with
     all the tools in it; what is not installed is ghosted
   - the installer and ZorroUpdate have two programs of others: AmiPart

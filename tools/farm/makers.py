@@ -125,6 +125,15 @@ def nomui(a):
 def old(a):
     """ZorroUpdate 1.1, of Zorro 1.77 to 1.84, with this list"""
     prep(a); shutil.copy(D + "/ZorroUpdate-1.1", a.sys + "/Utilities/"); z = lambda x: zu(a, x, prog="ZorroUpdate-1.1"); return "\n   ".join([z("CHECK"), z("PART amipart"), z("PART igame"), "made: %s" % [d for d in ("Tools/iGame", "Tools/AmiPart", "AmiPart", "iGame") if os.path.exists(a.sys + "/" + d)]])
+def again(a):
+    """Check Now twice in one window: a new list with the programs in another order, and a newer release"""
+    global PARTS
+    prep(a); r = []; zu(a, "PART igame"); a.do("Run >NIL: <NIL: SYS:Utilities/ZorroUpdate"); time.sleep(5); w = next(w for w in a.wins() if w["t"] == "ZorroUpdate"); now = lambda: (a.click(w["x"] + 60, w["y"] + w["h"] - 14), time.sleep(8)); now(); a.shot(OUT + "/makers-again1.png")
+    b = PARTS.split("\npart "); i = next(k for k, x in enumerate(b) if x.startswith("amipart")); j = next(k for k, x in enumerate(b) if x.startswith("igame")); b[i], b[j] = b[j], b[i]; PARTS = "\npart ".join(b); open(a.work + "/net/catalogue", "wb").write(cat(9))
+    u = unpack(EX + IG); new = {n: re.sub(rb"(\$VER: iGame )3\.0\.0", rb"\g<1>3.1.0", x) for n, x in u.items()}; answer(a, "iGame", lha(new.items()), "iGame-v3.1.0-20270201.lha", "v3.1.0"); now(); a.shot(OUT + "/makers-again2.png")
+    a.click(w["x"] + 180, w["y"] + w["h"] - 14); time.sleep(3); q = [x for x in a.wins() if x["t"] == "ZorroUpdate" and x["h"] < 200]; r.append("asks %s" % q)
+    if q: a.click(q[0]["x"] + 40, q[0]["y"] + q[0]["h"] - 12)
+    time.sleep(12); a.shot(OUT + "/makers-again3.png"); r.append("iGame 3.1: %s, AmiPart: %s" % (b"iGame 3.1.0" in tree(a, "Tools/iGame")["iGame"], os.path.exists(a.sys + "/Tools/AmiPart"))); return "\n   ".join(r)
 def gui(a):
     prep(a); r = []; p = OUT + "/makers-"; a.do("Run >NIL: <NIL: SYS:Utilities/ZorroUpdate"); time.sleep(5); top = lambda: next(w for w in a.wins() if w["t"] == "ZorroUpdate")
     def but(k): w = top(); bw = (w["w"] - 16) / 5; a.click(int(w["x"] + 8 + bw * (k + .5)), w["y"] + w["h"] - 14)
@@ -151,7 +160,7 @@ def mk():
         subprocess.run(["make", "-C", t, "ZorroUpdate"], check=True, stdout=subprocess.DEVNULL); shutil.copy(t + "/ZorroUpdate", D + "/" + out)
 if __name__ == "__main__":
     if sys.argv[2:] == ["mk"]: mk(); sys.exit()
-    T = [f for f in (fresh, newer, broken, places, classes, nomui, old, gui) if not sys.argv[2:] or f.__name__ in sys.argv[2:]]; c = os.environ.get("CPU"); k = dict(cpu=c) if c else {}
+    T = [f for f in (fresh, newer, broken, places, classes, nomui, old, again, gui) if not sys.argv[2:] or f.__name__ in sys.argv[2:]]; c = os.environ.get("CPU"); k = dict(cpu=c) if c else {}
     if c: TT = [("fresh" + x, lambda a, x=x: fresh(a, x)) for x in c.split(",")]; k = {}
     else: TT = [(f.__name__, f) for f in T]
     t = time.time(); res = run(TT, lambda a: None, n=len(TT), **k); print("%d done in %d s" % (len(res), time.time() - t))
