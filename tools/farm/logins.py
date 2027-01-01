@@ -2,7 +2,7 @@
 from net import *
 from net import wait as nwait
 # (impacket's answer to a wrong password is damaged: only Samba and SFTP here)
-U = {"sftp": ("sftp://10.0.2.2:2222/", "t", "t"), "samba": ("smb://10.0.2.2:4446/share/", os.environ["USER"], "test")}
+U = {"sftp": ("sftp://10.0.2.2:2222/", "t", "t"), "samba": ("smb://10.0.2.2:%d/share/" % SP, os.environ["USER"], "test")}
 def asks(a): return next((w for w in a.wins() if w["t"].startswith("Connect to 10.")), None)
 def start(a, first=False):
     if asks(a): raise AssertionError("an old window is open")
