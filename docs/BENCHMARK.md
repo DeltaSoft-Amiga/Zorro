@@ -208,8 +208,41 @@ CaffeineOS μετρήθηκε και το Magellan.
 - **3.2 και 3.9, φάκελοι με υποφακέλους:** Το Zorro είναι ίσο με το C:Copy.
 - **Μεγάλο αρχείο:** Όλοι είναι ίσοι, γιατί μετράει μόνο ο δίσκος.
 - **CaffeineOS:** Το Workbench του είναι το πιο γρήγορο στα μικρά αρχεία. Το
-  C:Copy και το Zorro είναι πιο αργά εκεί απ' ό,τι στα άλλα συστήματα. Δεν
-  έχει βρεθεί ακόμη γιατί.
+  C:Copy και το Zorro είναι πιο αργά εκεί απ' ό,τι στα άλλα συστήματα. Η αιτία
+  είναι το AutoUpdateWB (δες παρακάτω).
+
+### Γιατί το CaffeineOS αντιγράφει πιο αργά: AutoUpdateWB
+
+Όταν η επιφάνεια είναι το Workbench, το `SYS:WBStartup/Finish` του CaffeineOS
+ξεκινά το `SYS:WBStartup/Disabled/AutoUpdateWB`. Αυτό αλλάζει (patch) το DOS,
+ώστε τα παράθυρα του Workbench να ενημερώνονται όταν αλλάζουν αρχεία. Έτσι, για
+κάθε πρόγραμμα εκτός από το ίδιο το Workbench:
+- η δημιουργία αρχείου θέλει περίπου διπλάσιο χρόνο
+- η διαγραφή θέλει 3–4 φορές περισσότερο
+
+Με το Magellan (`WBENV` dopus) το AutoUpdateWB δεν ξεκινά.
+
+Βρέθηκε με αντίγραφα του CaffeineOS που έτρεχαν μαζί, το καθένα με κάτι
+αφαιρεμένο. Σε κάθε αντίγραφο μετρήθηκε η δημιουργία, η διαγραφή, το Lock και
+το SetFileDate 1.000 φορές στη RAM:. Δεν έκαναν καμία διαφορά:
+- ο χειριστής της RAM: (ram 44.24)
+- τα SaferPatches, TrueMultiAssigns, StackAttack, TagLife, CopyMemAIO
+- το MCP και τα άλλα προγράμματα του WBStartup
+- τα υπόλοιπα προγράμματα του `Finish`
+
+Αντιγραφή 10.000 αρχείων από Work: σε RAM:. Έτρεξαν 4 μηχανές μαζί με φορτίο
+περίπου 8, άρα μετράει η σύγκριση και όχι οι απόλυτοι χρόνοι:
+
+| CaffeineOS | με AutoUpdateWB | χωρίς |
+|---|---|---|
+| Zorro | 4,6 | 3,6 |
+| C:Copy | 5,9 | 4,3 |
+| Workbench | 3,8 | 3,8 |
+
+Χωρίς το AutoUpdateWB, το Zorro φτάνει το Workbench. Για να το σβήσεις, βάζεις
+`;` μπροστά από τη γραμμή του στο `SYS:WBStartup/Finish`. Τότε τα παράθυρα του
+Workbench δεν ανανεώνονται μόνα τους όταν άλλο πρόγραμμα αλλάζει αρχεία. Τα
+παράθυρα του Zorro ανανεώνονται κανονικά με το notify του DOS.
 
 ### English: boot and copy speed, AmigaOS 3.2, 3.9 and CaffeineOS with Zorro 1.81 (1 Jan 2027)
 
@@ -285,5 +318,38 @@ stops changing.
 - **3.2 and 3.9, drawers with subdrawers:** Zorro matches C:Copy.
 - **One large file:** all are equal, because only the disk counts.
 - **CaffeineOS:** its Workbench is the fastest with small files. C:Copy and
-  Zorro are slower there than on the other systems. The cause has not been
-  found yet.
+  Zorro are slower there than on the other systems. The cause is AutoUpdateWB
+  (see below).
+
+**Why CaffeineOS copies more slowly: AutoUpdateWB.** When the desktop is
+Workbench, CaffeineOS's `SYS:WBStartup/Finish` starts
+`SYS:WBStartup/Disabled/AutoUpdateWB`. It patches DOS so that Workbench windows
+update when files change. As a result, for every program except Workbench
+itself:
+- creating a file takes about twice as long
+- deleting a file takes 3–4 times as long
+
+With Magellan (`WBENV` dopus) AutoUpdateWB is not started.
+
+This was found by running CaffeineOS copies side by side, each with one thing
+removed. On each copy, file create, delete, Lock and SetFileDate were timed
+1,000 times in RAM:. None of these made any difference:
+- the RAM: handler (ram 44.24)
+- SaferPatches, TrueMultiAssigns, StackAttack, TagLife and CopyMemAIO
+- MCP and the other WBStartup programs
+- the other programs started by `Finish`
+
+Copying 10,000 files from Work: to RAM:, with 4 machines side by side at a load
+of about 8, so compare the rows with each other rather than reading the
+absolute times:
+
+| CaffeineOS | with AutoUpdateWB | without |
+|---|---|---|
+| Zorro | 4.6 | 3.6 |
+| C:Copy | 5.9 | 4.3 |
+| Workbench | 3.8 | 3.8 |
+
+Without AutoUpdateWB, Zorro matches Workbench. To turn it off, put `;` in front
+of its line in `SYS:WBStartup/Finish`. Workbench windows then no longer refresh
+by themselves when another program changes files. Zorro's windows still refresh
+through DOS notification.
