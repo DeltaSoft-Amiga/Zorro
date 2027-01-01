@@ -103,7 +103,7 @@ def q_speed(a):
     for k, v in ((0, 0), (0, 70), (3, None), (1, None), (0, 2000)):
         if v is not None: rexx(a, "JOB LIMIT %d" % v)
         rexx(a, "CMD OPERATIONS"); time.sleep(1); w = a.active(); need("window", w["t"], OPS); x, y = w["x"] + 300, w["y"] + w["h"] - 18; a.shot(OUT + "/v183-speed%d.png" % len(got))
-        if v is None: a.drag(x, y, x, y + 10 * k); time.sleep(.6); a.shot(OUT + "/v183-speed%db.png" % len(got))
+        if v is None: a.drag(x, y, x, y - 12 * k); time.sleep(.6); a.shot(OUT + "/v183-speed%db.png" % len(got))
         got.append(lim()); a.key("ESC"); time.sleep(.5)
     need("chosen one by one", got[2] != got[1] and got[2] in (0, 10, 25, 50, 100, 250, 500, 1000, 2000) and got[3] != got[2], True); return str(got)
 def q_all(a):
