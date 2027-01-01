@@ -57,6 +57,7 @@
 #include "utext.h"
 #include "ctxmenu.h"
 #include "desktop.h"
+#include "cmd.h"
 #include "wbpatch.h"
 #include "fileops.h"
 
@@ -119,7 +120,7 @@ enum {
     DM_ABOUT, DM_QUIT, DM_FORMAT, DM_EMPTYTRASH, DM_SHELL,
     DM_WALLPAPER, DM_SETWALL,
     DM_BYNAME, DM_BYTYPE, DM_BYDATE, DM_BYSIZE,     /* Clean Up By */
-    DM_NETWORK, DM_NEWVERSION, DM_EDITPROGRAMS, DM_WEB, DM_UNDO, DM_DISKTOOL, DM_HISTORY, DM_SCREENSHOT, DM_KEYBOARD, DM_REPORT, DM_OPS,
+    DM_NETWORK, DM_NEWVERSION, DM_EDITPROGRAMS, DM_WEB, DM_UNDO, DM_DISKTOOL, DM_HISTORY, DM_SCREENSHOT, DM_KEYBOARD, DM_REPORT, DM_OPS, DM_METER, DM_AMIPART, DM_IGAME,
     DM_APPBASE = 1000,          /* + index in toolserial[]: a Tools menu item */
     DM_PROGBASE = 2000          /* + line of the Programs menu (programs.c) */
 };
@@ -131,13 +132,7 @@ static struct NewMenu *dynmenu;  /* and after its lines, their texts */
 static struct NewMenu dnewmenu[] = {
     { NM_TITLE, (STRPTR)"Desktop",              0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"File Manager",         (STRPTR)"N", 0, 0, (APTR)DM_BROWSER },
-    {  NM_ITEM, (STRPTR)"Web Browser",          (STRPTR)"B", 0, 0, (APTR)DM_WEB },
     {  NM_ITEM, (STRPTR)"Execute Command...",   (STRPTR)"E", 0, 0, (APTR)DM_EXECUTE },
-    {  NM_ITEM, (STRPTR)"Tools",                0, 0, 0, 0 },
-    {   NM_SUB, (STRPTR)"Disk Space, ADF, Duplicates...", 0, 0, 0, (APTR)DM_DISKTOOL },
-    {   NM_SUB, (STRPTR)"Clipboard History...", 0, 0, 0, (APTR)DM_HISTORY },
-    {   NM_SUB, (STRPTR)"Screenshot...",        0, 0, 0, (APTR)DM_SCREENSHOT },
-    {   NM_SUB, (STRPTR)"Keyboard Languages...", 0, 0, 0, (APTR)DM_KEYBOARD },
     {  NM_ITEM, (STRPTR)"Undo",                 (STRPTR)"Z", 0, 0, (APTR)DM_UNDO },
     {  NM_ITEM, (STRPTR)"File Operations...",   0, 0, 0, (APTR)DM_OPS },
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
@@ -145,10 +140,7 @@ static struct NewMenu dnewmenu[] = {
     {  NM_ITEM, (STRPTR)"Update All",           0, 0, 0, (APTR)DM_UPDATE },
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Change Wallpaper...",  0, 0, 0, (APTR)DM_WALLPAPER },
-    {  NM_ITEM, (STRPTR)"Network...",           0, 0, 0, (APTR)DM_NETWORK },
     {  NM_ITEM, (STRPTR)"Edit Programs Menu...", 0, 0, 0, (APTR)DM_EDITPROGRAMS },
-    {  NM_ITEM, (STRPTR)"Check for New Version...", 0, 0, 0, (APTR)DM_NEWVERSION },
-    {  NM_ITEM, (STRPTR)"System Report...",     0, 0, 0, (APTR)DM_REPORT },
     {  NM_ITEM, NM_BARLABEL,                    0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"About Zorro...",       0, 0, 0, (APTR)DM_ABOUT },
     {  NM_ITEM, (STRPTR)"Quit Desktop...",      (STRPTR)"Q", 0, 0, (APTR)DM_QUIT },
@@ -173,7 +165,50 @@ static struct NewMenu dnewmenu[] = {
 };
 #define N_DNEWMENU (sizeof(dnewmenu) / sizeof(dnewmenu[0]) - 1)
 
-/* the fixed menus plus a Tools menu with the programs' AppMenuItems */
+/* the Tools menu: what the installer puts in (a ghosted one is not here), and below
+ * them the programs' AppMenuItems */
+static const struct NewMenu toolmenu[] = {
+    { NM_TITLE, (STRPTR)"Tools",             0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Disk Space, ADF, Duplicates...", 0, 0, 0, (APTR)DM_DISKTOOL },
+    {  NM_ITEM, (STRPTR)"Clipboard History...", 0, 0, 0, (APTR)DM_HISTORY },
+    {  NM_ITEM, (STRPTR)"Screenshot...", 0, 0, 0, (APTR)DM_SCREENSHOT },
+    {  NM_ITEM, (STRPTR)"Keyboard Languages...", 0, 0, 0, (APTR)DM_KEYBOARD },
+    {  NM_ITEM, (STRPTR)"System Meter", 0, 0, 0, (APTR)DM_METER },
+    {  NM_ITEM, (STRPTR)"Network...", 0, 0, 0, (APTR)DM_NETWORK },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Web Browser", (STRPTR)"B", 0, 0, (APTR)DM_WEB },
+    {  NM_ITEM, (STRPTR)"AmiPart, Hard Disks...", 0, 0, 0, (APTR)DM_AMIPART },
+    {  NM_ITEM, (STRPTR)"iGame, WHDLoad Games...", 0, 0, 0, (APTR)DM_IGAME },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"System Report...", 0, 0, 0, (APTR)DM_REPORT },
+    {  NM_ITEM, (STRPTR)"Check for New Version...", 0, 0, 0, (APTR)DM_NEWVERSION },
+};
+#define N_TOOLMENU ((LONG)(sizeof(toolmenu) / sizeof(toolmenu[0])))
+
+/* the same items of the file manager's menu: deps.c knows their programs */
+static ULONG tool_cmd(ULONG dm)
+{
+    switch (dm) {
+    case DM_DISKTOOL:   return CMD_DISKTOOL;
+    case DM_HISTORY:    return CMD_HISTORY;
+    case DM_SCREENSHOT: return CMD_SCREENSHOT;
+    case DM_KEYBOARD:   return CMD_KEYBOARD;
+    case DM_METER:      return CMD_METER;
+    case DM_NETWORK:    return CMD_NETWORK;
+    case DM_WEB:        return CMD_WEBBROWSER;
+    case DM_AMIPART:    return CMD_AMIPART;
+    case DM_IGAME:      return CMD_IGAME;
+    case DM_REPORT:     return CMD_REPORT;
+    case DM_NEWVERSION: return CMD_NEWVERSION;
+    }
+    return CMD_NONE;
+}
+
+void desktop_menus_stale(void)
+{
+    dmenus_stale = TRUE;                /* desktop_tick */
+}
+
 /* the menu keeps pointing at its texts, and the program that added a line
  * may remove it while the menu is open: a copy */
 static STRPTR menu_text(char **at, const char *s, ULONG len)
@@ -188,8 +223,8 @@ static void build_menus(void)
 {
     struct NewMenu *nm;
     char *txt, *end;
-    LONG lines = N_DNEWMENU + 2, bytes = 0;
-    LONG n = N_DNEWMENU, nt = 0;
+    LONG lines = N_DNEWMENU + N_TOOLMENU + 3, bytes = 0;
+    LONG n = N_DNEWMENU, nt = 0, i;
     ZApp *a;
 
     dmenus_stale = FALSE;
@@ -222,13 +257,18 @@ static void build_menus(void)
     end = txt + bytes;
     CopyMem(dnewmenu, nm, sizeof(struct NewMenu) * N_DNEWMENU);
     n += programs_menu(nm + n, DM_PROGBASE);
+    CopyMem((APTR)toolmenu, nm + n, sizeof(toolmenu));
+    for (i = 0; i < N_TOOLMENU; i++)
+        if (nm[n + i].nm_UserData && tool_missing(tool_cmd((ULONG)nm[n + i].nm_UserData)))
+            nm[n + i].nm_Flags |= NM_ITEMDISABLED;
+    n += N_TOOLMENU;
     for (a = wbp_first(); a; a = wbp_next(a)) {
         ZApp *b;
         if (a->type != ZAPP_MENU || a->usekey || nt >= MAX_TOOLS || n >= lines - 1 || txt > end)
             continue;
         if (!nt) {
-            nm[n].nm_Type = NM_TITLE;
-            nm[n++].nm_Label = (STRPTR)"Tools";
+            nm[n].nm_Type = NM_ITEM;
+            nm[n++].nm_Label = NM_BARLABEL;
         }
         nm[n].nm_Type = NM_ITEM;
         if (!strcmp(a->text, "~")) {        /* ToolsMenu's separator */
@@ -1372,6 +1412,9 @@ static BOOL menu_pick(ULONG id)
     case DM_SCREENSHOT: tool_run("ZorroShot", NULL); break;
     case DM_KEYBOARD: tool_run("ZorroKeys", NULL); break;
     case DM_REPORT:   tool_run("ZorroReport", "SHOW"); break;
+    case DM_METER:    tool_run("ZorroMeter", NULL); break;
+    case DM_AMIPART:  prog_run("AmiPart"); break;
+    case DM_IGAME:    prog_run("iGame"); break;
     case DM_EDITPROGRAMS: programs_edit(); break;
     case DM_UNDO:       fileops_undo(); break;
     case DM_OPS:        operations_window(TRUE); break;
@@ -2206,6 +2249,8 @@ BOOL desktop_handle(void)
         case IDCMP_ACTIVEWINDOW:        /* back from the editor, perhaps */
             if (programs_changed())
                 dmenus_stale = TRUE;    /* desktop_tick */
+            if (tools_changed())
+                gui_tools_changed();
             break;
         }
     }

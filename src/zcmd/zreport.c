@@ -2,7 +2,7 @@
  * zreport [TO file] [SHOW] - what a report of a fault needs to know about this Amiga: AmigaOS, processor, memory,
  * screen, boards, and the versions of the libraries and programs Zorro works with.
  *
- * It is C:zreport, and the same program is ZorroReport next to Zorro (Project > System Report...). Started without a
+ * It is C:zreport, and the same program is ZorroReport next to Zorro (Tools > System Report...). Started without a
  * Shell, or with SHOW, it writes RAM:Zorro-Report.txt and opens it.
  *
  * It opens no library to look at it (some start a whole TCP/IP stack): what is in memory says its version itself, the

@@ -160,7 +160,28 @@ int cat_parse(char *text, long len, Catalogue *c)
             cur->about = line;
         else if (!strcmp(k, "into")) {
             k = word(&line);
-            cur->into = !strcmp(k, "tachyon") ? INTO_TACHYON : !strcmp(k, "fonts") ? INTO_FONTS : INTO_NONE;
+            cur->into = !strcmp(k, "tachyon") ? INTO_TACHYON : !strcmp(k, "fonts") ? INTO_FONTS :
+                        !strcmp(k, "program") ? INTO_PROGRAM : !strcmp(k, "mui") ? INTO_MUI : INTO_NONE;
+            if (cur->into == INTO_PROGRAM || cur->into == INTO_MUI) {
+                cur->prog = word(&line);
+                if (!plain_name(cur->prog) || strlen(cur->prog) > 20)
+                    return 0;
+            }
+        } else if (!strcmp(k, "github")) {
+            char *s;
+            cur->repo = s = word(&line);
+            cur->pattern = word(&line);
+            /* owner/name */
+            if (!(s = strchr(s, '/')) || strlen(cur->repo) > 80 || !*cur->pattern || strlen(cur->pattern) > 60)
+                return 0;
+            *s = 0;
+            if (!plain_name(cur->repo) || !plain_name(s + 1))
+                return 0;
+            *s = '/';
+        } else if (!strcmp(k, "keep")) {
+            cur->keep = line;
+        } else if (!strcmp(k, "with")) {
+            cur->with = line;
         } else if (!strcmp(k, "needs"))
             while (*(k = word(&line)))
                 cur->needs |= !strcmp(k, "mui") ? NEEDS_MUI : !strcmp(k, "fpu") ? NEEDS_FPU : NEEDS_LATER;
@@ -184,7 +205,7 @@ int cat_parse(char *text, long len, Catalogue *c)
     if (nout)
         nout[-1] = 0;                   /* the last line's end */
     for (cur = c->part; cur < c->part + c->nparts; cur++)
-        if (cur->into == INTO_NONE || (cur->into == INTO_FONTS && !cur->nfiles))
+        if (cur->into == INTO_NONE || (cur->into == INTO_FONTS && !cur->nfiles) || (cur->repo && cur->into != INTO_PROGRAM))
             cur->needs |= NEEDS_LATER;
     return done && c->serial && c->program.size;
 }

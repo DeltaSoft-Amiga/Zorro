@@ -152,21 +152,12 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Leave Out on Desktop", 0, 0, 0, (APTR)CMD_LEAVEOUT },
     {  NM_ITEM, (STRPTR)"Information...  Alt+Enter", 0, 0, 0, (APTR)CMD_INFO },
     {  NM_ITEM, (STRPTR)"Open Location...", (STRPTR)"L", 0, 0, (APTR)CMD_LOCATION },
-    {  NM_ITEM, (STRPTR)"Web Browser",       0, 0, 0, (APTR)CMD_WEBBROWSER },
-    {  NM_ITEM, (STRPTR)"Tools",             0, 0, 0, 0 },
-    {   NM_SUB, (STRPTR)"Disk Space, ADF, Duplicates...", 0, 0, 0, (APTR)CMD_DISKTOOL },
-    {   NM_SUB, (STRPTR)"Clipboard History...", 0, 0, 0, (APTR)CMD_HISTORY },
-    {   NM_SUB, (STRPTR)"Screenshot...",     0, 0, 0, (APTR)CMD_SCREENSHOT },
-    {   NM_SUB, (STRPTR)"Keyboard Languages...", 0, 0, 0, (APTR)CMD_KEYBOARD },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"All Commands...  Ctrl+Shift+P", 0, 0, 0, (APTR)CMD_PALETTE },
     {  NM_ITEM, (STRPTR)"Edit Open With Rules...", 0, 0, 0, (APTR)CMD_EDITOPENWITH },
     {  NM_ITEM, (STRPTR)"Reopen Windows at Start", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_SESSION },
-    {  NM_ITEM, (STRPTR)"Copy, Paste in All Programs", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_CLIPKEYS },
     {  NM_ITEM, (STRPTR)"Manual...  Help",    0, 0, 0, (APTR)CMD_HELP },
     {  NM_ITEM, (STRPTR)"Requirements...",    0, 0, 0, (APTR)CMD_REQS },
-    {  NM_ITEM, (STRPTR)"System Report...",   0, 0, 0, (APTR)CMD_REPORT },
-    {  NM_ITEM, (STRPTR)"Check for New Version...", 0, 0, 0, (APTR)CMD_NEWVERSION },
     {  NM_ITEM, (STRPTR)"About Zorro...",    0, 0, 0, (APTR)CMD_ABOUT },
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Quit",             (STRPTR)"Q", 0, 0, (APTR)CMD_QUIT },
@@ -254,6 +245,21 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Connect to Server...", (STRPTR)"K", 0, 0, (APTR)CMD_CONNECT },
     {  NM_ITEM, (STRPTR)"Saved Passwords...", 0, 0, 0, (APTR)CMD_LOGINS },
+    { NM_TITLE, (STRPTR)"Tools",             0, 0, 0, 0 },      /* all that the installer puts in; ghosted: not here */
+    {  NM_ITEM, (STRPTR)"Disk Space, ADF, Duplicates...", 0, 0, 0, (APTR)CMD_DISKTOOL },
+    {  NM_ITEM, (STRPTR)"Clipboard History...", 0, 0, 0, (APTR)CMD_HISTORY },
+    {  NM_ITEM, (STRPTR)"Screenshot...", 0, 0, 0, (APTR)CMD_SCREENSHOT },
+    {  NM_ITEM, (STRPTR)"Keyboard Languages...", 0, 0, 0, (APTR)CMD_KEYBOARD },
+    {  NM_ITEM, (STRPTR)"System Meter", 0, 0, 0, (APTR)CMD_METER },
+    {  NM_ITEM, (STRPTR)"Network...", 0, 0, 0, (APTR)CMD_NETWORK },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Web Browser", 0, 0, 0, (APTR)CMD_WEBBROWSER },
+    {  NM_ITEM, (STRPTR)"AmiPart, Hard Disks...", 0, 0, 0, (APTR)CMD_AMIPART },
+    {  NM_ITEM, (STRPTR)"iGame, WHDLoad Games...", 0, 0, 0, (APTR)CMD_IGAME },
+    {  NM_ITEM, NM_BARLABEL,                 0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Copy, Paste in All Programs", 0, CHECKIT | MENUTOGGLE, 0, (APTR)CMD_CLIPKEYS },
+    {  NM_ITEM, (STRPTR)"System Report...", 0, 0, 0, (APTR)CMD_REPORT },
+    {  NM_ITEM, (STRPTR)"Check for New Version...", 0, 0, 0, (APTR)CMD_NEWVERSION },
     {  NM_END,  0, 0, 0, 0, 0 }
 };
 
@@ -286,6 +292,9 @@ static struct Menu *make_menus(void)
 
     memset(nm, 0, sizeof(nm));
     memcpy(nm, newmenu, sizeof(newmenu));
+    for (i = 0; i < k; i++)
+        if (nm[i].nm_UserData && nm[i].nm_Label != NM_BARLABEL && tool_missing((ULONG)nm[i].nm_UserData))
+            nm[i].nm_Flags |= NM_ITEMDISABLED;
     while (n < UCMD_MAX && (l = openwith_menu(n, &rule[n]))) {
         ingroup[n] = label_split(l, group[n], sizeof(group[n]), &item);
         xstrlcpy(text[n], item, sizeof(text[n]));
@@ -1762,6 +1771,13 @@ void gui_use_theme(const char *name)
  * menu that called may still be looked at (see gui_menus_tick) */
 static BOOL menus_stale;
 
+/* a tool is here that was not, or the other way round: both menu bars */
+void gui_tools_changed(void)
+{
+    menus_stale = TRUE;
+    desktop_menus_stale();
+}
+
 void gui_menus_tick(void)
 {
     ZWinCtx *cur = zcur, *c;
@@ -2115,6 +2131,10 @@ BOOL gui_command(ULONG cmd)
     case CMD_SCREENSHOT: tool_run("ZorroShot", NULL); break;
     case CMD_KEYBOARD:   tool_run("ZorroKeys", NULL); break;
     case CMD_REPORT:     tool_run("ZorroReport", "SHOW"); break;
+    case CMD_METER:      tool_run("ZorroMeter", NULL); break;
+    case CMD_NETWORK:    tool_run("ZorroNet", NULL); break;
+    case CMD_AMIPART:    prog_run("AmiPart"); break;
+    case CMD_IGAME:      prog_run("iGame"); break;
     case CMD_UNDO:       fileops_undo(); break;
     case CMD_BOOKMARK:   add_bookmark(p->virt ? "" : p->path); break;
     case CMD_RENAME:     fileops_rename(p); break;
@@ -3303,6 +3323,8 @@ BOOL gui_handle(ULONG result, UWORD code)
         /* back from the text editor, perhaps with other rules */
         if (openwith_changed())
             menus_stale = TRUE;
+        if (tools_changed())            /* ZorroUpdate brought one, perhaps */
+            gui_tools_changed();
         break;
 
     case WMHI_NEWSIZE:

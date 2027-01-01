@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.84 (1.1.2027)
+@$VER: Zorro.guide 1.85 (2.1.2027)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.84@{ub}
+                    @{b}Zorro 1.85@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -65,7 +65,7 @@ Optional (a plain AmigaOS 3.2 has only DAControl of these):
   - C:Zip : make .zip archives      in the package (Extras)
   - Tachyon : web pages, see @{"Web browser" link Web}      in the package (Extras)
 
-The installer asks about the missing ones. AmiSSL, Zip, MUI and Tachyon come with Zorro, in the drawer Extras, with their licences in Licences (the package with -small in its name is without them). XAD and LhA may not be passed on with Zorro: fetch them from Aminet and the installer copies them from where you show it, or tells you later what is still missing. Project > Requirements in Zorro lists what is there, and when a feature needs something that is missing, Zorro names it, says what it is for and where to get it.
+The installer asks about the missing ones. AmiSSL, Zip, MUI, Tachyon and AmiPart come with Zorro, in the drawer Extras, with their licences in Licences (the package with -small in its name is without them). XAD and LhA may not be passed on with Zorro: fetch them from Aminet and the installer copies them from where you show it, or tells you later what is still missing. Project > Requirements in Zorro lists what is there, and when a feature needs something that is missing, Zorro names it, says what it is for and where to get it.
 @endnode
 
 @node Install "Installation"
@@ -157,7 +157,7 @@ Disks and drawers open in file manager windows, one for each, as on Workbench (a
 
 @{b}Mouse@{ub}: click and Shift+click select, drag on the empty desktop draws a lasso, drag icons to move them. Let icons go over a disk or drawer to copy them there (over a Trashcan they are moved), over the file manager window to copy them into its folder, over an AppIcon or a program's window to hand them to it, over a program's icon to start it with them.
 
-@{b}Menus@{ub}: Desktop (File Manager, @{"Web Browser" link Web}, Execute Command, Redraw, Update, Quit Desktop), Window (Select Contents, Clean Up, Snapshot All), Icons (Open, Information, Snapshot, Put Away, Format Disk, Empty Trash) and Tools.
+@{b}Menus@{ub}: Desktop (File Manager, Execute Command, Redraw, Update, Quit Desktop), Window (Select Contents, Clean Up, Snapshot All), Icons (Open, Information, Snapshot, Put Away, Format Disk, Empty Trash) and @{"Tools" link Tools}, which has the menu items of other programs at its end.
 
 @{b}The Programs menu@{ub} has the programs, drawers and commands you choose. It appears after Desktop > Edit Programs Menu..., which opens its text file, ENVARC:Zorro/Programs, with an example in it. Save the file and click on the desktop: the menu is the new one.
 
@@ -357,6 +357,7 @@ Port: ZORRO
                       CLIPKEYS (ZorroClip on or off),
                       DISKTOOL, CLIPHISTORY, SCREENSHOT, KEYBOARD,
                       INFO, HELP, REQUIREMENTS, SYSREPORT, OPERATIONS,
+                      SYSMETER, NETWORK, AMIPART, IGAME,
                       THEME0..THEME16, ABORT, ABOUT, CLOSE, QUIT
   PATH PANE/N         returns the folder of a pane
   STATUS              returns the status bar text
@@ -556,7 +557,7 @@ Small commands for the Shell and for scripts. The installer puts them in C: if y
   processor, memory, screen and boards, the versions of Zorro, of the
   libraries it uses and of LhA, Zip and the browser. Names of people,
   disks, servers and files are not in it. Without words it prints, TO
-  writes a file, SHOW opens it too. Zorro has the same in Project > System
+  writes a file, SHOW opens it too. Zorro has the same in Tools > System
   Report... and the desktop in its menu: RAM:Zorro-Report.txt
     zreport TO RAM:report.txt
 @endnode
@@ -624,7 +625,7 @@ ZorroNet changes only the lines it sets (device, unit, address, netmask, configu
 @node Web "Web browser"
 @{b}Web browser@{ub}
 
-Desktop > Web Browser (Amiga+B on the desktop), Project > Web Browser in the file manager and the right-click menu of the desktop open Tachyon, or bring it to the front. Web pages, HTML files and .url files open in it from "Open in Browser" in the right-click menu, or with the Shell command @{"zweb" link Commands}.
+Tools > Web Browser (Amiga+B on the desktop) and the right-click menu of the desktop open Tachyon, or bring it to the front. Web pages, HTML files and .url files open in it from "Open in Browser" in the right-click menu, or with the Shell command @{"zweb" link Commands}.
 
 Tachyon is a program of its own, by FreeMEM (github.com/FreeMEM/tachyon). The one in Zorro's package has changes of ours: YouTube videos and their sound, light pages (long pages without their scripts; "Full page" shows everything), less waiting and less memory. Its source is at github.com/DeltaSoft-Amiga/tachyon-zorro. It is a beta: some pages look wrong or are slow.
 
@@ -658,7 +659,7 @@ ZorroClip brings the clipboard to the text fields of other programs, on the usua
   Ctrl+A                    mark all, where text can be marked
   Ctrl+right Amiga+V        type the clipboard, whatever the program is
 
-It is a commodity without a window, and starts with Zorro. Project > Copy, Paste in All Programs ends it, and then it does not start any more; the same item brings it back. It goes on when Zorro is closed. Exchange turns it off and on. It works without Zorro too: start it with its icon or from the Shell (Run >NIL: ZorroClip); a second start ends it. Do not put it in WBStartup when Zorro starts it.
+It is a commodity without a window, and starts with Zorro. Tools > Copy, Paste in All Programs ends it, and then it does not start any more; the same item brings it back. It goes on when Zorro is closed. Exchange turns it off and on. It works without Zorro too: start it with its icon or from the Shell (Run >NIL: ZorroClip); a second start ends it. Do not put it in WBStartup when Zorro starts it.
 
 @{b}Which programs:@{ub} all whose text fields are those of AmigaOS: the file, name and search windows of most programs, ReAction programs and AmigaOS 3.2's TextEdit. It cannot reach text that a program draws itself, as the page of a word processor (WordPerfect, Final Writer, Wordworth) or of many text editors. There right Amiga+V types the clipboard; to copy out of it, use the program's own Copy, if that uses the clipboard of AmigaOS.
 
@@ -672,7 +673,9 @@ It does not change a Shell, where Ctrl+C stops the program (copy and paste there
 @node Tools "Tools"
 @{b}Tools: disks, clipboard, pictures, keyboard@{ub}
 
-Four small programs of their own, next to Zorro. They are in Project > Tools, and in the desktop's menu Desktop > Tools. They work without Zorro too.
+The menu Tools, in the file manager and on the desktop, has all the programs that the installer puts in: the four below, @{"ZorroMeter" link ZorroMeter}, @{"ZorroNet" link ZorroNet}, the @{"web browser" link Web}, AmiPart and iGame, the system report and @{"ZorroUpdate" link ZorroUpdate}. What is not installed is ghosted. On the desktop the menu items of other programs come below them.
+
+The four small programs are next to Zorro, and work without it too.
 
 @{b}ZorroDisk@{ub} has three pages:
 
@@ -719,12 +722,29 @@ With a double-click the text is on the clipboard, and in the program if the fiel
 In the settings you mark the languages, at most eight: they are the keymaps in DEVS:Keymaps and SYS:Storage/Keymaps. Shells that were opened after ZorroKeys follow too. While Ctrl or an Amiga key is down the keyboard has Latin letters, so the keys of menus and Ctrl+C work in Greek and Russian. Programs see the letters with their own font: a Greek text needs a Greek font there. Before you change the screen mode of Workbench, turn it off: its sign is a window.
 
 @{b}Start with Zorro@{ub}: ZorroHistory, ZorroShot and ZorroKeys have this mark in their windows. Then they start with Zorro, without a window.
+
+@{b}AmiPart and iGame@{ub}
+
+Two programs of others, unchanged. Zorro only opens them; the installer asks if you want them (it says No by itself), and @{"ZorroUpdate" link ZorroUpdate} brings them too, and their new versions, from the pages of their makers.
+
+  AmiPart  by John Hertell (github.com/ChuckyGang/AmiPart, MIT licence):
+           the partitions of hard disks and cards, with the file system
+           PFS3. It can erase a whole disk: have a copy of what you need
+           before you change something
+  iGame    by Emmanuel Vasilakis and others
+           (github.com/MrZammler/iGame, GPL 3): a list of the WHDLoad
+           games on your disks, with pictures, and starts them. Needs MUI
+           3.8 or 5 and two classes of it, TextEditor.mcc and NList.mcc
+           (github.com/amiga-mui, LGPL), which come with it. It is not in Zorro's package, as its makers want it
+           from their own page only
+
+If yours is at another place, put its full path in ENVARC:Zorro/Path-AmiPart or ENVARC:Zorro/Path-iGame.
 @endnode
 
 @node ZorroUpdate "ZorroUpdate"
 @{b}ZorroUpdate: new versions and parts@{ub}
 
-ZorroUpdate looks on GitHub for a newer Zorro and for its parts: Tachyon, the web browser, and the letters of other alphabets. It shows what there is, what you have and what is new, and installs what you tick. Open it from Zorro (Project > Check for New Version..., the same in the menu of the desktop) or with its own icon. It must be in the drawer of Zorro.
+ZorroUpdate looks on GitHub for a newer Zorro and for its parts: Tachyon, the web browser, AmiPart, iGame and the letters of other alphabets. It shows what there is, what you have and what is new, and installs what you tick. Open it from Zorro (Tools > Check for New Version..., the same on the desktop) or with its own icon. It must be in the drawer of Zorro.
 
   Check Now      asks for the latest versions. Nothing is asked before
                  that, unless you switch on the weekly look
@@ -746,17 +766,19 @@ AmiSSL 5 and a connection to the Internet, and the right date in the Amiga: with
 @{b}What it changes@{ub}
 Zorro: only Zorro, Zorro.sftp, Zorro.smb, Zorro.text, Zorro.tools, ZorroMeter, ZorroNet, ZorroTheme, ZorroUpdate, ZorroClip, the tools, the manual, and the shell commands where they are installed. Settings, bookmarks, themes and icons stay as they are. Zorro and ZorroMeter are closed for the change and started again after it; not while files are being copied. The old files go to the drawer Zorro-old, next to Zorro.
 Tachyon: its drawer, where it is; for a new one you are asked where. The old program stays as Tachyon.old, and its settings and bookmarks stay.
+AmiPart, iGame: their drawers, where they are; for a new one you are asked where. The old program stays as AmiPart.old or iGame.old. Icons, settings, your list of games, genres and pictures stay. Of iGame you get the program for your processor.
 The letters: the drawer FONTS:Unicode.
 
 @{b}Is it really from us?@{ub}
-The list of versions is signed (Ed25519) with a key that is not on GitHub, and has the size and the checksum (SHA-256) of each package. ZorroUpdate takes nothing that does not agree with it, and no list older than the last one it saw. Every file is read back from the disk before an old one is touched. If the Amiga goes off in the middle of the change, start ZorroUpdate again: it finishes it first.
+The list of versions is signed (Ed25519) with a key that is not on GitHub, and has the size and the checksum (SHA-256) of each package. ZorroUpdate takes nothing that does not agree with it, and no list older than the last one it saw. AmiPart and iGame come from the pages of their makers on GitHub: our signed list says where those are, and when there is a newer release than the one we have seen, its size and checksum are those that GitHub gives for it. Test versions are never taken. Every file is read back from the disk before an old one is touched. If the Amiga goes off in the middle of the change, start ZorroUpdate again: it finishes it first.
 
 @{b}From a Shell@{ub}
   ZorroUpdate CHECK          says what there is and what you have
   ZorroUpdate UPDATE         installs a newer Zorro, without asking
   ZorroUpdate PART name      installs a part or its newer version: the
                              names are in what CHECK says
-  ZorroUpdate PART tachyon TO drawer   a new Tachyon, in that drawer
+  ZorroUpdate PART tachyon TO drawer   a new Tachyon, in that drawer (also
+                             amipart, igame)
   ZorroUpdate FILE name.lha  installs a package of Zorro
   ZorroUpdate RESTORE        goes back to the version before
 @endnode
@@ -775,6 +797,14 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 
 @node History "History"
 @{b}History@{ub}
+
+1.85 (2.1.2027)
+  - Tools is a menu of its own, in the file manager and on the desktop, with
+    all the tools in it; what is not installed is ghosted
+  - the installer and ZorroUpdate have two programs of others: AmiPart
+    (partitions of hard disks) and iGame (a list of WHDLoad games)
+  - ZorroUpdate 1.2 looks for their new versions at their own pages on GitHub
+  - ARexx: SYSMETER, NETWORK, AMIPART, IGAME
 
 1.84 (1.1.2027)
   - Connect to Server is a window with a list: connections can be saved with

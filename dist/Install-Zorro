@@ -1,4 +1,4 @@
-; $VER: Install-Zorro 1.84 (1.1.2027)
+; $VER: Install-Zorro 1.85 (2.1.2027)
 ; Installer script for Zorro, a file manager for AmigaOS 3.2+
 
 (set @app-name "Zorro")
@@ -6,7 +6,7 @@
 (if (< (/ (getversion "intuition.library" (resident)) 65536) 47)
     (abort "Zorro needs AmigaOS 3.2 or newer.\n\nOn CaffeineOS, use Install-on-CaffeineOS."))
 
-(welcome "Welcome to the installation of Zorro 1.84, a modern file manager and desktop for AmigaOS 3.2.")
+(welcome "Welcome to the installation of Zorro 1.85, a modern file manager and desktop for AmigaOS 3.2.")
 
 (set #dest
     (askdir
@@ -118,7 +118,7 @@
     (dest #dest)
     (infos))
 
-; Zorro starts it (Project > Copy, Paste in All Programs)
+; Zorro starts it (Tools > Copy, Paste in All Programs)
 (copyfiles
     (prompt "Copying ZorroClip")
     (help @copyfiles-help)
@@ -126,7 +126,7 @@
     (dest #dest)
     (infos))
 
-; the tools of Zorro's menu Project > Tools
+; the tools of Zorro's menu Tools
 (copyfiles
     (prompt "Copying ZorroDisk")
     (help @copyfiles-help)
@@ -155,7 +155,7 @@
     (dest #dest)
     (infos))
 
-; Project > System Report...; C/zreport is the same program
+; Tools > System Report...; C/zreport is the same program
 (copyfiles
     (prompt "Copying ZorroReport")
     (help @copyfiles-help)
@@ -476,6 +476,82 @@
     ))
 (if (not (exists "C:LhA" (noreq)))
     (set #notes (cat #notes "\n- C:LhA: make .lha archives")))
+
+; AmiPart: hard disks. Never by itself: it can erase them
+(set #apdir "SYS:Tools")
+(if (exists "SYS:Utilities/AmiPart/AmiPart" (noreq)) (set #apdir "SYS:Utilities"))
+(if (exists "SYS:AmiPart/AmiPart" (noreq)) (set #apdir "SYS:"))
+(if (exists "SYS:Tools/AmiPart/AmiPart" (noreq)) (set #apdir "SYS:Tools"))
+(set #apold (tackon (tackon #apdir "AmiPart") "AmiPart"))
+(set #ap 0)
+(set #apask "Install AmiPart too?\n\nIt makes and changes the partitions of hard\ndisks, and can erase them: only if you know\nwhat a partition is. It takes about 1 MB.")
+(if (and (exists "Extras/AmiPart/AmiPart" (noreq)) (= 1 (exists #apold (noreq))))
+    (if (= 5 (run (cat "C/zreport OLDER \"" #apold "\" THAN \"Extras/AmiPart/AmiPart\"")))
+        (set #apask "Bring AmiPart up to date?\n\nYou have an older one than this package.")
+        (set #apask "")))
+(if (and (exists "Extras/AmiPart/AmiPart" (noreq)) (<> #apask ""))
+    (set #ap
+        (askbool
+            (prompt #apask)
+            (help "AmiPart is a hard disk partitioning program by John Hertell (MIT licence), with the file system PFS3 in it (see Licences/AmiPart.txt): github.com/ChuckyGang/AmiPart. It is here unchanged, and not a part of Zorro.\n\nInstalling it changes nothing on your disks. Zorro opens it from its Tools menu. ZorroUpdate can bring it, too.")
+            (choices "Yes" "No")
+            (default 0))))
+(if (= #ap 1)
+    (
+        (set #apdir
+            (askdir
+                (prompt "Where should AmiPart be installed?\n(a drawer named \"AmiPart\" is created there,\nor brought up to date)")
+                (help @askdir-help)
+                (newpath)
+                (default #apdir)))
+        (if (not (exists #apdir (noreq)))
+            (makedir #apdir (infos)))
+        (set #apdrawer (tackon #apdir "AmiPart"))
+        (if (= 1 (exists (tackon #apdrawer "AmiPart") (noreq)))
+            (copyfiles
+                (source (tackon #apdrawer "AmiPart"))
+                (dest #apdrawer)
+                (newname "AmiPart.old")))
+        (copyfiles
+            (prompt "Copying AmiPart")
+            (help @copyfiles-help)
+            (source "Extras/AmiPart")
+            (dest #apdrawer)
+            (all))
+        (textfile
+            (dest "ENVARC:Zorro/Path-AmiPart")
+            (append (tackon #apdrawer "AmiPart")))
+        (copyfiles (source "ENVARC:Zorro/Path-AmiPart") (dest "ENV:Zorro"))
+    ))
+
+; iGame: its makers want it from their own page only, so ZorroUpdate fetches it
+; there. That needs the net and AmiSSL now, not after a restart
+(set #ighave (or (exists "SYS:Games/iGame/iGame" (noreq)) (exists "SYS:Tools/iGame/iGame" (noreq))
+                 (exists "SYS:Programs/iGame/iGame" (noreq)) (exists "SYS:Utilities/iGame/iGame" (noreq))
+                 (exists "ENVARC:Zorro/Path-iGame" (noreq))))
+(set #ig 0)
+(if (and (not #ighave) (exists "LIBS:amisslmaster.library" (noreq))
+         (or (exists "LIBS:muimaster.library" (noreq)) (exists "MUI:Libs/muimaster.library" (noreq))))
+    (set #ig
+        (askbool
+            (prompt "Fetch iGame from the Internet and install it?\n\nIt lists the WHDLoad games of your disks\nand starts them. 3.5 MB are fetched, and\nthe net has to be up now.")
+            (help "iGame is by Emmanuel Vasilakis and others (GPL 3): github.com/MrZammler/iGame. Its makers want it to come from their own page only, so it is not in this package: ZorroUpdate fetches it from there and checks it, and so the two MUI classes that it needs, TextEditor and NList (LGPL, github.com/amiga-mui).\n\nYou can do it later too: Tools > Check for New Version in Zorro.")
+            (choices "Yes" "No")
+            (default 0))))
+(if (= #ig 1)
+    (
+        (set #igdir
+            (askdir
+                (prompt "Where should iGame be installed?\n(a drawer named \"iGame\" is created there)")
+                (help @askdir-help)
+                (newpath)
+                (default (if (exists "SYS:Games" (noreq)) "SYS:Games" "SYS:Tools"))))
+        (if (not (exists #igdir (noreq)))
+            (makedir #igdir (infos)))
+        (working "Fetching iGame from github.com.\nOn a slow Amiga this takes some minutes.")
+        (if (<> 0 (run (cat "\"" (tackon #dest "ZorroUpdate") "\" >NIL: PART igame TO \"" #igdir "\"")))
+            (message "iGame could not be fetched: is the net up?\n\nYou can do it later, in Zorro:\nTools > Check for New Version"))
+    ))
 
 ; short lines: the message has to fit a 640x256 Workbench
 (if (<> #notes "")

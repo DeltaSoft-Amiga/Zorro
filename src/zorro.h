@@ -14,7 +14,7 @@
 #include <intuition/classusr.h>
 
 #define ZORRO_NAME     "Zorro"
-#define ZORRO_VERSION  "1.84"
+#define ZORRO_VERSION  "1.85"
 #define ZSTR2(x) #x
 #define ZSTR(x) ZSTR2(x)
 #define ZORRO_DATE     "1.1.2027"
@@ -427,6 +427,11 @@ void   deps_report(void);
 void   tools_start(void);      /* those that start with Zorro */
 void   tool_run(const char *prog, const char *args);  /* ZorroNet, ZorroUpdate */
 void   web_run(void);                /* the web browser, through C:zweb */
+void   prog_run(const char *name);    /* AmiPart, iGame: those of others that the installer and ZorroUpdate can put in */
+BOOL   tool_missing(ULONG cmd);      /* the program of this item of the Tools menu is not here */
+BOOL   tools_changed(void);          /* since the last look one came or went */
+void   gui_tools_changed(void);
+void   desktop_menus_stale(void);
 void   update_check(void);     /* the weekly one */
 void   clip_keys(BOOL on);      /* ZorroClip starts, or ends */
 

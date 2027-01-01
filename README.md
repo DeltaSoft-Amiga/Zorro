@@ -55,6 +55,11 @@ Zorro has one window with a list or icon view, tabs, an optional second pane and
 
 The full package also has [Tachyon](https://github.com/FreeMEM/tachyon), a web browser by FreeMEM, in [our version](https://github.com/DeltaSoft-Amiga/tachyon-zorro). It is a beta, and needs MUI (also in the full package, and shareware), an FPU, a fast processor and some tens of MB of memory.
 
+Two programs of others can be installed with it, unchanged, and open from Zorro's **Tools** menu. ZorroUpdate brings their new versions from their own repositories:
+
+- [AmiPart](https://github.com/ChuckyGang/AmiPart) by John Hertell (MIT): partitions of hard disks. It is in the full package. It can erase disks, so the installer does not choose it by itself.
+- [iGame](https://github.com/MrZammler/iGame) by Emmanuel Vasilakis and others (GPL 3): a list of your WHDLoad games. It needs MUI, and two MUI classes that are fetched with it. Its makers want it from their own page only, so the installer and ZorroUpdate fetch it from there.
+
 ## Requirements
 
 - AmigaOS 3.2 or newer with its ReAction classes, or CaffeineOS
@@ -75,14 +80,14 @@ Some features need more. Zorro tells you when something is missing and where to 
 ## Installation
 
 1. Download a package from the [releases](https://github.com/DeltaSoft-Amiga/Zorro/releases/latest):
-   - `Zorro-<version>.lha` has everything, including Tachyon, MUI, AmiSSL, Zip and fonts for other alphabets.
-   - `Zorro-<version>-small.lha` leaves those five out.
-2. Unpack it on the Amiga, for example `LhA x Zorro-1.84.lha RAM:`
+   - `Zorro-<version>.lha` has everything, including Tachyon, MUI, AmiSSL, Zip, AmiPart and fonts for other alphabets.
+   - `Zorro-<version>-small.lha` leaves those six out.
+2. Unpack it on the Amiga, for example `LhA x Zorro-1.85.lha RAM:`
 3. Double-click **Install-Zorro**. It asks whether Zorro should start as the desktop, as a window, or not at all.
 
 On **CaffeineOS**, use **Install-on-CaffeineOS** instead. It puts Zorro in the place of Directory Opus Magellan, and you can switch back from the Programs menu.
 
-To update later, choose **Project > Check for New Version...**. Zorro does not go online to look for updates unless you ask, or switch on the weekly check.
+To update later, choose **Tools > Check for New Version...**. Zorro does not go online to look for updates unless you ask, or switch on the weekly check.
 
 ## First steps
 
@@ -135,4 +140,4 @@ Open an [issue](https://github.com/DeltaSoft-Amiga/Zorro/issues) with your Zorro
 
 Zorro's own source is under the [MIT licence](LICENSE).
 
-The code of others that it uses keeps its own licence: libssh2 (BSD), libsmb2 and the XAD header file (LGPL 2.1), zlib, XZ Embedded, bzip2, NanoSVG and stb_truetype. The icon themes, fonts, MUI, AmiSSL, Zip and Tachyon keep their own licences. The licence texts are in the package, in `Licences` and next to the themes.
+The code of others that it uses keeps its own licence: libssh2 (BSD), libsmb2 and the XAD header file (LGPL 2.1), zlib, XZ Embedded, bzip2, NanoSVG and stb_truetype. The icon themes, fonts, MUI, AmiSSL, Zip, Tachyon and AmiPart keep their own licences. The licence texts are in the package, in `Licences` and next to the themes.

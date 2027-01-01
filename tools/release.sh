@@ -81,6 +81,13 @@ cp -r $E/tachyon/Tachyon $E/tachyon/Tachyon.info $P/Extras/
   echo "https://github.com/DeltaSoft-Amiga/tachyon-zorro has the source. It is not a"
   echo "part of Zorro. The licences of what is inside it are in its drawer Licencias."
   echo "Its licence:"; echo; cat $E/tachyon/Tachyon/Licencias/Tachyon; } > $P/Licences/Tachyon.txt
+# AmiPart, unchanged; its .lha has no drawer in it (https://github.com/ChuckyGang/AmiPart/releases/tag/v1.0)
+echo "1e01b36ffe8591a7a1513f69434eaa800a5a8ef0bdeca5208b77e617bf100cd6  $E/AmiPart-1.0-20261207.lha" | sha256sum -c --quiet
+mkdir -p $P/Extras/AmiPart && (cd $P/Extras/AmiPart && lha xqf $E/AmiPart-1.0-20261207.lha)
+{ echo "Extras/AmiPart is AmiPart 1.0 by John Hertell, unchanged"
+  echo "(https://github.com/ChuckyGang/AmiPart). It is not a part of Zorro."
+  echo "Its README.md has its licence:"; echo; sed -n '/MIT License/,$p' $P/Extras/AmiPart/README.md; echo
+  echo "The file system pfs3aio in it has this one:"; echo; cat $P/Extras/AmiPart/pfs3aio-LICENSE.txt; } > $P/Licences/AmiPart.txt
 cp dist/Start-AmiSSL dist/Start-MUI $P/Extras/
 cp $X/zip/ZIP232/Zip $X/zip/ZIP232/DOCS/MANUAL $P/Extras/Zip/
 cp $X/zip/ZIP232/DOCS/LICENSE $P/Extras/Zip/LICENSE
@@ -125,7 +132,7 @@ IFS='|'
 AMIRUN_TIMEOUT=900 $AMIRUN $cmds 'Delete >NIL: Work:pkg/#?.ztb' 'CD Work:pkg' \
     "Delete >NIL: Work:Zorro-$V.lha Work:Zorro-$V-small.lha" \
     "C:LhA -r -a -q a Work:Zorro-$V.lha Zorro-$V" "C:LhA -q t Work:Zorro-$V.lha" \
-    "Delete >NIL: Zorro-$V/Extras ALL" "Delete >NIL: Zorro-$V/Licences/AmiSSL.txt Zorro-$V/Licences/Zip.txt Zorro-$V/Licences/MUI.txt Zorro-$V/Licences/Tachyon.txt Zorro-$V/Licences/Fonts.txt" \
+    "Delete >NIL: Zorro-$V/Extras ALL" "Delete >NIL: Zorro-$V/Licences/AmiSSL.txt Zorro-$V/Licences/Zip.txt Zorro-$V/Licences/MUI.txt Zorro-$V/Licences/AmiPart.txt Zorro-$V/Licences/Tachyon.txt Zorro-$V/Licences/Fonts.txt" \
     "C:LhA -r -a -q a Work:Zorro-$V-small.lha Zorro-$V" "C:LhA -q t Work:Zorro-$V-small.lha"
 unset IFS
 # every icon of the themes must be there: 27 of each size

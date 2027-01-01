@@ -14,6 +14,13 @@
  *   name Tachyon, the web browser   these belong to the part above them
  *   about One line
  *   into tachyon | fonts            where it goes: the program knows the drawers
+ *   into program <Name>             a program of others, unchanged: a drawer and a program of this name
+ *   into mui <Name.mcc>             classes of MUI: the package has them in Libs/MUI/AmigaOS3; the version of
+ *                                   the part is the one of this class
+ *   with <id>...                    parts that this one does not work without: they come with it
+ *   github <owner/name> <pattern>   its own repository. What its newest release has is taken when it is newer
+ *                                   than this list (ghlatest.h); pattern: of the package's name, with *
+ *   keep <name>...                  files that the user may have changed: only when they are missing
  *   needs mui fpu
  *   space <KB>                      on the disk
  *   file <name> <bytes> [old name]  fonts: how to see that it is here
@@ -28,7 +35,7 @@
 #define CAT_PARTS 16
 #define CAT_FILES 80
 
-enum { INTO_NONE, INTO_TACHYON, INTO_FONTS };
+enum { INTO_NONE, INTO_TACHYON, INTO_FONTS, INTO_PROGRAM, INTO_MUI };
 enum { NEEDS_MUI = 1, NEEDS_FPU = 2, NEEDS_LATER = 4 };
 
 typedef struct {
@@ -46,6 +53,7 @@ typedef struct {
     CatFetch get;
     int into, needs;
     unsigned long space;        /* KB */
+    const char *prog, *repo, *pattern, *keep, *with;    /* or NULL; prog: of INTO_MUI the class */
     int file, nfiles;           /* in Catalogue.files */
 } CatPart;
 

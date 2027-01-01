@@ -6,14 +6,20 @@
  * with the size and SHA-256 of each package. It is signed with a key that is
  * not on GitHub (keys.h has its public half), so that nobody who gets into
  * the account there can hand out something else. Fetches what is ticked and
- * puts it in the place of the old. Runs from the Zorro menus, its icon, or a
+ * puts it in the place of the old.
+ *
+ * Programs of others that Zorro did not change (AmiPart, iGame) come from
+ * their own repositories: the catalogue says which, and what their newest
+ * release has is taken when it is newer than the catalogue (ask_makers).
+ *
+ * Runs from the Zorro menus, its icon, or a
  * Shell:
  *
  *   CHECK      only say whether there is a new version (RC 5: there is)
  *   UPDATE     install it
  *   FILE name  install a package that is here already
  *   PART id    install a part, or bring it up to date (CHECK shows them)
- *   TO drawer  with PART tachyon: where its drawer goes when it is new
+ *   TO drawer  with PART tachyon, amipart, igame: where its drawer goes when it is new
  *   RESTORE    the programs of before the last update
  *   AUTO       check if a week has passed; a window only if there is news
  *
@@ -77,11 +83,13 @@
 #include "../zcmd/zcmd.h"
 #include "unlha.h"
 #include "catalogue.h"
+#include "ghlatest.h"
 #include "keys.h"
 #include "../webpaths.h"
+#include "../progpaths.h"
 
-#define VERSION "1.1"
-static const char ver[] __attribute__((used)) = "$VER: ZorroUpdate " VERSION " (27.12.2026)";
+#define VERSION "1.2"
+static const char ver[] __attribute__((used)) = "$VER: ZorroUpdate " VERSION " (1.1.2027)";
 
 extern void __stkinit(void);        /* a stack of our own, as in ZorroNet */
 void *__stkinit_ref = __stkinit;
@@ -895,7 +903,7 @@ static BOOL good_host(const char *h)
 {
     static const char tail[] = ".githubusercontent.com";
     size_t n = strlen(h), t = sizeof(tail) - 1;
-    return !strcmp(h, "github.com") || (n > t && !strcmp(h + n - t, tail));
+    return !strcmp(h, "github.com") || !strcmp(h, "api.github.com") || (n > t && !strcmp(h + n - t, tail));
 }
 
 typedef struct { LONG s; SSL *ssl; BIO *out; } Conn;
@@ -1191,6 +1199,10 @@ static LONG https_get(const char *url, char *mem, BPTR fh, ULONG size, char *sha
         char t[160];
         BPTR in;
         snprintf(t, sizeof(t), "Work:net/%s", (char *)FilePart((STRPTR)url));
+        if (strstr(url, "/repos/")) {   /* .../repos/<owner>/<name>/releases/latest: <name>.json */
+            const char *q = strchr(strstr(url, "/repos/") + 7, '/') + 1;
+            snprintf(t, sizeof(t), "Work:net/%.*s.json", (int)strcspn(q, "/"), q);
+        }
         if ((in = Open((STRPTR)t, MODE_OLDFILE))) {
             unsigned char d[EVP_MAX_MD_SIZE];
             char *b = mem ? mem : AllocVec(32768, MEMF_ANY);
@@ -1292,6 +1304,59 @@ static BOOL find_tachyon(char *path, int len, char *ver, int vlen, BOOL *ours)
     return ok;
 }
 
+/* a program of others that is here: its path, or FALSE. ver: its version */
+static BOOL find_program(const char *name, char *path, int len, char *ver, int vlen)
+{
+    static const char *usual[] = { PROG_DRAWERS, NULL };
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR wp = me->pr_WindowPtr;
+    char var[40];
+    BOOL ok = FALSE;
+    int i;
+    LONG n;
+    me->pr_WindowPtr = (APTR)-1;        /* no "please insert volume" */
+    snprintf(var, sizeof(var), PROG_VAR, name);
+    n = GetVar((STRPTR)var, (STRPTR)path, len, 0);
+    while (n > 0 && (path[n - 1] == '\n' || path[n - 1] == ' '))
+        path[--n] = 0;
+    if (n > 0)
+        ok = file_version(path, name, ver, vlen);
+    for (i = 0; !ok && usual[i]; i++) {
+        snprintf(path, len, "%s%s/%s", usual[i], name, name);
+        ok = file_version(path, name, ver, vlen);
+    }
+    me->pr_WindowPtr = wp;
+    return ok;
+}
+
+/* just installed, LIBS: has it after the next restart only */
+static BOOL have_mui(void)
+{
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR wp = me->pr_WindowPtr;
+    BOOL y;
+    me->pr_WindowPtr = (APTR)-1;
+    y = there("LIBS:muimaster.library") || there("MUI:Libs/muimaster.library");
+    me->pr_WindowPtr = wp;
+    return y;
+}
+
+/* a class of MUI that is here: its path and version, or FALSE */
+static BOOL find_class(const char *name, char *path, int len, char *ver, int vlen)
+{
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR wp = me->pr_WindowPtr;
+    BOOL ok;
+    me->pr_WindowPtr = (APTR)-1;
+    snprintf(path, len, "MUI:Libs/mui/%s", name);
+    if (!(ok = file_version(path, name, ver, vlen))) {
+        snprintf(path, len, "LIBS:mui/%s", name);
+        ok = file_version(path, name, ver, vlen);
+    }
+    me->pr_WindowPtr = wp;
+    return ok;
+}
+
 /* what of the catalogue is here, and in which version */
 static void look_around(void)
 {
@@ -1315,6 +1380,14 @@ static void look_around(void)
             t->state = NOT_HERE;
             if (find_tachyon(path, sizeof(path), t->here, sizeof(t->here), &ours))
                 t->state = !ours ? OTHERS : version_cmp(t->here, p->get.version) < 0 ? OLDER : UP_TO_DATE;
+        } else if (p->into == INTO_PROGRAM) {
+            char path[256];
+            t->state = !find_program(p->prog, path, sizeof(path), t->here, sizeof(t->here)) ? NOT_HERE :
+                       version_cmp(t->here, p->get.version) < 0 ? OLDER : UP_TO_DATE;
+        } else if (p->into == INTO_MUI) {
+            char path[180];
+            t->state = !find_class(p->prog, path, sizeof(path), t->here, sizeof(t->here)) ? NOT_HERE :
+                       version_cmp(t->here, p->get.version) < 0 ? OLDER : UP_TO_DATE;
         } else {
             int n = 0;
             for (k = p->file; k < p->file + p->nfiles; k++) {
@@ -1339,7 +1412,7 @@ static void look_around(void)
         } else if (p && (p->needs & NEEDS_FPU) && !(SysBase->AttnFlags & (AFF_68881 | AFF_68882 | AFF_FPU40))) {
             t->can = FALSE;
             strcpy(t->size, "needs FPU");
-        } else if (p && (p->needs & NEEDS_MUI) && !there("LIBS:muimaster.library")) {
+        } else if (p && (p->needs & NEEDS_MUI) && !have_mui()) {
             t->can = FALSE;
             strcpy(t->size, "needs MUI");
         } else
@@ -1361,7 +1434,7 @@ static BOOL news(void)
 {
     int i;
     for (i = 0; i < nitems; i++)
-        if (item[i].can && (item[i].state == OLDER || (item[i].part && item[i].state == NOT_HERE && !was_seen(item[i].part->id))))
+        if (item[i].can && (item[i].state == OLDER || (item[i].part && item[i].part->into != INTO_MUI && item[i].state == NOT_HERE && !was_seen(item[i].part->id))))
             return TRUE;
     return FALSE;
 }
@@ -1384,6 +1457,7 @@ static BOOL signed_by_us(const char *text, LONG len, const unsigned char *sig)
 }
 
 #define ANSWER 65536
+static char status_line[80];
 static BOOL ask_github(void)
 {
     char *j = AllocVec(ANSWER, MEMF_ANY);
@@ -1415,6 +1489,43 @@ static BOOL ask_github(void)
     return FALSE;
 }
 
+/* is there a newer release of a program of others, in its own repository? Then
+ * p is that one. Nothing is said when it cannot be told: what the catalogue
+ * has is good, too. FALSE: stopped */
+static BOOL ask_makers(const CatPart *part)
+{
+    static GhLatest newest[CAT_PARTS];
+    static BOOL asked[CAT_PARTS];
+    CatPart *p = &cat.part[part - cat.part];
+    GhLatest g;
+    char url[160], *j;
+    LONG n;
+    int k = part - cat.part;
+    if (!p->repo || p->get.version == newest[k].version)
+        return TRUE;
+    if (!asked[k] && (j = AllocVec(ANSWER, MEMF_ANY))) {
+        snprintf(url, sizeof(url), "https://api.github.com/repos/%s/releases/latest", p->repo);
+        snprintf(status_line, sizeof(status_line), "Asking the makers of %s...", p->prog);
+        status(status_line);
+        n = https_get(url, j, 0, ANSWER, NULL);
+        if (n > 0 && gh_latest(j, p->repo, p->pattern, &g)) {
+            newest[k] = g;
+            asked[k] = TRUE;
+        }
+        FreeVec(j);
+        if (cancel)
+            return FALSE;
+        err[0] = 0;
+    }
+    if (asked[k] && version_cmp(newest[k].version, p->get.version) > 0) {
+        p->get.version = newest[k].version;
+        p->get.sha256 = newest[k].sha256;
+        p->get.url = newest[k].url;
+        p->get.size = newest[k].size;
+    }
+    return TRUE;
+}
+
 /* the package of f, as PACKAGE in Zorro's drawer; checked */
 static BOOL fetch(const CatFetch *f, const char *what)
 {
@@ -1435,7 +1546,7 @@ static BOOL fetch(const CatFetch *f, const char *what)
     n = https_get(f->url, NULL, fh, f->size, sha);
     ok = Close(fh) && n >= 0;
     if (ok && ((ULONG)n != f->size || strcmp(sha, f->sha256))) {
-        snprintf(err, sizeof(err), "The package is not the one that Zorro's makers signed (SHA-256). It was thrown away.");
+        snprintf(err, sizeof(err), "The package is not the one that its makers put there (SHA-256). It was thrown away.");
         ok = FALSE;
     }
     if (!ok)
@@ -1471,6 +1582,88 @@ static void make_drawers(const char *path)
         }
 }
 
+/* is name one of the words of list? */
+static BOOL word_of(const char *list, const char *name)
+{
+    size_t n = strlen(name);
+    const char *q;
+    for (q = list; q && (q = strstr(q, name)); q += n)
+        if ((q == list || q[-1] == ' ') && (!q[n] || q[n] == ' '))
+            return TRUE;
+    return FALSE;
+}
+
+/* a program in several files, one for each processor ("iGame", "iGame.030"...):
+ * which one is for name, 0 = all of them, -1 = not for this system */
+static int for_cpu(const char *prog, const char *name)
+{
+    size_t n = strlen(prog);
+    if (strncmp(name, prog, n) || name[n] != '.')
+        return -1;
+    name += n + 1;
+    return !strcmp(name, "020") ? 20 : !strcmp(name, "030") ? 30 : !strcmp(name, "040") ? 40 : !strcmp(name, "060") ? 60 : -1;
+}
+
+static int my_cpu(void)
+{
+    UWORD f = SysBase->AttnFlags;
+#ifdef TEST_FILES
+    char t[8];
+    if (GetVar((STRPTR)"TestCPU", (STRPTR)t, sizeof(t), 0) > 0)
+        return atoi(t);
+#endif
+    return f & (1 << 7) ? 60 : f & AFF_68040 ? 40 : f & AFF_68030 ? 30 : f & AFF_68020 ? 20 : 0;
+}
+
+static int best_cpu;                /* the one that is taken, of those in the package */
+
+/* without the drawer that everything in the package may be in: "iGame-v3.0.0/" */
+static const char *inside(const char *prog, const char *n)
+{
+    size_t k = strlen(prog);
+    const char *q = strchr(n, '/');
+    return q && !strncmp(n, prog, k) && (n[k] == '/' || n[k] == '-') ? q + 1 : n;
+}
+
+static BOOL pick_program(const CatPart *p, const char *full, const char *dir, char *target, int len, char *old)
+{
+    const char *n = inside(p->prog, full), *q;
+    size_t k = strlen(p->prog), l = strlen(n);
+    BOOL info = l > 5 && !Stricmp((STRPTR)n + l - 5, (STRPTR)".info");
+    int cpu = 0;
+    if (!l || *n == '/' || strstr(n, "//") || strstr(n, "..") || strlen(dir) + l + 8 > (ULONG)len)
+        return FALSE;
+    for (q = n; *q; q++)
+        if (*q == ':' || (UBYTE)*q < 32)
+            return FALSE;
+    /* the icon of the drawer itself, next to it: "iGame-v3.0.0.info" */
+    if (n == full && info && !strncmp(n, p->prog, k) && n[k] == '-' && !strchr(n, '/')) {
+        snprintf(target, len, "%s.info", dir);
+        return !there(target);
+    }
+    if (!strncmp(n, "Install-", 8) && !strchr(n, '/'))
+        return FALSE;                   /* its own installer: this is one */
+    if (!strcmp(n, p->prog) || (!info && !strchr(n, '/') && (cpu = for_cpu(p->prog, n)) > 0)) {
+        if ((n[k] ? cpu : 0) != best_cpu)
+            return FALSE;
+        snprintf(target, len, "%s/%s", dir, p->prog);
+        strcpy(old, "@!");
+        return TRUE;
+    }
+    if (!strncmp(n, p->prog, k) && n[k] == '.' && (!strcmp(n + k, ".MOS") || !strcmp(n + k, ".OS4")))
+        return FALSE;
+    snprintf(target, len, "%s/%s", dir, n);
+    if (!strncmp(n, "catalogs/", 9)) {
+        /* locale.library has these three under their own names */
+        static const char *const lang[] = { "french/", "fran\347ais/", "german/", "deutsch/", "turkish/", "t\374rk\347e/" };
+        for (cpu = 0; cpu < 6; cpu += 2)
+            if (!strncmp(n + 9, lang[cpu], strlen(lang[cpu])))
+                snprintf(target, len, "%s/catalogs/%s%s", dir, lang[cpu + 1], n + 9 + strlen(lang[cpu]));
+    }
+    /* an icon may have tooltypes of the user, or another place */
+    return !((info || word_of(p->keep, n)) && there(target));
+}
+
 /* where an entry of a part's package goes; FALSE: it stays out. dir: Tachyon's drawer */
 static BOOL pick_part(const CatPart *p, const LhaEntry *e, const char *dir, char *target, int len, char *old)
 {
@@ -1487,6 +1680,18 @@ static BOOL pick_part(const CatPart *p, const LhaEntry *e, const char *dir, char
             if (!strcmp(n, cat.files[k].name))
                 return cat.files[k].size == e->osize;
         return FALSE;
+    }
+    if (p->into == INTO_PROGRAM)
+        return pick_program(p, n, dir, target, len, old);
+    if (p->into == INTO_MUI) {          /* ".../Libs/MUI/AmigaOS3/TextEditor.mcc" and what else is there */
+        static const char from[] = "/Libs/MUI/AmigaOS3/";
+        if (!(q = strstr(n, from)) || !*(q += sizeof(from) - 1) || strpbrk(q, "/:") || strlen(q) > 30)
+            return FALSE;
+        for (k = 0; q[k]; k++)
+            if ((UBYTE)q[k] <= 32)
+                return FALSE;
+        snprintf(target, len, "%s/%s", dir, q);
+        return TRUE;
     }
     if (!strcmp(n, "C/zweb")) {         /* the command that opens it */
         strcpy(target, "C:zweb");
@@ -1507,7 +1712,7 @@ static BOOL pick_part(const CatPart *p, const LhaEntry *e, const char *dir, char
     return TRUE;
 }
 
-/* dir: Tachyon's drawer ("...Tachyon"); not for the fonts */
+/* dir: the drawer of Tachyon, the program ("...Tachyon") or the classes; not for the fonts */
 static BOOL install_part(const CatPart *p, const char *dir)
 {
     static long at[MAXFILES];
@@ -1526,9 +1731,20 @@ static BOOL install_part(const CatPart *p, const char *dir)
     status("Unpacking...");
     nfiles = 0;
     un_done = un_total = 0;
+    best_cpu = 0;
+    if (p->into == INTO_PROGRAM) {
+        while ((r = lha_entry(arc_read, &a, pos, &e)) > 0) {
+            int c = for_cpu(p->prog, inside(p->prog, e.name));
+            if (c > best_cpu && c <= my_cpu())
+                best_cpu = c;
+            pos = e.next;
+        }
+        pos = 0;
+    }
     while ((r = lha_entry(arc_read, &a, pos, &e)) > 0) {
         if (nfiles < MAXFILES && e.osize && pick_part(p, &e, dir, files[nfiles].target, sizeof(files[0].target), files[nfiles].old)) {
-            if (p->into == INTO_FONTS ? strcmp((char *)FilePart((STRPTR)files[nfiles].target), "LICENCES.txt") != 0 :
+            if (p->into == INTO_MUI ? !strcmp((char *)FilePart((STRPTR)files[nfiles].target), p->prog) :
+                p->into == INTO_FONTS ? strcmp((char *)FilePart((STRPTR)files[nfiles].target), "LICENCES.txt") != 0 :
                                         !strcmp(files[nfiles].old, "@!"))
                 wanted++;
             at[nfiles++] = pos;
@@ -1572,19 +1788,40 @@ static BOOL install_part(const CatPart *p, const char *dir)
     return TRUE;
 }
 
-/* fetches p and installs it. dir: Tachyon's drawer if it is new */
+static const char *drawer_name(const CatPart *p)
+{
+    return p->into == INTO_TACHYON ? "Tachyon" : p->into == INTO_PROGRAM ? p->prog : NULL;
+}
+
+/* fetches p and installs it. dir: its drawer if it is new (not for the fonts) */
 static BOOL bring_part(const CatPart *p, const char *dir)
 {
     char path[256] = "", v[24];
     BOOL ours, ok;
-    if (p->into == INTO_TACHYON) {
-        if (!dir && find_tachyon(path, sizeof(path), v, sizeof(v), &ours)) {
+    int i;
+    for (i = 0; p->with && i < cat.nparts; i++)         /* what it does not work without */
+        if (word_of(p->with, cat.part[i].id) && cat.part[i].into == INTO_MUI && !bring_part(&cat.part[i], NULL))
+            return FALSE;
+    if (!ask_makers(p))
+        return FALSE;
+    if (p->into == INTO_MUI) {
+        if (find_class(p->prog, path, sizeof(path), v, sizeof(v))) {
+            if (version_cmp(v, p->get.version) >= 0)
+                return TRUE;                            /* it came with another part */
+            *PathPart((STRPTR)path) = 0;
+            dir = path;
+        } else
+            dir = there("MUI:Libs") ? "MUI:Libs/mui" : "LIBS:mui";
+    } else
+    if (drawer_name(p)) {
+        if (!dir && (p->into == INTO_PROGRAM ? find_program(p->prog, path, sizeof(path), v, sizeof(v)) :
+                                               find_tachyon(path, sizeof(path), v, sizeof(v), &ours))) {
             /* where it is now */
             *PathPart((STRPTR)path) = 0;
             dir = path;
         }
         if (!dir || strlen(dir) > 100) {
-            snprintf(err, sizeof(err), dir ? "The path of Tachyon's drawer is too long." : "Tachyon needs a drawer to go to.");
+            snprintf(err, sizeof(err), dir ? "The path of %s's drawer is too long." : "%s needs a drawer to go to.", drawer_name(p));
             return FALSE;
         }
     } else
@@ -1598,6 +1835,15 @@ static BOOL bring_part(const CatPart *p, const char *dir)
         if (l) UnLock(l);
         snprintf(b, sizeof(b), "%s/Tachyon", dir);
         SetVar((STRPTR)"Zorro/Browser", (STRPTR)b, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
+    }
+    if (ok && p->into == INTO_PROGRAM) {
+        /* Zorro's Tools menu and the next update find it with this */
+        BPTR l = CreateDir((STRPTR)"ENVARC:Zorro");
+        char b[256], var[40];
+        if (l) UnLock(l);
+        snprintf(var, sizeof(var), PROG_VAR, p->prog);
+        snprintf(b, sizeof(b), "%s%s%s", dir, dir[strlen(dir) - 1] == ':' ? "" : "/", p->prog);
+        SetVar((STRPTR)var, (STRPTR)b, -1, GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
     }
     return ok;
 }
@@ -1647,8 +1893,14 @@ static void prefs_save(void)
 
 static BOOL check(void)
 {
+    int i;
     if (!ask_github())
         return FALSE;
+    /* those that are here; the others are asked about when they are wanted */
+    look_around();
+    for (i = 1; i < nitems; i++)
+        if (item[i].state != NOT_HERE && !ask_makers(item[i].part))
+            return FALSE;
     lastday = today();
     prefs_save();
     return TRUE;
@@ -1834,19 +2086,28 @@ static void do_check(void)
     end(ok, t);
 }
 
-/* a new Tachyon: where? FALSE: nowhere */
-static BOOL ask_drawer(char *dir, int len)
+/* where a program goes that is not here yet */
+static const char *home_of(const CatPart *p)
+{
+    return p->into == INTO_TACHYON ? (there("SYS:Internet") ? "SYS:Internet" : "SYS:") : there("SYS:Tools") ? "SYS:Tools" : "SYS:";
+}
+
+/* a new Tachyon, AmiPart, iGame: where? FALSE: nowhere */
+static BOOL ask_drawer(const CatPart *p, char *dir, int len)
 {
     struct FileRequester *fr;
     BOOL ok = FALSE;
+    const char *name = drawer_name(p);
+    char t[80];
+    snprintf(t, sizeof(t), "Where should the drawer %s go?", name);
     if (!(fr = AllocAslRequestTags(ASL_FileRequest, ASLFR_Window, (ULONG)w, ASLFR_SleepWindow, TRUE,
-                                   ASLFR_TitleText, (ULONG)"Where should the drawer Tachyon go?",
+                                   ASLFR_TitleText, (ULONG)t,
                                    ASLFR_DrawersOnly, TRUE,
-                                   ASLFR_InitialDrawer, (ULONG)(there("SYS:Internet") ? "SYS:Internet" : "SYS:"), TAG_DONE)))
+                                   ASLFR_InitialDrawer, (ULONG)home_of(p), TAG_DONE)))
         return FALSE;
     if (AslRequest(fr, NULL) && fr->fr_Drawer[0]) {
         snprintf(dir, len, "%s", (char *)fr->fr_Drawer);
-        ok = Stricmp(FilePart((STRPTR)dir), (STRPTR)"Tachyon") ? AddPart((STRPTR)dir, (STRPTR)"Tachyon", len) : TRUE;
+        ok = Stricmp(FilePart((STRPTR)dir), (STRPTR)name) ? AddPart((STRPTR)dir, (STRPTR)name, len) : TRUE;
     }
     FreeAslRequest(fr);
     return ok;
@@ -1855,12 +2116,20 @@ static BOOL ask_drawer(char *dir, int len)
 /* what is ticked: the parts first, then Zorro */
 static void do_install(void)
 {
-    char t[700], nv[16] = "", dir[200] = "";
+    char t[700], nv[16] = "";
+    static char dir[CAT_PARTS + 1][200];
     ULONG kb = 0;
     int i, done = 0;
-    BOOL zorro = nitems && item[0].tick, ok = TRUE, fonts = FALSE, ask = FALSE, job[CAT_PARTS + 1];
+    BOOL zorro = nitems && item[0].tick, ok = TRUE, fonts = FALSE, job[CAT_PARTS + 1];
     if (!ticked())
         return;
+    /* what these do not work without */
+    for (i = 1; i < nitems; i++) {
+        int k;
+        for (k = 1; item[i].tick && item[i].part->with && k < nitems; k++)
+            if (item[k].can && item[k].state != UP_TO_DATE && word_of(item[i].part->with, item[k].part->id))
+                item[k].tick = TRUE;
+    }
     strcpy(t, "Install these?\n\n");
     for (i = 0; i < nitems; i++) {
         int n = strlen(t);
@@ -1869,8 +2138,6 @@ static void do_install(void)
         kb += ((i ? item[i].part->get.size : cat.program.size) + 1023) / 1024;
         if (i && item[i].part->into == INTO_FONTS)
             fonts = TRUE;
-        if (i && item[i].part->into == INTO_TACHYON && item[i].state == NOT_HERE)
-            ask = TRUE;
         if (n < 420)
             snprintf(t + n, sizeof(t) - n, "   %.50s %s\n", i ? item[i].part->name : "Zorro", i ? item[i].part->get.version : cat.program.version);
     }
@@ -1878,12 +2145,17 @@ static void do_install(void)
     snprintf(t + i, sizeof(t) - i, "\n%lu KB to fetch.%s%s", (unsigned long)kb,
              zorro || fonts ? " Zorro closes and opens again.\nIts settings stay." : "",
              zorro ? " The old programs are kept in Zorro-old." : "");
-    if (easy(t, "Install|Cancel") != 1 || (ask && !ask_drawer(dir, sizeof(dir))))
+    if (easy(t, "Install|Cancel") != 1 )
         return;
+    for (i = 1; i < nitems; i++) {
+        dir[i][0] = 0;
+        if (job[i] && drawer_name(item[i].part) && item[i].state == NOT_HERE && !ask_drawer(item[i].part, dir[i], sizeof(dir[i])))
+            return;
+    }
     begin();
     for (i = 1; ok && i < nitems; i++)
         if (job[i]) {
-            ok = bring_part(item[i].part, item[i].state == NOT_HERE && dir[0] ? dir : NULL);
+            ok = bring_part(item[i].part, dir[i][0] ? dir[i] : NULL);
             done += ok;
         }
     if (ok && zorro)
@@ -2086,8 +2358,9 @@ static LONG from_shell(LONG *arg)
                 Printf((STRPTR)"%s: %s\n", (ULONG)item[i].part->name, (ULONG)(item[i].can ? "up to date" : item[i].size));
                 return item[i].can ? RETURN_OK : RETURN_ERROR;
             }
-            snprintf(dir, sizeof(dir), "%s", arg[6] ? (char *)arg[6] : there("SYS:Internet") ? "SYS:Internet" : "SYS:");
-            AddPart((STRPTR)dir, (STRPTR)"Tachyon", sizeof(dir));
+            snprintf(dir, sizeof(dir), "%s", arg[6] ? (char *)arg[6] : home_of(item[i].part));
+            if (drawer_name(item[i].part) && Stricmp(FilePart((STRPTR)dir), (STRPTR)drawer_name(item[i].part)))
+                AddPart((STRPTR)dir, (STRPTR)drawer_name(item[i].part), sizeof(dir));
             ok = bring_part(item[i].part, item[i].state == NOT_HERE ? dir : NULL);
             Printf((STRPTR)"%s%s\n", (ULONG)(ok ? item[i].part->name : err), (ULONG)(ok ? " is installed." : ""));
             return ok ? RETURN_OK : RETURN_ERROR;

@@ -56,7 +56,7 @@ build/archive.o build/unzip.o build/fileops.o: src/unzip.h
 build/utdraw.o: third_party/stb/stb_truetype.h src/indic.h src/utf8.h
 build/indic.o: src/indic.h
 build/indic.o: CFLAGS += -Os
-build/%.o: src/%.c src/zorro.h src/utext.h src/cmd.h src/fileops.h src/archive.h src/net.h src/icons16.h src/desktop.h src/wbpatch.h src/ctxmenu.h src/find.h | build
+build/%.o: src/%.c src/zorro.h src/utext.h src/cmd.h src/fileops.h src/archive.h src/net.h src/icons16.h src/desktop.h src/wbpatch.h src/ctxmenu.h src/find.h src/progpaths.h src/webpaths.h | build
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 # SFTP and SMB: files of their own, loaded when needed (src/mod/modapi.h)
@@ -121,7 +121,7 @@ $(ZTOOLS):
 	@ls -l $@ | awk '{print "$@:", $$5, "bytes"}'
 
 # ZorroUpdate: new versions from GitHub, over AmiSSL
-ZorroUpdate: src/update/zupdate.c src/update/unlha.c src/update/catalogue.c src/update/unlha.h src/update/catalogue.h src/update/keys.h src/webpaths.h src/zcmd/zcmd.h | build
+ZorroUpdate: src/update/zupdate.c src/update/unlha.c src/update/catalogue.c src/update/ghlatest.c src/update/ghlatest.h src/update/unlha.h src/update/catalogue.h src/update/keys.h src/webpaths.h src/progpaths.h src/zcmd/zcmd.h | build
 	$(CC) $(CFLAGS) $(SSLFLAGS) -o $@ $(filter %.c,$^) $(LDFLAGS) $(LIBS)
 	@ls -l $@ | awk '{print "ZorroUpdate:", $$5, "bytes"}'
 

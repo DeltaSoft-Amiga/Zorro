@@ -17,6 +17,8 @@
 
 #include "zorro.h"
 #include "webpaths.h"
+#include "progpaths.h"
+#include "cmd.h"
 
 static const struct {
     const char *name;       /* what it is */
@@ -243,6 +245,97 @@ void web_run(void)
             Close(nil);
         gui_message("Zorro", "C:zweb could not be started.");
     }
+}
+
+/* AmiPart, iGame: where it is */
+static BOOL prog_find(const char *name, char *path, ULONG len)
+{
+    static const char *const usual[] = { PROG_DRAWERS, NULL };
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR wp = me->pr_WindowPtr;
+    char var[40];
+    BPTR l = 0;
+    LONG n;
+    int i;
+    me->pr_WindowPtr = (APTR)-1;        /* no "please insert volume" */
+    snprintf(var, sizeof(var), PROG_VAR, name);
+    n = GetVar((STRPTR)var, (STRPTR)path, len, 0);
+    while (n > 0 && (path[n - 1] == '\n' || path[n - 1] == ' '))
+        path[--n] = 0;
+    if (n > 0)
+        l = Lock((STRPTR)path, SHARED_LOCK);
+    for (i = 0; !l && usual[i]; i++) {
+        snprintf(path, len, "%s%s/%s", usual[i], name, name);
+        l = Lock((STRPTR)path, SHARED_LOCK);
+    }
+    if (l)
+        UnLock(l);
+    me->pr_WindowPtr = wp;
+    return l != 0;
+}
+
+void prog_run(const char *name)
+{
+    char path[256], msg[200];
+    if (!prog_find(name, path, sizeof(path))) {
+        snprintf(msg, sizeof(msg), "%s is not installed.\n\nTools > Check for New Version fetches it\nfrom the page of its makers.", name);
+        gui_message("Zorro - Missing Software", msg);
+    } else if (!strcmp(name, "iGame") && !have_lib("muimaster.library", 0))
+        gui_message("Zorro - Missing Software", "iGame needs MUI 3.8 or 5 (muimaster.library),\nand it is not installed.\n\n"
+                    "Get it from muidev.de, install it and start the Amiga again.");
+    else if (!wb_open(path, NULL)) {
+        snprintf(msg, sizeof(msg), "%s could not be started.", name);
+        gui_message("Zorro", msg);
+    }
+}
+
+/* the items of the Tools menu, and their programs */
+static const struct { UWORD cmd; const char *prog; } tool[] = {
+    { CMD_DISKTOOL, "ZorroDisk" }, { CMD_HISTORY, "ZorroHistory" }, { CMD_SCREENSHOT, "ZorroShot" }, { CMD_KEYBOARD, "ZorroKeys" },
+    { CMD_METER, "ZorroMeter" }, { CMD_NETWORK, "ZorroNet" }, { CMD_CLIPKEYS, "ZorroClip" }, { CMD_REPORT, "ZorroReport" },
+    { CMD_NEWVERSION, "ZorroUpdate" }, { CMD_WEBBROWSER, NULL }, { CMD_AMIPART, "AmiPart" }, { CMD_IGAME, "iGame" }
+};
+#define TOOLS (sizeof(tool) / sizeof(tool[0]))
+static ULONG missing;                   /* a bit for each */
+static BOOL looked;
+
+BOOL tools_changed(void)
+{
+    ULONG m = 0;
+    UWORD i;
+    BOOL y;
+    char p[256];
+    for (i = 0; i < TOOLS; i++) {
+        BOOL here;
+        if (!tool[i].prog)
+            here = find_browser(p, sizeof(p));
+        else if (strncmp(tool[i].prog, "Zorro", 5))
+            here = prog_find(tool[i].prog, p, sizeof(p));
+        else {
+            BPTR l;
+            snprintf(p, sizeof(p), "PROGDIR:%s", tool[i].prog);
+            if ((l = Lock((STRPTR)p, SHARED_LOCK)))
+                UnLock(l);
+            here = l != 0;
+        }
+        if (!here)
+            m |= 1UL << i;
+    }
+    y = looked && m != missing;
+    missing = m;
+    looked = TRUE;
+    return y;
+}
+
+BOOL tool_missing(ULONG cmd)
+{
+    UWORD i;
+    if (!looked)
+        tools_changed();
+    for (i = 0; i < TOOLS; i++)
+        if (tool[i].cmd == cmd)
+            return (missing >> i) & 1;
+    return FALSE;
 }
 
 /* once a week, if the user asked for it: is there a new version?

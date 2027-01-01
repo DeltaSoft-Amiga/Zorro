@@ -1,5 +1,4 @@
-Zorro 1.84
-* Connect to Server: saved connections, SSH keys of their own
-* SFTP reads the names and settings of an SSH config file
-* Windows: their places are kept for each screen size
-* Preview: AmigaGuide files and the contents of archives
+Zorro 1.85
+* Tools: a menu of its own, with all the tools in it
+* New to install: AmiPart (hard disks) and iGame (WHDLoad games)
+* They are brought up to date from the pages of their makers

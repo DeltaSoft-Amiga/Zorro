@@ -1,6 +1,6 @@
 # What ZorroUpdate offers: tools/catalogue.py makes update/catalogue of it, with sizes, sums and the signature.
 # program and part: ... VERSION FILE URL (FILE is the package on this computer). The packages belong to a release.
-program 1.84 ../release/Zorro-1.84-small.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.84/Zorro-1.84-small.lha
+program 1.85 ../release/Zorro-1.85-small.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.85/Zorro-1.85-small.lha
 
 part tachyon 0.17.0.1 ../release/Tachyon-0.17.0.1.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.81/Tachyon-0.17.0.1.lha
 name Tachyon, the web browser
@@ -8,6 +8,42 @@ about Opens web pages from Zorro. Wants MUI, an FPU, a fast processor and some t
 into tachyon
 needs mui fpu
 space 14500
+
+# programs of others, unchanged, from their own repositories: ZorroUpdate looks there itself for a newer release. What is
+# written here is the one that we have seen. AmiPart is MIT (and in our package too); iGame is GPL 3, and its makers want
+# it from nowhere else
+part amipart 1.0 ~/Amiga/third_party/extras/AmiPart-1.0-20261207.lha https://github.com/ChuckyGang/AmiPart/releases/download/v1.0/AmiPart-1.0-20261207.lha
+name AmiPart, hard disk partitions
+about By John Hertell (MIT). Makes partitions; it can also erase whole disks.
+into program AmiPart
+github ChuckyGang/AmiPart AmiPart-*.lha
+space 1100
+
+part igame 3.0.0 ~/Amiga/third_party/extras/iGame-v3.0.0-20261217.lha https://github.com/MrZammler/iGame/releases/download/v3.0.0/iGame-v3.0.0-20261217.lha
+name iGame, a list of WHDLoad games
+about By Emmanuel Vasilakis and others (GPL 3). Finds and starts your games.
+into program iGame
+github MrZammler/iGame iGame-v*.lha
+keep genres igame.iff logo.iff
+with texteditor nlist
+needs mui
+space 1200
+
+# the classes of MUI that iGame needs and MUI 5 does not have (LGPL), from their own repositories. Their releases are older
+# than GitHub's sums: a new one has to be written here
+part texteditor 15.56 ~/Amiga/third_party/extras/MCC_TextEditor-15.56.lha https://github.com/amiga-mui/texteditor/releases/download/15.56/MCC_TextEditor-15.56.lha
+name TextEditor.mcc, for iGame
+about A part of MUI that iGame needs, by the TextEditor.mcc team (LGPL).
+into mui TextEditor.mcc
+needs mui
+space 180
+
+part nlist 19.102 ~/Amiga/third_party/extras/MCC_NList-0.128.lha https://github.com/amiga-mui/nlist/releases/download/0.128/MCC_NList-0.128.lha
+name NList.mcc, for iGame
+about Lists for MUI that iGame needs, by the NList Open Source Team (LGPL).
+into mui NListview.mcc
+needs mui
+space 400
 
 part fonts 1 ../release/ZFonts-1.lha https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/ZFonts-1.lha
 name Letters of all alphabets
