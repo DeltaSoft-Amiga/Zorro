@@ -42,7 +42,7 @@ def keep(a):
     """Zorro starts it, also after the machine starts again, and only once; the menu ends it, and it stays away"""
     begin(a, "keep"); installer(a); z = lambda: [l for l in a.do("Status").splitlines() if "ZorroClip" in l]; a.stop(); a.start(90); time.sleep(12); need("runs after the start", len(z()), 1); a.shot(OUT + "/inst-keep-boot.png")
     a.do("Run >NIL: <NIL: SYS:Utilities/Zorro SYS:"); time.sleep(4); need("a second Zorro", len(z()), 1); a.do("SYS:Utilities/ZorroClip KEEP"); time.sleep(1); need("KEEP", len(z()), 1)
-    m = [m for m in a.menus() if m["t"].startswith("Ctrl+C, X, V")]; need("menu", len(m), 1); a.shot(OUT + "/inst-keep-zorro.png"); a.pick(m[0]["m"], m[0]["i"], m[0]["s"]); time.sleep(3); need("off", len(z()), 0)
+    m = [m for m in a.menus() if m["t"].startswith("Copy, Paste in All")]; need("menu", len(m), 1); a.shot(OUT + "/inst-keep-zorro.png"); a.pick(m[0]["m"], m[0]["i"], m[0]["s"]); time.sleep(3); need("off", len(z()), 0)
     a.stop(); a.start(90); time.sleep(12); need("Zorro is there", a.rx("VERSION")[:2] != "", True); need("off after the start", len(z()), 0)
     a.rx("CMD CLIPKEYS"); time.sleep(3); need("on", len(z()), 1); a.do("SYS:Utilities/ZorroClip QUIT"); time.sleep(1); need("QUIT", len(z()), 0); a.do("SYS:Utilities/ZorroClip QUIT", "Wait 1"); need("QUIT with none", len(z()), 0)
 def pages(a):

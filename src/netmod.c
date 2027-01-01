@@ -215,7 +215,7 @@ static BOOL tools_say(void)
     char err[160];
     if (tools(err, sizeof(err)))
         return TRUE;
-    gui_message("%s", err);
+    gui_message("Zorro", err);
     return FALSE;
 }
 

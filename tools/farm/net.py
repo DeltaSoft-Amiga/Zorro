@@ -3,18 +3,22 @@ has a folder of its own there. Copies both ways, moves, renames, deletes; walk: 
 import hashlib, socket
 from walk import *
 SRV = FARM + "/srv"; PY = H + "/Amiga/tools/venv/bin/"
-URL = {"ftp": "ftp://t:t@10.0.2.2:2121/", "sftp": "sftp://t:t@10.0.2.2:2222/", "smb": "smb://t:t@10.0.2.2:4445/share/", "samba": "smb://t:t@10.0.2.2:4446/share/",
-       "guest": "smb://guest@10.0.2.2:4446/share/", "user": "smb://%s:test@10.0.2.2:4446/share/" % os.environ["USER"]}
+SP = int(os.environ.get("FARM_SMBPORT", "4446"))     # another one: with folders of its own, next to somebody else's
+URL = {"ftp": "ftp://t:t@10.0.2.2:2121/", "sftp": "sftp://t:t@10.0.2.2:2222/", "smb": "smb://t:t@10.0.2.2:4445/share/", "samba": "smb://t:t@10.0.2.2:%d/share/" % SP,
+       "guest": "smb://guest@10.0.2.2:%d/share/" % SP, "user": "smb://%s:test@10.0.2.2:%d/share/" % (os.environ["USER"], SP)}
 def servers():
     os.makedirs(SRV, exist_ok=True)
     log = open(FARM + "/srv.log", "w")
     ps = [subprocess.Popen([PY + "python", H + "/Amiga/tools/rig/both.py", SRV], stdout=log, stderr=log),
           subprocess.Popen([PY + "python", "-u", PY + "smbserver.py", "-smb2support", "-debug", "-port", "4445", "-username", "t", "-password", "t", "SHARE", SRV], stdout=open(FARM + "/imp.log", "w"), stderr=subprocess.STDOUT)]
     T_ = H + "/Amiga/tools/samba"; c = open(T_ + "/smb.conf").read().replace(H + "/Amiga/tools/smbroot", SRV)
+    if SP != 4446:
+        for d in ("run/ncalrpc", "lock", "state", "cache", "log"): os.makedirs(FARM + "/samba/" + d, exist_ok=True)
+        shutil.copytree(T_ + "/private", FARM + "/samba/private", dirs_exist_ok=True); c = c.replace(T_, FARM + "/samba").replace("4446", str(SP))
     open(FARM + "/smb.conf", "w").write(c)
     ps.append(subprocess.Popen(["/usr/sbin/smbd", "-F", "--no-process-group", "--debug-stdout", "-s", FARM + "/smb.conf"], start_new_session=True, stdin=subprocess.DEVNULL, stdout=open(FARM + "/samba.log", "w"), stderr=subprocess.STDOUT))
     atexit.register(lambda: [p.terminate() for p in ps]); time.sleep(4)
-    for p in (2121, 2222, 4445, 4446): socket.create_connection(("127.0.0.1", p), 3).close()
+    for p in (2121, 2222, 4445, SP): socket.create_connection(("127.0.0.1", p), 3).close()
 def fill(a):
     d = SRV + "/" + a.name; shutil.rmtree(d, ignore_errors=True); shutil.copytree(a.work + "/smp", d, ignore=shutil.ignore_patterns("*.uaem")); return d
 def tree(d):
