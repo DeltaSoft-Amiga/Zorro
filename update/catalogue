@@ -1,12 +1,12 @@
 ZorroCatalogue 1
-serial 7
+serial 8
 date 2027-01-01
-program 1.82 1253777 7227672beb14e4e7bff0ac301ea4f4e27894858c2a208823c07f9e3f3eb7c8fe https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.82/Zorro-1.82-small.lha
-note Zorro 1.82
-note * System Report: versions, processor, memory, for a report of a fault
-note * ZorroDisk makes new, empty ADF files
-note * ARexx: SELECTED ALL, JOB INFO; scripts see more than 512 selected files
-note * The full package has MUI 5, which Tachyon needs
+program 1.83 1268518 44929a79e760ca44cf7f774fc5e813b999d144c30e8537511a3d33605ed94b89 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.83/Zorro-1.83-small.lha
+note Zorro 1.83
+note * File operations wait for each other: pause, order, cancel
+note * Servers: a speed limit; broken connections are made again
+note * A big download goes on where it stopped
+note * ARexx: JOB PAUSE, CONTINUE, CANCEL, WAITING, LIMIT
 part tachyon 0.17.0.1 6720174 3554215f9085291d354c86b44e4f75b0a0d40b9db75780b11e567380d6794f93 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.81/Tachyon-0.17.0.1.lha
 name Tachyon, the web browser
 about Opens web pages from Zorro. Wants MUI, an FPU, a fast processor and some tens of MB.
@@ -59,4 +59,4 @@ space 6000
 file 80-NanumGothic-Regular.ttf 2054744
 file 90-DroidSansFallbackFull.ttf 4033420
 end
-signature 05e10ddbbc6fb8d5d8160f50366bbb51ec8723d9ec905a5fd25ecea59f5b5a49d535e376588c9a814953b83eb5d63d375da96e4e6b9655560dc154cd9c161c0f
+signature ab622fb8d2969d42d3778942fd2b1599f957f8efa23345cfebca92583968886e7924a9b3c311250282769fa04fa07bbf1c2d5d57a71bc81c8473857261a74e0f
