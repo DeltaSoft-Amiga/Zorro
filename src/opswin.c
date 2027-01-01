@@ -54,27 +54,32 @@ static void free_labels(void)
         FreeChooserNode(n);
 }
 
+static UWORD value[NLIMITS + 1];    /* what each of them means */
+
 static ULONG limit_labels(void)
 {
+    static char text[NLIMITS + 1][24];      /* (the chooser of AmigaOS 3 does not copy it) */
     ULONG i, at = 0;
-    char t[24];
     struct Node *n;
     NewList(&labels);
     for (i = 0; i <= NLIMITS; i++) {
         ULONG v = i < NLIMITS ? limits[i] : zprefs.netlimit;
+        char *t;
         if (i == NLIMITS && at)
             break;
         if (!v && i)
             break;
         if (v == zprefs.netlimit)
             at = i;
+        value[i] = v;
+        t = text[i];
         if (!v)
             strcpy(t, "no limit");
         else if (v >= 1000 && v % 1000 == 0)
-            snprintf(t, sizeof(t), "%lu MB/s", (unsigned long)(v / 1000));
+            snprintf(t, sizeof(text[i]), "%lu MB/s", (unsigned long)(v / 1000));
         else
-            snprintf(t, sizeof(t), "%lu KB/s", (unsigned long)v);
-        if ((n = AllocChooserNode(CNA_Text, (ULONG)t, CNA_CopyText, TRUE, CNA_UserData, v, TAG_DONE)))
+            snprintf(t, sizeof(text[i]), "%lu KB/s", (unsigned long)v);
+        if ((n = AllocChooserNode(CNA_Text, (ULONG)t, TAG_DONE)))
             AddTail(&labels, n);
     }
     return at;
@@ -359,12 +364,10 @@ void operations_input(void)
                 break;
             }
             case O_LIMIT: {
-                struct Node *n = NULL;
-                ULONG v = 0;
-                GetAttr(CHOOSER_SelectedNode, gad[O_LIMIT], (ULONG *)&n);
-                if (n) {
-                    GetChooserNodeAttrs(n, CNA_UserData, (ULONG)&v, TAG_DONE);
-                    zprefs.netlimit = v;
+                ULONG k = 0;
+                GetAttr(CHOOSER_Selected, gad[O_LIMIT], &k);
+                if (k <= NLIMITS) {
+                    zprefs.netlimit = value[k];
                     prefs_save();
                 }
                 break;

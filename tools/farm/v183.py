@@ -93,6 +93,15 @@ def q_win(a):
     w = a.active(); row = lambda n: (w["x"] + 200, w["y"] + 90 + n * 8)
     a.click(*row(1)); time.sleep(.4); pic(a, "win2"); al(a, "e"); time.sleep(.4); pic(a, "win3"); al(a, "l"); time.sleep(.3); al(a, "r"); time.sleep(.5); need("three", info(a)[1][1], "3"); pic(a, "win4"); al(a, "r"); need("nothing chosen", info(a)[1][1], "3")
     al(a, "c"); until(a); pic(a, "win5"); need("t2", files(a, "RAM:t2")[:1] != [], True); a.key("ESC"); time.sleep(.4); need("closed", OPS in titles(a), False); return ""
+def q_speed(a):
+    """the speed limit chosen in the window, with the mouse: what it shows is what counts (the texts and values need nothing of AmigaOS 4)"""
+    base(a, 1, 10); got = []; rexx(a, "JOB LIMIT 0"); lim = lambda: int(re.search(r"NetworkLimit=(\d+)", open(a.sys + "/Prefs/Env-Archive/Zorro/Zorro.prefs").read())[1])
+    for k, v in ((0, 0), (0, 70), (3, None), (1, None), (0, 2000)):
+        if v is not None: rexx(a, "JOB LIMIT %d" % v)
+        rexx(a, "CMD OPERATIONS"); time.sleep(1); w = a.active(); need("window", w["t"], OPS); x, y = w["x"] + 300, w["y"] + w["h"] - 24; a.shot(OUT + "/v183-speed%d.png" % len(got))
+        if v is None: a.drag(x, y, x, y + 10 * k); time.sleep(.6); a.shot(OUT + "/v183-speed%db.png" % len(got))
+        got.append(lim()); a.key("ESC"); time.sleep(.5)
+    need("chosen one by one", got[2] != got[1] and got[2] in (0, 10, 25, 50, 100, 250, 500, 1000, 2000) and got[3] != got[2], True); return str(got)
 def q_all(a):
     base(a); copying(a); rexx(a, "GO RAM: 0", "GO RAM:t2 1"); rexx(a, "CMD SELNONE", "SELECT one", "CMD MOVEOTHER"); rexx(a, "CMD OPERATIONS"); time.sleep(1); al(a, "a"); time.sleep(1); pic(a, "all");
     w = a.active(); a.click(w["x"] + 45, w["y"] + w["h"] - 13); time.sleep(1.5); i = info(a); need("none", (i[0][1].split()[1], i[1][1]), ("IDLE", "0")); need("one stays", "one" in files(a, "RAM:"), True); need("no half", len(files(a, "RAM:to")) < 8, True); m = a.mem()
@@ -193,7 +202,7 @@ def deletes(proto):
             time.sleep(.5)
         proto == "samba" or need("precious", os.path.exists(k + "/in/precious"), True); left = sorted(os.listdir(d + "/dir")) if os.path.exists(d + "/dir") else []; return "left %s, %d questions, cuts left %s" % (left[:8], q, c.cuts)
     fn.__name__ = "deletes_" + proto; return fn
-Q = [q_order, q_stop, q_skip, q_skip2, q_cut, q_win, q_all, q_quit, q_mem, q_rx, q_desk]
+Q = [q_order, q_stop, q_skip, q_skip2, q_cut, q_win, q_speed, q_all, q_quit, q_mem, q_rx, q_desk]
 P = ("ftp", "sftp", "smb", "samba")
 N = [f(p, u) for p in P for u in (False, True) for f in (limit, cut, slow, lambda p, u: slow(p, u, True))] + [f(p) for p in P for f in (halfup, away, esc, changed, paused, deletes)]
 if __name__ == "__main__":
