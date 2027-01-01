@@ -193,7 +193,7 @@ def changed(proto):
 def paused(proto):
     """paused in the middle, the connection goes meanwhile"""
     def fn(a):
-        d, c = netgo(a, proto, False, 2000); rexx(a, "JOB LIMIT 400"); start(a, False); until(a, "COPY WORKING [1-9]", 20); rexx(a, "JOB PAUSE"); time.sleep(1.5); i = info(a)[0][1]; time.sleep(3); need("still", info(a)[0][1], i); c.drop(); time.sleep(1); rexx(a, "JOB LIMIT 0", "JOB CONTINUE"); until(a, t=60); check(a, d, False); return ""
+        d, c = netgo(a, proto, False, 2000); rexx(a, "JOB LIMIT 400"); start(a, False); until(a, "COPY WORKING [1-9]", 20); rexx(a, "JOB PAUSE"); time.sleep(1.5); i = info(a)[0][1]; time.sleep(3); k = info(a)[0][1]; z = lambda t: int(t.split()[5]); need("one block at most was under way: %s, %s" % (i, k), 0 <= z(k) - z(i) <= 65536, True); time.sleep(4); need("still", info(a)[0][1], k); c.drop(); time.sleep(1); rexx(a, "JOB LIMIT 0", "JOB CONTINUE"); until(a, t=60); check(a, d, False); return ""
     fn.__name__ = "paused_" + proto; return fn
 def deletes(proto):
     """a folder deleted on the server, with breaks; what a link in it leads to stays"""
