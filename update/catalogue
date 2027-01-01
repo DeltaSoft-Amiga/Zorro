@@ -1,18 +1,44 @@
 ZorroCatalogue 1
-serial 9
+serial 10
 date 2027-01-01
-program 1.84 1284014 ff703ea53d9cbbc2732a7a65c4728fe774b05a448e20dab4246df2ea614d6166 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.84/Zorro-1.84-small.lha
-note Zorro 1.84
-note * Connect to Server: saved connections, SSH keys of their own
-note * SFTP reads the names and settings of an SSH config file
-note * Windows: their places are kept for each screen size
-note * Preview: AmigaGuide files and the contents of archives
+program 1.85 1293657 fdb2e0e605c3da1957166e337401c41e1975b672a178630d15fbe7a5a10a2122 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.85/Zorro-1.85-small.lha
+note Zorro 1.85
+note * Tools: a menu of its own, with all the tools in it
+note * New to install: AmiPart (hard disks) and iGame (WHDLoad games)
+note * They are brought up to date from the pages of their makers
 part tachyon 0.17.0.1 6720174 3554215f9085291d354c86b44e4f75b0a0d40b9db75780b11e567380d6794f93 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.81/Tachyon-0.17.0.1.lha
 name Tachyon, the web browser
 about Opens web pages from Zorro. Wants MUI, an FPU, a fast processor and some tens of MB.
 into tachyon
 needs mui fpu
 space 14500
+part amipart 1.0 996550 1e01b36ffe8591a7a1513f69434eaa800a5a8ef0bdeca5208b77e617bf100cd6 https://github.com/ChuckyGang/AmiPart/releases/download/v1.0/AmiPart-1.0-20261207.lha
+name AmiPart, hard disk partitions
+about By John Hertell (MIT). Makes partitions; it can also erase whole disks.
+into program AmiPart
+github ChuckyGang/AmiPart AmiPart-*.lha
+space 1100
+part igame 3.0.0 525650 e0a3cdcc1d6e84da4803278baf5d40f543783c254214a97cc187fc2d8e8609f7 https://github.com/MrZammler/iGame/releases/download/v3.0.0/iGame-v3.0.0-20261217.lha
+name iGame, a list of WHDLoad games
+about By Emmanuel Vasilakis and others (GPL 3). Finds and starts your games.
+into program iGame
+github MrZammler/iGame iGame-v*.lha
+keep genres igame.iff logo.iff
+with texteditor nlist
+needs mui
+space 1200
+part texteditor 15.56 895948 d239a8324684233c09999354399f25595996c7ba52b2f44627263eb9676abfe9 https://github.com/amiga-mui/texteditor/releases/download/15.56/MCC_TextEditor-15.56.lha
+name TextEditor.mcc, for iGame
+about A part of MUI that iGame needs, by the TextEditor.mcc team (LGPL).
+into mui TextEditor.mcc
+needs mui
+space 180
+part nlist 19.102 2087426 639e54660e1c8a83f3c030e2b383b575534a155c9087909b59300177e8adb0e7 https://github.com/amiga-mui/nlist/releases/download/0.128/MCC_NList-0.128.lha
+name NList.mcc, for iGame
+about Lists for MUI that iGame needs, by the NList Open Source Team (LGPL).
+into mui NListview.mcc
+needs mui
+space 400
 part fonts 1 1862647 f9584462c3befb0ba120488452c08bb756888c403b8412feb288086f9d6f9d90 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.76/ZFonts-1.lha
 name Letters of all alphabets
 about Greek, Cyrillic, Hebrew, Arabic, Thai, the Indian ones and more, in Zorro and Tachyon.
@@ -59,4 +85,4 @@ space 6000
 file 80-NanumGothic-Regular.ttf 2054744
 file 90-DroidSansFallbackFull.ttf 4033420
 end
-signature 4719ca7b30db9142d2ebc0aedcabc3a4c6e15d69c6c0236d0c3be5acabf316731356d535f52933b1073d0091ebe110de8a782cefcdd2bfcf21252a8cfef2dc01
+signature 9f22abf7b7529f3a2845bbb70947562c353e1f6773350e4d6d1464f810bee357f757034b8708b727123f4af56f2067aa93c0bca1dd2161e299bcf669b5922f09
