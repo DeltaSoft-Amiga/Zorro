@@ -130,3 +130,160 @@ ZorroUpdate 304. Όλη επιστρέφεται. Δεν άλλαξε από τ�
 Για τις δοκιμές: ο MuGuardianAngel μαζί με φάκελο που παρακολουθείται σε δίσκο
 του FS-UAE παγώνει το Amiga, και χωρίς Zorro στη μέση αρκεί ένα MakeDir από το
 Shell. Οι έλεγχοι μνήμης γίνονται γι' αυτό στη RAM:.
+
+## Εκκίνηση και αντιγραφή: 3.2, 3.9 και CaffeineOS, Zorro 1.81 (1.1.2027)
+
+*English below.*
+
+Όλα τα συστήματα μετρήθηκαν στο ίδιο FS-UAE: A4000, 68040 με JIT, ROM 3.1
+(40.68), οθόνη uaegfx 1280x720. Με το JIT οι απόλυτοι χρόνοι δεν ταιριάζουν με
+πραγματικό Amiga, άρα μετράνε οι διαφορές ανάμεσα στα συστήματα.
+
+Τα συστήματα:
+- καθαρό 3.2
+- καθαρό 3.9 από το CD, χωρίς Boing Bags
+- CaffeineOS, που είναι 3.9 με δικό του ROM (45.57)
+
+Σε καθένα μετρήθηκε η δική του επιφάνεια και το Zorro ως επιφάνεια. Στο
+CaffeineOS μετρήθηκε και το Magellan.
+
+Τα scripts είναι στο `tools/bench/os`. Έγιναν 5 εκκινήσεις και 5 αντιγραφές ανά
+σύστημα, και κρατήθηκε η διάμεσος. Οι επαναλήψεις διαφέρουν περίπου ±0,1 s. Ο
+υπολογιστής ήταν ήσυχος, με load < 4.
+
+### Εκκίνηση (δευτερόλεπτα από το άνοιγμα)
+
+«Έτοιμο» σημαίνει ότι η επιφάνεια απαντά στο ARexx. Στο Zorro σημαίνει επίσης
+ότι το `BUSY` έχει γίνει 0. «Ηρεμεί» σημαίνει ότι η οθόνη σταματά να αλλάζει.
+
+| Σύστημα | Έτοιμο | Ηρεμεί |
+|---|---|---|
+| CaffeineOS + Workbench | 3,25 | 4,2 |
+| CaffeineOS + Magellan | 3,30 | 4,7 |
+| CaffeineOS + Zorro | 3,51 | 4,9 |
+| 3.2 + Workbench | 3,89 | 4,3 |
+| 3.2 + Zorro | 3,97 | 6,7 |
+| 3.9 + Workbench | 6,46 | 6,5 |
+| 3.9 + Zorro | 7,41 | 9,9 |
+
+- **Κοινό ξεκίνημα:** Όλα θέλουν περίπου 2,0 s μέχρι την πρώτη γραμμή του
+  Startup-Sequence.
+- **Επανεκκίνηση για το ROM:** Με ROM 3.1, το 3.2 και το 3.9 ξαναξεκινούν μία
+  φορά για να φορτώσουν την ενημέρωση του ROM.
+  - Στο 3.2 αυτό κοστίζει 0,5 s (`LoadModule`). Με πραγματικό ROM 3.2 δεν
+    γίνεται καθόλου.
+  - Στο 3.9 κοστίζει 3,6 s (`AmigaOS ROM Update`).
+  - Το CaffeineOS δεν ξαναξεκινά, γιατί οι ενημερώσεις είναι μέσα στο ROM του.
+- **Zorro:** Απαντά 0,1 s μετά το Workbench στο 3.2, 1 s στο 3.9 και 0,3 s στο
+  CaffeineOS. Συνεχίζει να σχεδιάζει την επιφάνεια για 1,4–2,8 s ακόμη.
+
+### Αντιγραφή από Work: σε RAM: (δευτερόλεπτα)
+
+- **Πηγή και προορισμός:** Το Work: είναι φάκελος του υπολογιστή μέσω του
+  FS-UAE, ο ίδιος για όλα τα συστήματα. Το Workbench στον ίδιο δίσκο μετακινεί
+  αντί να αντιγράφει, γι' αυτό ο προορισμός είναι η RAM:.
+- **Πώς ξεκινά η αντιγραφή:**
+  - Workbench: σύρσιμο με το ποντίκι.
+  - Zorro: `CMD COPYOTHER`.
+  - Magellan: `Copy` μέσω ARexx.
+- **Σταθερό κόστος:** Έχει αφαιρεθεί από τις τιμές. Είναι 0,40 s για το
+  σύρσιμο του Workbench και 0,02–0,08 s για την εντολή ARexx.
+
+| Σύστημα | 10.000 αρχεία, 10 MB (10 φάκελοι) | 1.800 αρχεία, 77 MB (60 φάκελοι) | 1 αρχείο 64 MB |
+|---|---|---|---|
+| 3.2 C:Copy | 2,68 | 0,38 | 0,10 |
+| 3.2 Workbench | 5,16 | 0,60 | 0,18 |
+| 3.2 Zorro | 3,39 | 0,38 | 0,08 |
+| 3.9 C:Copy | 2,36 | 0,42 | 0,12 |
+| 3.9 Workbench | 4,48 | 0,58 | 0,14 |
+| 3.9 Zorro | 2,95 | 0,44 | 0,10 |
+| CaffeineOS C:Copy | 4,90 | 0,86 | 0,16 |
+| CaffeineOS Workbench | 2,97 | 0,68 | 0,22 |
+| CaffeineOS Magellan | 3,64 | 0,80 | 0,18 |
+| CaffeineOS Zorro | 4,32 | 0,68 | 0,14 |
+
+- **3.2 και 3.9, πολλά μικρά αρχεία:** Το Zorro είναι 34 % πιο γρήγορο από το
+  Workbench και στο 3.2 και στο 3.9. Είναι 25 % πιο αργό από το C:Copy, που
+  δεν δείχνει τίποτα στην οθόνη.
+- **3.2 και 3.9, φάκελοι με υποφακέλους:** Το Zorro είναι ίσο με το C:Copy.
+- **Μεγάλο αρχείο:** Όλοι είναι ίσοι, γιατί μετράει μόνο ο δίσκος.
+- **CaffeineOS:** Το Workbench του είναι το πιο γρήγορο στα μικρά αρχεία. Το
+  C:Copy και το Zorro είναι πιο αργά εκεί απ' ό,τι στα άλλα συστήματα. Δεν
+  έχει βρεθεί ακόμη γιατί.
+
+### English: boot and copy speed, AmigaOS 3.2, 3.9 and CaffeineOS with Zorro 1.81 (1 Jan 2027)
+
+All systems ran on the same FS-UAE machine: an A4000 with a 68040 and JIT,
+Kickstart ROM 3.1 (40.68), and a uaegfx screen at 1280x720. With JIT the
+absolute times are not those of a real Amiga, so compare the systems with each
+other.
+
+The systems:
+- clean 3.2
+- clean 3.9 from the CD, without Boing Bags
+- CaffeineOS, which is 3.9 with its own ROM (45.57)
+
+Each system was measured with its own desktop and with Zorro as the desktop.
+CaffeineOS was also measured with Magellan.
+
+The scripts are in `tools/bench/os`. Each value is the median of 5 boots or
+5 copies. Runs differ by about ±0.1 s. The host was idle (load < 4).
+
+**Boot, in seconds from power on.** "Ready" means the desktop answers ARexx;
+for Zorro, it also means `BUSY` has returned 0. "Settled" means the screen
+stops changing.
+
+| System | Ready | Settled |
+|---|---|---|
+| CaffeineOS + Workbench | 3.25 | 4.2 |
+| CaffeineOS + Magellan | 3.30 | 4.7 |
+| CaffeineOS + Zorro | 3.51 | 4.9 |
+| 3.2 + Workbench | 3.89 | 4.3 |
+| 3.2 + Zorro | 3.97 | 6.7 |
+| 3.9 + Workbench | 6.46 | 6.5 |
+| 3.9 + Zorro | 7.41 | 9.9 |
+
+- **Common start:** every system takes about 2.0 s to reach the first line of
+  the Startup-Sequence.
+- **ROM update reboot:** on a 3.1 ROM, 3.2 and 3.9 reboot once to load the ROM
+  update.
+  - On 3.2 this costs 0.5 s (`LoadModule`). With a real 3.2 ROM it does not
+    happen at all.
+  - On 3.9 it costs 3.6 s (`AmigaOS ROM Update`).
+  - CaffeineOS does not reboot, because the updates are in its ROM.
+- **Zorro:** it is ready 0.1 s after Workbench on 3.2, 1 s after on 3.9 and
+  0.3 s after on CaffeineOS. It then keeps drawing its desktop for another
+  1.4–2.8 s.
+
+**Copy from Work: to RAM:, in seconds.**
+- **Source and destination:** Work: is a host folder through FS-UAE, the same
+  for every system. On the same volume Workbench moves files instead of copying
+  them, so the destination is RAM:.
+- **How each copy starts:**
+  - Workbench: an icon drag.
+  - Zorro: `CMD COPYOTHER`.
+  - Magellan: `Copy` over ARexx.
+- **Fixed overhead:** subtracted from the values. It is 0.40 s for the
+  Workbench drag and 0.02–0.08 s for the ARexx commands.
+
+| System | 10,000 files, 10 MB (10 drawers) | 1,800 files, 77 MB (60 drawers) | 1 file, 64 MB |
+|---|---|---|---|
+| 3.2 C:Copy | 2.68 | 0.38 | 0.10 |
+| 3.2 Workbench | 5.16 | 0.60 | 0.18 |
+| 3.2 Zorro | 3.39 | 0.38 | 0.08 |
+| 3.9 C:Copy | 2.36 | 0.42 | 0.12 |
+| 3.9 Workbench | 4.48 | 0.58 | 0.14 |
+| 3.9 Zorro | 2.95 | 0.44 | 0.10 |
+| CaffeineOS C:Copy | 4.90 | 0.86 | 0.16 |
+| CaffeineOS Workbench | 2.97 | 0.68 | 0.22 |
+| CaffeineOS Magellan | 3.64 | 0.80 | 0.18 |
+| CaffeineOS Zorro | 4.32 | 0.68 | 0.14 |
+
+- **3.2 and 3.9, many small files:** Zorro is 34 % faster than Workbench on
+  both 3.2 and 3.9. It is 25 % slower than C:Copy, which shows
+  nothing on screen.
+- **3.2 and 3.9, drawers with subdrawers:** Zorro matches C:Copy.
+- **One large file:** all are equal, because only the disk counts.
+- **CaffeineOS:** its Workbench is the fastest with small files. C:Copy and
+  Zorro are slower there than on the other systems. The cause has not been
+  found yet.
