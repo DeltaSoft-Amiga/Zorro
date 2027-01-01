@@ -1879,6 +1879,8 @@ static BOOL job_start(ZJob *j)
     return TRUE;
 }
 
+static BOOL leftout;            /* one of those done since the last question left something out */
+
 /* can j spoil something if what was before it was not done? */
 static BOOL takes_away(const ZJob *j)
 {
@@ -1889,6 +1891,8 @@ void fileops_pause(BOOL on)
 {
     zhold = on && (zjob || zwaiting);
     zheld = 0;
+    if (!on && !zjob)
+        leftout = FALSE;                /* the user has seen it, and wants the next one */
     job_next();
     gui_update_status();
 }
@@ -2078,8 +2082,9 @@ void fileops_done(void)
     j->undo = NULL;
     /* What waits may count on this one: deleting what it was to copy. So none
      * is started by itself after it was stopped, and none that takes something
-     * away after it left something out */
-    if (zwaiting && !zhold && (j->abort || (j->left && takes_away(zwaiting)))) {
+     * away after it, or one before it, left something out */
+    leftout = zwaiting && (leftout || j->left);
+    if (zwaiting && !zhold && (j->abort || (leftout && takes_away(zwaiting)))) {
         zhold = TRUE;
         zheld = j->abort ? 1 : 2;
         operations_window(FALSE);
