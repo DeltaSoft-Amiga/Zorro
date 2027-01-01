@@ -7,9 +7,9 @@ def prep(a):
     shutil.copy(CAF + "/t/owo", a.sys + "/C/"); shutil.copy(H + "/FS-UAE/Zorro-Test/SYS/Prefs/Env-Archive/Sys/screenmode.prefs", a.sys + "/Prefs/Env-Archive/Sys/screenmode.prefs.UAE")
 def req(a, n, right=False):
     """answers the requester in front with its left (or right) button"""
-    for _ in range(20):
+    for _ in range(100):
         w = [w for w in a.wins() if w["t"].startswith("Zorro") and "File" not in w["t"] and w["h"] < 300 and "/CLOSE" not in w["t"]]
-        w = [x for x in w if x["t"] in ("Zorro on CaffeineOS", "Zorro")]
+        w = [x for x in w if x["t"] in ("Zorro on CaffeineOS", "Zorro") and "M" not in x["f"]]      # (not the console of the script)
         if w: break
         a.do("Wait 1")
     a.shot(OUT + "/caf-r-%s.png" % n); return w
