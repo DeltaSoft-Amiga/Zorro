@@ -1,12 +1,12 @@
 ZorroCatalogue 1
-serial 8
+serial 9
 date 2027-01-01
-program 1.83 1268518 44929a79e760ca44cf7f774fc5e813b999d144c30e8537511a3d33605ed94b89 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.83/Zorro-1.83-small.lha
-note Zorro 1.83
-note * File operations wait for each other: pause, order, cancel
-note * Servers: a speed limit; broken connections are made again
-note * A big download goes on where it stopped
-note * ARexx: JOB PAUSE, CONTINUE, CANCEL, WAITING, LIMIT
+program 1.84 1284014 ff703ea53d9cbbc2732a7a65c4728fe774b05a448e20dab4246df2ea614d6166 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.84/Zorro-1.84-small.lha
+note Zorro 1.84
+note * Connect to Server: saved connections, SSH keys of their own
+note * SFTP reads the names and settings of an SSH config file
+note * Windows: their places are kept for each screen size
+note * Preview: AmigaGuide files and the contents of archives
 part tachyon 0.17.0.1 6720174 3554215f9085291d354c86b44e4f75b0a0d40b9db75780b11e567380d6794f93 https://github.com/DeltaSoft-Amiga/Zorro/releases/download/v1.81/Tachyon-0.17.0.1.lha
 name Tachyon, the web browser
 about Opens web pages from Zorro. Wants MUI, an FPU, a fast processor and some tens of MB.
@@ -59,4 +59,4 @@ space 6000
 file 80-NanumGothic-Regular.ttf 2054744
 file 90-DroidSansFallbackFull.ttf 4033420
 end
-signature ab622fb8d2969d42d3778942fd2b1599f957f8efa23345cfebca92583968886e7924a9b3c311250282769fa04fa07bbf1c2d5d57a71bc81c8473857261a74e0f
+signature 4719ca7b30db9142d2ebc0aedcabc3a4c6e15d69c6c0236d0c3be5acabf316731356d535f52933b1073d0091ebe110de8a782cefcdd2bfcf21252a8cfef2dc01
