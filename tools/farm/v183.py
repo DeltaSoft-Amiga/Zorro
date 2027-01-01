@@ -75,11 +75,15 @@ def q_stop(a):
 def q_skip(a):
     """something is skipped: a delete after it waits, a copy does not"""
     base(a, 3); a.do("Echo >RAM:to/b1 old"); rexx(a, "ACTIVATE", "CMD SELALL", "CMD COPYOTHER"); time.sleep(1.5); need("asks", any("exists" in t for t in titles(a)), True); rexx(a, "GO RAM: 0", "GO RAM:t2 1"); rexx(a, "CMD SELNONE", "SELECT one", "CMD COPYOTHER"); time.sleep(.3); rexx(a, "CMD SELNONE", "SELECT two", "CMD MOVEOTHER"); time.sleep(.3); need("two wait", info(a)[1][1], "2"); pic(a, "skip-ask")
-    w = next(w for w in a.wins() if "exists" in w["t"]); a.click(w["x"] + w["w"] // 2, w["y"] + w["h"] - 13); time.sleep(3); i = info(a); pic(a, "skip"); need("the copy is done, the move too", (i[0][1].split()[1], i[1][1], files(a, "RAM:t2")), ("IDLE", "0", ["one", "two"])); need("skipped", a.do("Type RAM:to/b1").strip(), "old"); return ""
+    w = next(w for w in a.wins() if "exists" in w["t"]); a.click(w["x"] + w["w"] // 2, w["y"] + w["h"] - 13); time.sleep(3); i = info(a); pic(a, "skip"); need("the copy is done, the move held", (i[0][1].split()[1], i[1][1], files(a, "RAM:t2")), ("PAUSED", "1", ["one"])); need("skipped", a.do("Type RAM:to/b1").strip(), "old"); return ""
 def q_skip2(a):
     """the delete right after a skipped one: held"""
     base(a, 3); a.do("Echo >RAM:to/b1 old"); rexx(a, "ACTIVATE", "CMD SELALL", "CMD COPYOTHER"); time.sleep(1.5); rexx(a, "GO RAM: 0", "GO RAM:t2 1"); rexx(a, "CMD SELNONE", "SELECT two", "CMD MOVEOTHER"); time.sleep(.3); w = next(w for w in a.wins() if "exists" in w["t"]); a.click(w["x"] + w["w"] // 2, w["y"] + w["h"] - 13); time.sleep(3); i = info(a); pic(a, "skip2")
     need("held", (i[0][1].split()[1], i[1][1]), ("PAUSED", "1")); need("window", OPS in titles(a), True); rexx(a, "JOB CANCEL ALL"); time.sleep(.5); i = info(a); need("gone", (i[0][1].split()[1], i[2][1]), ("IDLE", "0")); need("two stays", "two" in files(a, "RAM:"), True); return ""
+def q_skip3(a):
+    """something is skipped, a copy comes between, then a delete: held too"""
+    base(a, 3); a.do("Echo >RAM:to/b1 old"); rexx(a, "ACTIVATE", "CMD SELALL", "CMD COPYOTHER"); time.sleep(1.5); need("asks", any("exists" in t for t in titles(a)), True); rexx(a, "GO RAM: 0", "GO RAM:t2 1"); rexx(a, "CMD SELNONE", "SELECT one", "CMD COPYOTHER"); time.sleep(.3); rexx(a, "CMD SELNONE", "SELECT two", "CMD MOVEOTHER"); time.sleep(.3); need("two wait", info(a)[1][1], "2")
+    w = next(w for w in a.wins() if "exists" in w["t"]); a.click(w["x"] + w["w"] // 2, w["y"] + w["h"] - 13); time.sleep(3); i = info(a); need("the copy is done, the move held", (i[0][1].split()[1], i[1][1], files(a, "RAM:t2")), ("PAUSED", "1", ["one"])); rexx(a, "JOB CONTINUE"); until(a); need("moved now", files(a, "RAM:t2"), ["one", "two"]); return ""
 def q_cut(a):
     """cut, and pasted twice"""
     base(a); copying(a); rexx(a, "GO RAM: 0", "GO RAM:t2 1"); rexx(a, "CMD SELNONE", "SELECT one", "CMD CUT"); rexx(a, "CMD SWITCH", "CMD PASTE", "CMD PASTE", "CMD PASTE"); time.sleep(.3); need("once", info(a)[1][1], "1"); rexx(a, "JOB CONTINUE"); until(a); need("moved", files(a, "RAM:t2"), ["one"]); rexx(a, "CMD PASTE"); need("empty now", info(a)[2][1], "0")
@@ -98,7 +102,7 @@ def q_speed(a):
     base(a, 1, 10); got = []; rexx(a, "JOB LIMIT 0"); lim = lambda: int(re.search(r"NetworkLimit=(\d+)", open(a.sys + "/Prefs/Env-Archive/Zorro/Zorro.prefs").read())[1])
     for k, v in ((0, 0), (0, 70), (3, None), (1, None), (0, 2000)):
         if v is not None: rexx(a, "JOB LIMIT %d" % v)
-        rexx(a, "CMD OPERATIONS"); time.sleep(1); w = a.active(); need("window", w["t"], OPS); x, y = w["x"] + 300, w["y"] + w["h"] - 24; a.shot(OUT + "/v183-speed%d.png" % len(got))
+        rexx(a, "CMD OPERATIONS"); time.sleep(1); w = a.active(); need("window", w["t"], OPS); x, y = w["x"] + 300, w["y"] + w["h"] - 18; a.shot(OUT + "/v183-speed%d.png" % len(got))
         if v is None: a.drag(x, y, x, y + 10 * k); time.sleep(.6); a.shot(OUT + "/v183-speed%db.png" % len(got))
         got.append(lim()); a.key("ESC"); time.sleep(.5)
     need("chosen one by one", got[2] != got[1] and got[2] in (0, 10, 25, 50, 100, 250, 500, 1000, 2000) and got[3] != got[2], True); return str(got)
@@ -202,7 +206,7 @@ def deletes(proto):
             time.sleep(.5)
         proto == "samba" or need("precious", os.path.exists(k + "/in/precious"), True); left = sorted(os.listdir(d + "/dir")) if os.path.exists(d + "/dir") else []; return "left %s, %d questions, cuts left %s" % (left[:8], q, c.cuts)
     fn.__name__ = "deletes_" + proto; return fn
-Q = [q_order, q_stop, q_skip, q_skip2, q_cut, q_win, q_speed, q_all, q_quit, q_mem, q_rx, q_desk]
+Q = [q_order, q_stop, q_skip, q_skip2, q_skip3, q_cut, q_win, q_speed, q_all, q_quit, q_mem, q_rx, q_desk]
 P = ("ftp", "sftp", "smb", "samba")
 N = [f(p, u) for p in P for u in (False, True) for f in (limit, cut, slow, lambda p, u: slow(p, u, True))] + [f(p) for p in P for f in (halfup, away, esc, changed, paused, deletes)]
 if __name__ == "__main__":
