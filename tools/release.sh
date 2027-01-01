@@ -7,7 +7,7 @@ set -e
 cd "$(dirname "$0")/.."
 V=$(sed -n 's/^#define ZORRO_VERSION *"\(.*\)"/\1/p' src/zorro.h)
 PY="$HOME/Amiga/tools/venv/bin/python"
-AMIRUN="$HOME/Amiga/tools/amirun.sh"
+AMIRUN=${AMIRUN:-$HOME/Amiga/tools/amirun.sh}      # with ZT_WORK: another test Amiga
 W=${ZT_WORK:-$HOME/FS-UAE/Zorro-Test/Work}
 THEMES="Adwaita Mint-Y Papirus"
 SIZE=48
