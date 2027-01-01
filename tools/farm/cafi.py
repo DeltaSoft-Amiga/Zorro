@@ -1,6 +1,5 @@
 """cafi.py - Zorro installed on CaffeineOS as a user would, restarted, used, and taken back"""
 from caf import *
-import subprocess
 def pack(a):
     p = a.work + "/Z"; os.makedirs(p + "/Themes"); d = ZORRO + "/dist/"
     for f in ("Zorro", "Zorro.sftp", "Zorro.smb", "Zorro.text", "Zorro.tools", "ZorroNet", "ZorroMeter", "ZorroTheme", "ZorroUpdate", "ZorroClip"): shutil.copy(ZORRO + "/" + f, p)

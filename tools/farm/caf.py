@@ -1,7 +1,7 @@
 """caf.py - CaffeineOS as a test machine: its system partition as a drawer (~/Amiga/caffeine/sys, unpacked from the user's own
 card), its second partition from a copy of the card (caffeine.hdf) that each machine only reads"""
 from farm import *
-import farm, subprocess
+import subprocess
 CAF = H + "/Amiga/caffeine"
 class Caf(Amiga):
     rom, wbenv = CAF + "/fat/ROMS/caffeine_NOjingle.rom", "workbench"
