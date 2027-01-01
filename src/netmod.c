@@ -15,6 +15,7 @@
 #include "utext.h"
 #include "fileops.h"
 #include "desktop.h"
+#include "conn.h"
 #include "mod/modapi.h"
 
 extern struct UtilityBase *UtilityBase;
@@ -288,6 +289,11 @@ void operations_close(void)
 {
     if (mods[M_TOOLS].ex)
         CALL(M_TOOLS, ZX_OPSCLOSE, void (*)(void))();
+}
+
+BOOL conn_window(char *url, ULONG len)
+{
+    return tools_say() && CALL(M_TOOLS, ZX_CONN, BOOL (*)(char *, ULONG))(url, len);
 }
 
 /* AmiSSL of the calling task */

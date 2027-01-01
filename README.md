@@ -18,13 +18,14 @@ Zorro has one window with a list or icon view, tabs, an optional second pane and
 - Renames many files at once, with numbering and find and replace
 - Filters as you type, and searches subfolders by name or by the text in files
 - Compares and synchronizes two folders
-- Previews text and pictures, and shows small pictures in the icon view (through DataTypes)
+- Previews text, pictures, AmigaGuide files and the contents of archives, and shows small pictures in the icon view (through DataTypes)
 
 **Archives and servers**
 - Opens LhA, Zip, RAR, LZX, tar and other archives like folders (read-only), and makes `.lha` and `.zip`
 - Mounts ADF and HDF images with a double-click (read-only)
 - FTP, SFTP (passwords and OpenSSH keys) and SMB 2/3 for Windows, Samba and NAS; broken connections are made again
 - File operations that wait for each other, with pause, order and a speed limit for the network
+- Saved connections, and the names, users and keys of an OpenSSH `config` file
 - Can save server passwords, encrypted
 
 **Desktop**
@@ -76,7 +77,7 @@ Some features need more. Zorro tells you when something is missing and where to 
 1. Download a package from the [releases](https://github.com/DeltaSoft-Amiga/Zorro/releases/latest):
    - `Zorro-<version>.lha` has everything, including Tachyon, MUI, AmiSSL, Zip and fonts for other alphabets.
    - `Zorro-<version>-small.lha` leaves those five out.
-2. Unpack it on the Amiga, for example `LhA x Zorro-1.83.lha RAM:`
+2. Unpack it on the Amiga, for example `LhA x Zorro-1.84.lha RAM:`
 3. Double-click **Install-Zorro**. It asks whether Zorro should start as the desktop, as a window, or not at all.
 
 On **CaffeineOS**, use **Install-on-CaffeineOS** instead. It puts Zorro in the place of Directory Opus Magellan, and you can switch back from the Programs menu.

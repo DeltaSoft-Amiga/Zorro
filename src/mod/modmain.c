@@ -82,6 +82,7 @@ char __sF[1024];                        /* only for libssh2's debug texts, which
 #elif defined(ZMOD_TOOLS)
 #include "fileops.h"
 #include "desktop.h"
+#include "conn.h"
 /* before anything else is called: some classes are opened when they are first needed */
 static void enter(void)
 {
@@ -97,7 +98,7 @@ static void enter(void)
 }
 static APTR ex[] = { enter, rename_window, rename_batch, compare_window, compare_batch,
                      wallpaper_window, wallpaper_reap, themes_window,
-                     operations_window, operations_sigmask, operations_input, operations_tick, operations_close };
+                     operations_window, operations_sigmask, operations_input, operations_tick, operations_close, conn_window };
 #elif defined(ZMOD_TEXT)
 static APTR ex[] = { ud_length, ud_fit, ud_text, ud_prepare, ud_free };
 #else

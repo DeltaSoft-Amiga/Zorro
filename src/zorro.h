@@ -14,7 +14,7 @@
 #include <intuition/classusr.h>
 
 #define ZORRO_NAME     "Zorro"
-#define ZORRO_VERSION  "1.83"
+#define ZORRO_VERSION  "1.84"
 #define ZSTR2(x) #x
 #define ZSTR(x) ZSTR2(x)
 #define ZORRO_DATE     "1.1.2027"
@@ -281,6 +281,7 @@ extern ZWinCtx *zwins;          /* all open windows */
 /* prefs.c */
 typedef struct ZPrefs {
     WORD x, y, w, h;            /* window box; w = 0: not saved yet */
+    WORD sw, sh;                /* of the screen it is for; 0: not known */
     int  split;
     BOOL preview, showinfo;
     int  view[ZPANES], sort[ZPANES];
@@ -294,6 +295,13 @@ typedef struct ZPrefs {
     LONG netlimit;              /* file operations over the network: KB a second at most, 0 = no limit */
 } ZPrefs;
 extern ZPrefs zprefs;
+/* layout.c: the windows on screens of each size. Place 0: the settings, 1...: Session */
+typedef struct { int x, y, w, h, split; BOOL preview; } ZLayout;
+BOOL layout_get(int place, ZLayout *l);
+void layout_put(int first, int last, const ZLayout *l, int n);
+void layout_scale(ZLayout *l, int sw, int sh);
+void layout_start(void);
+void layout_save(void);
 /* session.c: the windows open again at the next start */
 void session_save(void);
 void session_tick(void);        /* every 5 s */

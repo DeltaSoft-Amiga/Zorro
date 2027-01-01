@@ -22,6 +22,7 @@
 #include "utext.h"
 #include "archive.h"
 #include "net.h"
+#include "conn.h"
 
 
 /* ------------------------------------------------------------------ */
@@ -738,6 +739,7 @@ static BOOL go_remote(Pane *p, const char *path, BOOL addhist)
         fail("Cannot open", path, "This is not a valid address.");
         return FALSE;
     }
+    conn_user(&u);                      /* the SSH settings may say who */
     if (rem_same(p->rem, &u))
         f = p->rem;
     else if (!u.pass[0] && !net_pass_get(&u)) {

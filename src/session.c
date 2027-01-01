@@ -22,6 +22,7 @@
 
 #define S_FILE "ENVARC:Zorro/Session"
 #define S_NEW  "ENVARC:Zorro/Session.new"
+#define S_PLACES 8              /* windows whose place on other screens is known */
 
 typedef struct {
     int  view, sort, rev;
@@ -66,6 +67,10 @@ static BOOL emit(BPTR fh, ULONG *hash)
     BOOL ok = TRUE;
     int i, k;
     *hash = 5381;
+    if (zscr) {
+        snprintf(line, sizeof(line), "Screen=%ld,%ld\n", (long)zscr->Width, (long)zscr->Height);
+        ok &= put(fh, hash, line);
+    }
     for (c = zwins; c; c = c->next) {
         if (!c->win)                    /* iconified: not at start */
             continue;
@@ -91,6 +96,24 @@ static BOOL emit(BPTR fh, ULONG *hash)
     return ok;
 }
 
+/* the same boxes, for when the screen is of another size in between */
+static void keep_boxes(void)
+{
+    ZLayout l[S_PLACES];
+    ZWinCtx *c;
+    int n = 0;
+    for (c = zwins; c && n < S_PLACES; c = c->next) {
+        if (!c->win)
+            continue;
+        l[n].x = c->win->LeftEdge; l[n].y = c->win->TopEdge;
+        l[n].w = c->win->Width; l[n].h = c->win->Height;
+        l[n].split = c->split;
+        l[n++].preview = FALSE;
+    }
+    if (n)
+        layout_put(1, S_PLACES, l, n);
+}
+
 void session_save(void)
 {
     ULONG h;
@@ -114,8 +137,10 @@ void session_save(void)
         ok = Rename((STRPTR)S_NEW, (STRPTR)S_FILE);
     } else
         DeleteFile((STRPTR)S_NEW);
-    if (ok)
+    if (ok) {
         saved = h;
+        keep_boxes();
+    }
     else
         failed = TRUE;
 }
@@ -152,6 +177,19 @@ static BOOL there(const char *path)
         return FALSE;
     UnLock(l);
     return TRUE;
+}
+
+/* the file is of a screen of sw x sh: where was this window on one like this? */
+static void other_screen(SWin *s, int place, int sw, int sh)
+{
+    ZLayout l;
+    if (!s->w || !sw || (sw == zscr->Width && sh == zscr->Height))
+        return;
+    if (place > S_PLACES || !layout_get(place, &l)) {
+        l.x = s->x; l.y = s->y; l.w = s->w; l.h = s->h;
+        layout_scale(&l, sw, sh);
+    }
+    s->x = l.x; s->y = l.y; s->w = l.w; s->h = l.h;
 }
 
 static BOOL open_saved(SWin *s)
@@ -210,7 +248,7 @@ int session_restore(void)
     static char line[ZPATH_MAX + 64];
     SWin *s;
     BPTR fh;
-    int n = 0;
+    int n = 0, place = 0, sw = 0, sh = 0;
 
     if (!zprefs.session || !(s = AllocVec(sizeof(SWin), MEMF_ANY | MEMF_CLEAR)))
         return 0;
@@ -224,6 +262,10 @@ int session_restore(void)
         int v[6], i;
         BOOL win = !strncmp(line, "Window=", 7), tab = !strncmp(line, "Tab=", 4);
         if (nl) *nl = 0;
+        if (!strncmp(line, "Screen=", 7) && (q = strchr(line, ','))) {
+            sw = atoi(line + 7);
+            sh = atoi(q + 1);
+        }
         if (!win && !tab)
             continue;
         q = strchr(line, '=') + 1;
@@ -234,6 +276,7 @@ int session_restore(void)
                 q++;
         }
         if (win) {
+            other_screen(s, place++, sw, sh);
             n += open_saved(s);
             memset(s, 0, sizeof(*s));
             s->x = v[0]; s->y = v[1]; s->w = v[2]; s->h = v[3];
@@ -251,6 +294,7 @@ int session_restore(void)
             sp->n++;
         }
     }
+    other_screen(s, place, sw, sh);
     n += open_saved(s);
     Close(fh);
     me->pr_WindowPtr = oldwin;

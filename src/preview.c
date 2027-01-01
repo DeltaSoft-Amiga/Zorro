@@ -31,6 +31,8 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "archive.h"
+#include "guidetext.h"
 #include "utext.h"
 #include "icons16.h"
 
@@ -147,10 +149,13 @@ static void load_picture(const char *path, WORD maxw, WORD maxh)
     if (GetBitMapAttr(PV->pbm, BMA_HEIGHT) < PV->ph) PV->ph = GetBitMapAttr(PV->pbm, BMA_HEIGHT);
 }
 
+#define GUIDEMAX 24576          /* of an AmigaGuide file: a long first page, its links take much room */
+
 static void load_text(const char *path)
 {
     BPTR fh;
     LONG n, i, bad = 0;
+    char *g;
 
     if (!(PV->text = AllocVec(TEXTMAX + 1, MEMF_ANY)))
         return;
@@ -165,9 +170,27 @@ static void load_text(const char *path)
         if (c == 0 || (c < 32 && c != 9 && c != 10 && c != 13 && c != 27 && c != 12))
             bad++;
     }
+    if (guide_is(PV->text, n) && (g = AllocVec(GUIDEMAX, MEMF_ANY))) {
+        /* its pages, without the commands */
+        if ((fh = Open((STRPTR)path, MODE_OLDFILE))) {
+            LONG m = Read(fh, g, GUIDEMAX);
+            Close(fh);
+            if (m > 0)
+                n = guide_text(g, m, PV->text, TEXTMAX);
+        }
+        FreeVec(g);
+    }
     PV->textlen = n;
     PV->text[n] = 0;
     PV->textok = bad * 20 < n;                    /* less than 5% control chars */
+}
+
+static void load_archive(const char *path, ULONG size)
+{
+    if ((PV->text = AllocVec(TEXTMAX + 1, MEMF_ANY)) && arc_details(path, size, PV->text, TEXTMAX)) {
+        PV->textlen = strlen(PV->text);
+        PV->textok = TRUE;
+    }
 }
 
 static void fmt_prot(char *buf, ULONG prot)
@@ -370,6 +393,11 @@ static void load(void)
         if (!PV->pbm && PV->info.kind != KIND_EXEC && PV->info.kind != KIND_LIBRARY &&
             PV->info.kind != KIND_ARCHIVE && PV->info.kind != KIND_DISKIMAGE && PV->info.kind != KIND_IMAGE)
             load_text(PV->curpath);
+        if (PV->info.kind == KIND_ARCHIVE || PV->info.kind == KIND_DISKIMAGE) {
+            gui_busy(TRUE);
+            load_archive(PV->curpath, e->size);
+            gui_busy(FALSE);
+        }
     }
 show:
     redraw();

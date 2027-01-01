@@ -19,6 +19,7 @@
 #include <stdio.h>
 
 #include "zorro.h"
+#include "net.h"
 #include "archive.h"
 #include "update/unlha.h"
 #include "xad/xad_inline.h"
@@ -526,4 +527,123 @@ void arc_unmount_all(void)
             run_quiet(cmd);
             da_ours[u] = FALSE;
         }
+}
+
+/* ------------------------------------------------------------------ */
+/* the preview                                                         */
+
+#define SHOW_MS  1500           /* a long one: what was found until then */
+#define SHOW_XAD (2UL << 20)    /* bigger ones are not read by XAD for it */
+
+typedef struct {
+    ULONG files, drawers, packed, size;
+    BOOL  cut;                  /* there is more */
+    char *names;
+    ULONG n, len;
+} Sum;
+
+static ULONG plus(ULONG a, ULONG b)
+{
+    return a + b < a ? 0xFFFFFFFF : a + b;
+}
+
+static void count(Sum *s, const char *name, BOOL dir, ULONG packed, ULONG size)
+{
+    ULONG l = strlen(name);
+    if (l && name[l - 1] == '/')
+        dir = TRUE;
+    if (dir) {
+        s->drawers++;
+        return;
+    }
+    s->files++;
+    s->packed = plus(s->packed, packed);
+    s->size = plus(s->size, size);
+    if (l && s->n + l + 2 < s->len) {
+        memcpy(s->names + s->n, name, l);
+        s->n += l;
+        s->names[s->n++] = '\n';
+        s->names[s->n] = 0;
+    } else
+        s->len = s->n;          /* the first ones, without gaps */
+}
+
+BOOL arc_details(const char *path, ULONG size, char *out, ULONG len)
+{
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR oldwin = me->pr_WindowPtr;
+    char type[32] = "", a[24], b[24];
+    ULONG t = zmillis(), head = 200;
+    Sum s;
+    BPTR fh;
+    LhaEntry *e;
+
+    memset(&s, 0, sizeof(s));
+    if (len < head * 2 || !(e = AllocVec(sizeof(*e), MEMF_ANY)))
+        return FALSE;
+    s.names = out + head;       /* the head goes in front of them later */
+    s.len = len - head;
+    s.names[0] = 0;
+    me->pr_WindowPtr = (APTR)-1;
+    if ((fh = Open((STRPTR)path, MODE_OLDFILE))) {
+        long pos = 0;
+        ZipDir z;
+        memset(e, 0, sizeof(*e));
+        if (lha_entry(lha_rd, (void *)fh, 0, e) > 0) {
+            strcpy(type, "LhA");
+            while (lha_entry(lha_rd, (void *)fh, pos, e) > 0 && e->next > pos) {
+                count(&s, e->name, !strcmp(e->method, "-lhd-"), e->csize, e->osize);
+                pos = e->next;
+                if (zmillis() - t > SHOW_MS) {
+                    s.cut = (ULONG)pos + 1 < size;
+                    break;
+                }
+            }
+        } else if (size < 0x7FFFFFFF && zip_open(lha_rd, (void *)fh, size, &z)) {
+            unsigned long cs, os;
+            int latin;
+            strcpy(type, "Zip");
+            while (zip_next(&z, &pos, e->name, sizeof(e->name), &latin, &cs, &os)) {
+                if (!latin) {
+                    char l1[256];
+                    net_from_utf8(e->name, l1, sizeof(l1));
+                    strcpy(e->name, l1);
+                }
+                count(&s, e->name, FALSE, cs, os);
+            }
+            zip_close(&z);
+        }
+        Close(fh);
+    }
+    FreeVec(e);
+    if (!type[0] && size <= SHOW_XAD && arc_available()) {
+        LONG err;
+        ZArc *arc = arc_open(path, &err);
+        struct xadFileInfo *fi;
+        if (arc) {
+            xstrlcpy(type, arc->type[0] ? arc->type : "Archive", sizeof(type));
+            for (fi = arc_files(arc); fi; fi = fi->xfi_Next)
+                count(&s, fi->xfi_FileName ? (char *)fi->xfi_FileName : "?", (fi->xfi_Flags & XADFIF_DIRECTORY) != 0,
+                      fi->xfi_CrunchSize, fi->xfi_Size);
+            arc_close(arc);
+        }
+    }
+    me->pr_WindowPtr = oldwin;
+    if (!type[0])
+        return FALSE;
+    fmt_size(a, sizeof(a), s.size);
+    fmt_size(b, sizeof(b), size);
+    {
+        ULONG n = snprintf(out, head, "%s, %s%lu file%s\nUnpacked: %s%s\nPacked: %s", type, s.cut ? "more than " : "",
+                           (unsigned long)s.files, s.files == 1 ? "" : "s", s.cut ? "more than " : "", a, b);
+        /* (the packed bytes of a disk image say nothing) */
+        if (!s.cut && s.size && s.size != 0xFFFFFFFF && size < s.size)
+            n += size < s.size / 100 ? snprintf(out + n, head - n, " (under 1%%)") :
+                 snprintf(out + n, head - n, " (%lu%%)", (unsigned long)(size < 40000000 ? size * 100 / s.size : size / (s.size / 100)));
+        n += snprintf(out + n, head - n, "\n\n");
+        memmove(out + n, s.names, s.n + 1);
+        if (s.files && s.n == 0)
+            out[n] = 0;
+    }
+    return TRUE;
 }

@@ -34,6 +34,9 @@ LONG  arc_extract_entry(ZArc *a, struct xadFileInfo *fi, const char *out);
 BOOL  arc_extract_temp(ZArc *a, const char *inner, char *out, ULONG len);
 BOOL  arc_split(const char *vpath, char *arcpath, ULONG alen, char *inner, ULONG ilen);
 
+/* for the preview: what is in it, as text. FALSE: cannot be read */
+BOOL  arc_details(const char *path, ULONG size, char *out, ULONG len);
+
 BOOL  arc_is_mountable(const char *name);
 BOOL  arc_mount_image(const char *path, char *volpath, ULONG len);
 void  arc_unmount_all(void);

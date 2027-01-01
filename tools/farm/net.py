@@ -37,7 +37,7 @@ def tree(d):
             if not f.endswith((".uaem", ".info")): r[os.path.relpath(p + "/" + f, d)] = hashlib.md5(open(p + "/" + f, "rb").read()).hexdigest()[:8]
     return r
 def ram(a):
-    shutil.rmtree(a.work + "/chk", ignore_errors=True); a.do("Copy >NIL: RAM:z Work:chk ALL", t=60); return tree(a.work + "/chk")
+    n = "chk%d" % (time.time() * 10); a.do("Copy >NIL: RAM:z Work:%s ALL" % n, t=60); return tree(a.work + "/" + n)      # (a new one each time: the Amiga remembers a folder that was deleted here)
 def wait(a, t=30):
     for _ in range(t * 2):
         time.sleep(.5); r = a.rx("STATUS")

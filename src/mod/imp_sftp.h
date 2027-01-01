@@ -1,4 +1,7 @@
 /* what Zorro.sftp takes from Zorro, in the order of the table (modapi.h) */
+X(strrchr)
+X(conn_ssh)
+X(conn_key)
 X(__assert_func)
 X(__bcopz)
 X(calloc)

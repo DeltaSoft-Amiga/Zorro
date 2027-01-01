@@ -23,12 +23,13 @@
 
 #include "zorro.h"
 #include "net.h"
+#include "conn.h"
 
 #include <libssh2.h>
 #include <libssh2_sftp.h>
 
 #define KNOWN_HOSTS   "ENVARC:Zorro/known_hosts"
-#define KEYDIR        "ENVARC:Zorro/ssh/"
+#define KEYDIR        CONN_KEYS
 #define SFTP_TIMEOUT  30000         /* ms */
 #define CHUNK         32768
 #define EPOCH_DIFF    252460800     /* 1970-01-01 .. 1978-01-01 in seconds */
@@ -180,7 +181,27 @@ static LIBSSH2_USERAUTH_KBDINT_RESPONSE_FUNC(kbd_reply)
     }
 }
 
-static BOOL login(ZSftp *z, const ZUrl *u)
+/* a key file as the settings name it: an Amiga path, or the name of one in KEYDIR */
+static void key_path(const char *s, char *out, ULONG len)
+{
+    const char *f = strrchr(s, '/');
+    if (strchr(s, ':'))
+        xstrlcpy(out, s, len);
+    else
+        snprintf(out, len, KEYDIR "%s", f ? f + 1 : s);
+}
+
+static BOOL try_key(ZSftp *z, const ZUrl *u, const char *path)
+{
+    BPTR l = Lock((STRPTR)path, SHARED_LOCK);
+    if (!l)
+        return FALSE;
+    UnLock(l);
+    return !libssh2_userauth_publickey_fromfile_ex(z->ssh, u->user, strlen(u->user), NULL, path,
+                                                   z->pass[0] ? z->pass : NULL);
+}
+
+static BOOL login(ZSftp *z, const ZUrl *u, const ZUrl *as, const SshHost *h)
 {
     static const char *keys[] = { "id_ed25519", "id_ecdsa", "id_rsa" };
     const char *methods = libssh2_userauth_list(z->ssh, u->user, strlen(u->user));
@@ -189,18 +210,26 @@ static BOOL login(ZSftp *z, const ZUrl *u)
     if (!methods)
         return libssh2_userauth_authenticated(z->ssh);   /* "none" worked */
     DBG("auth methods: %s", methods);
-    if (strstr(methods, "publickey"))
-        for (i = 0; i < 3; i++) {
-            char path[64];
-            BPTR l;
-            snprintf(path, sizeof(path), KEYDIR "%s", keys[i]);
-            if (!(l = Lock((STRPTR)path, SHARED_LOCK)))
-                continue;
-            UnLock(l);
-            if (!libssh2_userauth_publickey_fromfile_ex(z->ssh, u->user, strlen(u->user),
-                                                        NULL, path, z->pass[0] ? z->pass : NULL))
+    if (strstr(methods, "publickey")) {
+        /* the ones that were chosen for this server, then the usual ones */
+        char name[108], path[160];
+        if (conn_key(as, name, sizeof(name))) {
+            key_path(name, path, sizeof(path));
+            if (try_key(z, u, path))
                 return TRUE;
         }
+        for (i = 0; i < h->nkeys; i++) {
+            key_path(h->key[i], path, sizeof(path));
+            if (try_key(z, u, path))
+                return TRUE;
+        }
+        for (i = 0; i < 3; i++) {
+            char path[64];
+            snprintf(path, sizeof(path), KEYDIR "%s", keys[i]);
+            if (try_key(z, u, path))
+                return TRUE;
+        }
+    }
     DBG("auth: password");
     if (strstr(methods, "password") &&
         !libssh2_userauth_password_ex(z->ssh, u->user, strlen(u->user), z->pass, strlen(z->pass), NULL))
@@ -216,6 +245,8 @@ static BOOL login(ZSftp *z, const ZUrl *u)
 ZSftp *sftp_open(ZUrl *u, char *err, ULONG errlen)
 {
     ZSftp *z;
+    ZUrl *as = u;
+    SshHost *h;
 
     if (!zssl_open(err, errlen))
         return NULL;
@@ -226,11 +257,24 @@ ZSftp *sftp_open(ZUrl *u, char *err, ULONG errlen)
         }
         ssh_ready = TRUE;
     }
-    if (!(z = AllocVec(sizeof(ZSftp), MEMF_ANY | MEMF_CLEAR))) {
+    /* the SSH settings may say another server, port and user for this name */
+    if (!(h = AllocVec(sizeof(*h) + sizeof(*u), MEMF_ANY)) ||
+        !(z = AllocVec(sizeof(ZSftp), MEMF_ANY | MEMF_CLEAR))) {
+        FreeVec(h);
         snprintf(err, errlen, "Not enough memory");
         return NULL;
     }
-    xstrlcpy(z->pass, u->pass, sizeof(z->pass));
+    if (conn_ssh(u, h)) {
+        ZUrl *to = (ZUrl *)(h + 1);
+        *to = *u;
+        memset(to->pass, 0, sizeof(to->pass));
+        if (h->host[0]) xstrlcpy(to->host, h->host, sizeof(to->host));
+        if (h->port && u->port == 22) to->port = h->port;
+        if (h->user[0] && !strcmp(u->user, "anonymous")) xstrlcpy(to->user, h->user, sizeof(to->user));
+        xstrlcpy(z->pass, u->pass, sizeof(z->pass));
+        u = to;
+    } else
+        xstrlcpy(z->pass, u->pass, sizeof(z->pass));
     if ((z->sock = net_connect(u->host, u->port, err, errlen)) < 0)
         goto fail;
     if (!(z->ssh = libssh2_session_init_ex(NULL, NULL, NULL, z))) {
@@ -253,7 +297,7 @@ ZSftp *sftp_open(ZUrl *u, char *err, ULONG errlen)
         goto fail;
     }
     DBG("ssh crypt %s", libssh2_session_methods(z->ssh, LIBSSH2_METHOD_CRYPT_CS));
-    if (!check_hostkey(z, u) || !login(z, u)) {
+    if (!check_hostkey(z, u) || !login(z, u, as, h)) {
         xstrlcpy(err, z->err, errlen);
         goto fail;
     }
@@ -263,8 +307,10 @@ ZSftp *sftp_open(ZUrl *u, char *err, ULONG errlen)
         xstrlcpy(err, z->err, errlen);
         goto fail;
     }
+    FreeVec(h);
     return z;
 fail:
+    FreeVec(h);
     sftp_close(z);
     return NULL;
 }

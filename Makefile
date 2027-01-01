@@ -16,7 +16,7 @@ LDFLAGS := -noixemul -s
 LIBS    := -lamiga
 ASFLAGS := -Fhunk -m$(CPU) -quiet -I$(PREFIX)/m68k-amigaos/ndk-include
 
-SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c netmod.c grid.c prefs.c virt.c desktop.c wbpatch.c theme.c dnd.c flist.c deps.c ctxmenu.c tabs.c search.c openwith.c wallpaper.c session.c palette.c tabbar.c toolbar.c thumbs.c find.c keep.c login.c lha.c programs.c utext.c unzip.c strfield.c
+SRCS := main.c gui.c pane.c dir.c places.c icons.c icons16.c util.c arexx.c fileops.c preview.c archive.c net.c netmod.c grid.c prefs.c virt.c desktop.c wbpatch.c theme.c dnd.c flist.c deps.c ctxmenu.c tabs.c search.c openwith.c wallpaper.c session.c palette.c tabbar.c toolbar.c thumbs.c find.c keep.c login.c lha.c programs.c utext.c unzip.c strfield.c conn.c sshcfg.c layout.c guidetext.c
 OBJS := $(addprefix build/,$(SRCS:.c=.o))
 ASMS := $(wildcard src/asm/*.s)
 AOBJS := $(patsubst src/asm/%.s,build/%.o,$(ASMS))
@@ -76,7 +76,7 @@ Zorro.smb: build/mod_smb.o build/smb.o build/libsmb2.a
 
 # four windows that are seldom opened. Zorro's variables are reached by their address (modmain.c)
 TOOLVARS := $(foreach v,zscr zdri zcur zjob zwaiting zhold zheld zprefs ztheme,'-D$(v)=(*imp_$(v))')
-TOOLOBJS := $(addprefix build/,rename.o sync.o wallwin.o themewin.o opswin.o)
+TOOLOBJS := $(addprefix build/,rename.o sync.o wallwin.o themewin.o opswin.o connwin.o)
 $(TOOLOBJS): CFLAGS += $(TOOLVARS)
 Zorro.tools: build/mod_tools.o $(TOOLOBJS)
 	$(CC) -nostdlib -nostartfiles -m$(CPU) -noixemul -s -o $@ $^ -lamiga -lgcc

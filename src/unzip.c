@@ -57,6 +57,25 @@ void zip_close(ZipDir *d)
     d->dir = 0;
 }
 
+int zip_next(const ZipDir *d, long *at, char *name, long len, int *latin, unsigned long *csize, unsigned long *osize)
+{
+    const unsigned char *p = d->dir + *at;
+    long nl, n;
+    if (!d->dir || *at + 46 > d->len || p[0] != 'P' || p[1] != 'K' || p[2] != 1 || p[3] != 2)
+        return 0;
+    nl = le16(p + 28);
+    if (*at + 46 + nl > d->len)
+        return 0;
+    for (n = 0; n < nl && n < len - 1; n++)
+        name[n] = p[46 + n] ? p[46 + n] : '?';
+    name[n] = 0;
+    *latin = !(le16(p + 8) & 0x800);
+    *csize = le32(p + 20);
+    *osize = le32(p + 24);
+    *at += 46 + nl + le16(p + 30) + le16(p + 32);
+    return 1;
+}
+
 int zip_find(LhaRead rd, void *h, ZipDir *d, long data, unsigned long csize, unsigned long osize, ZipEntry *e)
 {
     int round;

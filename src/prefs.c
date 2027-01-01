@@ -21,6 +21,8 @@ static void set_value(const char *k, const char *v)
     else if (!Stricmp((STRPTR)k, (STRPTR)"WindowTop"))    zprefs.y = n;
     else if (!Stricmp((STRPTR)k, (STRPTR)"WindowWidth"))  zprefs.w = n;
     else if (!Stricmp((STRPTR)k, (STRPTR)"WindowHeight")) zprefs.h = n;
+    else if (!Stricmp((STRPTR)k, (STRPTR)"ScreenWidth"))  zprefs.sw = n;
+    else if (!Stricmp((STRPTR)k, (STRPTR)"ScreenHeight")) zprefs.sh = n;
     else if (!Stricmp((STRPTR)k, (STRPTR)"Split"))        zprefs.split = n;
     else if (!Stricmp((STRPTR)k, (STRPTR)"Preview"))      zprefs.preview = n != 0;
     else if (!Stricmp((STRPTR)k, (STRPTR)"ShowIconFiles"))zprefs.showinfo = n != 0;
@@ -78,6 +80,8 @@ void prefs_save(void)
     n = put(out, n, sizeof(out), "WindowTop", -1, "", zprefs.y);
     n = put(out, n, sizeof(out), "WindowWidth", -1, "", zprefs.w);
     n = put(out, n, sizeof(out), "WindowHeight", -1, "", zprefs.h);
+    n = put(out, n, sizeof(out), "ScreenWidth", -1, "", zprefs.sw);
+    n = put(out, n, sizeof(out), "ScreenHeight", -1, "", zprefs.sh);
     n = put(out, n, sizeof(out), "Split", -1, "", zprefs.split);
     n = put(out, n, sizeof(out), "Preview", -1, "", zprefs.preview);
     n = put(out, n, sizeof(out), "ShowIconFiles", -1, "", zprefs.showinfo);

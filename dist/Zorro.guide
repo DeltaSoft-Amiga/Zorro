@@ -1,10 +1,10 @@
 @database Zorro.guide
-@$VER: Zorro.guide 1.83 (1.1.2027)
+@$VER: Zorro.guide 1.84 (1.1.2027)
 @author "Zorro"
 @wordwrap
 @node Main "Zorro"
 
-                    @{b}Zorro 1.83@{ub}
+                    @{b}Zorro 1.84@{ub}
   A modern file manager and desktop for AmigaOS 3.2
 
    @{" Introduction       " link Intro}
@@ -93,7 +93,7 @@ The toolbar has Back, Forward, Parent, System and Reload; on the right the split
 
 @{b}Drag and drop@{ub}: press on the selection and drag it (or drag any row sideways) out of the list (or any way in the icon view) and let them go over the other pane, a folder in either pane, a drive, folder or bookmark in Places, another Zorro window, a disk or drawer on the desktop, or a program's AppWindow. They are copied; hold Shift when you let go to move them. On a Trashcan they are always moved. The right mouse button cancels.
 
-@{b}Preview@{ub} (Ctrl+P) shows the details of the file under the cursor, pictures (through datatypes, scaled) and the start of text files.
+@{b}Preview@{ub} (Ctrl+P) shows the details of the file under the cursor, pictures (through datatypes, scaled), the start of text files, AmigaGuide files as plain text, and what is in an archive or a disk image: how many files, how big, and the first names.
 
 @{b}Tabs@{ub}: each pane can hold several folders as tabs. Ctrl+T (Project > New Tab) opens the current folder in a new tab, the middle button opens the folder under the pointer in a new tab behind the current one, and so does Open in New Tab in a folder's right-click menu. Click a tab to show it; Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+PgDn / Ctrl+PgUp) go to the next and previous tab. The gadget on a tab, Ctrl+W or Project > Close Tab close it; Ctrl+W on the last tab closes the window. The tab bar shows only while a pane has more than one tab (up to 12). Each tab keeps its own history, view and sort order; a server tab keeps its connection, so going back to it needs no new login. A tab shows its folder read afresh. Drag a tab to put it in another place; drop files on a tab to copy them to its folder (Shift moves them, as elsewhere). The middle button on a tab closes it.
 
@@ -307,11 +307,13 @@ Quitting Zorro while something runs or waits asks first.
 @node Network "FTP, SFTP and SMB"
 @{b}FTP, SFTP and SMB@{ub}
 
-Type an address in the location field or use Go/Connect to Server (Ctrl+K):
+Type an address in the location field or in the window of Go/Connect to Server (Ctrl+K):
 
   ftp://user@host/path       ftp://host  (anonymous)
   sftp://user@host:22/path
   smb://user@host/share/path smb://host/  (lists the shares)
+
+@{b}Saved connections:@{ub} in that window give an address a name and press Save; the next time choose it from the list (a double-click connects at once). Save again under the same name changes it, Delete takes it away. They are in ENVARC:Zorro/Servers, without passwords. An address with an SSH key is saved by itself when you connect, as the key belongs to it.
 
 Zorro asks for the user name and the password when they are needed, and keeps them in memory until it quits. Tick @{b}Save the name and password@{ub} and they are kept for the next time too: the server then opens without a question, also when the address has no name in it. They are saved only after the server has taken them. Servers can be bookmarked; the bookmark never has the password.
 
@@ -327,7 +329,9 @@ SMB speaks SMB 2 and 3 with NTLM logins, as Windows, Samba and NAS boxes do; the
 
 @{b}Links on SMB servers:@{ub} Samba shows a link to a folder as if it were that folder itself, and no program can tell it over SMB. Delete a folder that has such a link in it, and what the link leads to is deleted too. Over SFTP and FTP only the link goes.
 
-Keys: put id_ed25519, id_ecdsa or id_rsa (OpenSSH format) into ENVARC:Zorro/ssh/; the password you give is then used as the key's passphrase.
+@{b}SSH keys:@{ub} put id_ed25519, id_ecdsa or id_rsa (OpenSSH format) into ENVARC:Zorro/ssh/; the password you give is then used as the key's passphrase. Another key for one server: choose it in Connect to Server.
+
+@{b}SSH settings:@{ub} copy the file ~/.ssh/config of your other computer to ENVARC:Zorro/ssh/config and its names work here too: they are in the list of Connect to Server, and sftp://name/ is enough. Zorro reads Host (with * ? and !), HostName, User, Port and IdentityFile; of IdentityFile only the name counts, and the key has to be in ENVARC:Zorro/ssh/ (or it is a whole Amiga path). Everything else in it is ignored, also Match, Include and ProxyJump.
 
 Server times are shown in local time using the time zone of the Locale prefs. If that is not set, put the offset from UTC in minutes into ENV:Zorro/UTCOffset (for example 120 for Greece in winter).
 @endnode
@@ -419,6 +423,8 @@ Example:
 @{b}Settings@{ub}
 
 Zorro remembers its window, the split, the view of each pane, sorting, the preview panel and the last folders in ENVARC:Zorro/Zorro.prefs. Delete that file to start afresh. Settings are written to a new file that then takes the place of the old one, so a crash or a full disk never leaves half of them.
+
+The places of the windows are kept for each size of the screen (ENVARC:Zorro/Layouts): change the screen mode and Zorro opens as it was the last time on a screen like that, or, the first time, in the same proportions. This goes for the windows of Reopen Windows at Start too.
 
 On screens with less than 350 lines, such as 640x256, lists and Places use low rows.
 
@@ -769,6 +775,13 @@ What the installer changes: it copies Zorro and its programs to SYS:Utilities (a
 
 @node History "History"
 @{b}History@{ub}
+
+1.84 (1.1.2027)
+  - Connect to Server is a window with a list: connections can be saved with
+    a name, and with an SSH key of their own
+  - SFTP reads the settings of SSH: ENVARC:Zorro/ssh/config
+  - the places of the windows are kept for each size of the screen
+  - the preview shows AmigaGuide files, and what is in an archive
 
 1.83 (1.1.2027)
   - several file operations: what you start while one runs waits for its

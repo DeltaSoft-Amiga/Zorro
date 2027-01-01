@@ -42,6 +42,7 @@
 #include <proto/space.h>
 #include "desktop.h"
 #include "net.h"
+#include "conn.h"
 #include "icons16.h"
 #include "cmd.h"
 #include "fileops.h"
@@ -1100,6 +1101,7 @@ BOOL gui_open(BOOL show)
         return FALSE;
     zdri = GetScreenDrawInfo(zscr);
     DBG("screen locked");
+    layout_start();
     icons_init(zscr);
     DBG("icons ok");
     measure_columns();
@@ -2139,8 +2141,8 @@ BOOL gui_command(ULONG cmd)
     case CMD_OPENWB:     pane_open_wb(p); break;
     case CMD_LEAVEOUT:   fileops_leave_out(p); break;
     case CMD_CONNECT: {
-        static char url[ZPATH_MAX] = "ftp://";
-        if (gui_ask("Zorro - Connect to Server", "Address (ftp://, sftp:// or smb://user@host/path):", url, sizeof(url)) && url[6])
+        static char url[ZPATH_MAX];
+        if (conn_window(url, sizeof(url)))
             pane_go(p, url, TRUE);
         break;
     }
@@ -3576,4 +3578,5 @@ void gui_save_state(void)
             xstrlcpy(zprefs.path[i], p->path, sizeof(zprefs.path[i]));
     }
     prefs_save();
+    layout_save();
 }

@@ -1,5 +1,5 @@
-Zorro 1.83
-* File operations wait for each other: pause, order, cancel
-* Servers: a speed limit; broken connections are made again
-* A big download goes on where it stopped
-* ARexx: JOB PAUSE, CONTINUE, CANCEL, WAITING, LIMIT
+Zorro 1.84
+* Connect to Server: saved connections, SSH keys of their own
+* SFTP reads the names and settings of an SSH config file
+* Windows: their places are kept for each screen size
+* Preview: AmigaGuide files and the contents of archives
