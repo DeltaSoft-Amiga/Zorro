@@ -147,11 +147,12 @@ def gui(a):
             if q: a.click(q[0]["x"] + 40, q[0]["y"] + q[0]["h"] - (19 if "go?" in q[0]["t"] else 12))
             time.sleep(3); a.shot(p + "4%d.png" % k)
     r.append("iGame %s AmiPart %s" % (len(tree(a, "Tools/iGame")), len(tree(a, "Tools/AmiPart")))); return "\n   ".join(r)
+T0 = time.time()
 def live(a):
     """the real GitHub: our list has old versions (and a sum of nothing), so what comes is what their repositories say"""
     prep(a); n = a.work + "/net/"; t = cat().split(b"signature ")[0]; r = []; [os.remove(n + f) for f in os.listdir(n) if f != "catalogue"]
     o = re.sub(rb"(part amipart )1\.0 (\d+) [0-9a-f]{64}", rb"\g<1>0.9 \2 " + b"0" * 64, t); o = re.sub(rb"(part igame )3\.0\.0 (\d+) [0-9a-f]{64}", rb"\g<1>2.9 \2 " + b"0" * 64, o); open(n + "catalogue", "wb").write(sign(o))
-    r += [zu(a, "PART amipart", 200)[-250:], same(a, "Tools/AmiPart", expect(EX + AP, "AmiPart")), zu(a, "PART igame", 300)[-420:], same(a, "Tools/iGame", expect(EX + IG, "iGame", "040")), str(len(tree(a, "Libs/mui")))]
+    r += [zu(a, "PART amipart", 200)[-250:], same(a, "Tools/AmiPart", expect(EX + AP, "AmiPart")), zu(a, "PART igame", 1300 if REAL else 300)[-420:] + " %d s" % (time.time() - T0), same(a, "Tools/iGame", expect(EX + IG, "iGame", "040")), str(len(tree(a, "Libs/mui")))]
     open(n + "catalogue", "wb").write(sign(t.replace(b"ChuckyGang/AmiPart AmiPart-", b"ChuckyGang/AmiPartNo AmiPart-").replace(b"serial 5", b"serial 6"))); a.do("Delete >NIL: SYS:Tools/AmiPart ALL QUIET"); r += ["no such repository, the signed one comes: " + zu(a, "PART amipart", 200)[-250:], same(a, "Tools/AmiPart", expect(EX + AP, "AmiPart")), "left %s" % left(a)]
     return "\n   ".join(r)
 def mk():
