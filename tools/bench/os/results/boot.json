@@ -1,0 +1,924 @@
+[
+ {
+  "name": "32-wb",
+  "agent": 3.72,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 47.2",
+   "Kickstart 40.68, Workbench 47.2"
+  ],
+  "marks": {
+   "ver": [
+    2.05,
+    2.57
+   ],
+   "s0": [
+    2.05,
+    2.56
+   ],
+   "s1": [
+    3.7
+   ],
+   "ready": [
+    3.9
+   ]
+  },
+  "still": 4.28,
+  "nchanges": 6,
+  "load": 2.701171875
+ },
+ {
+  "name": "32-wb",
+  "agent": 3.72,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 47.2",
+   "Kickstart 40.68, Workbench 47.2"
+  ],
+  "marks": {
+   "ver": [
+    2.04,
+    2.56
+   ],
+   "s0": [
+    2.04,
+    2.56
+   ],
+   "s1": [
+    3.69
+   ],
+   "ready": [
+    3.89
+   ]
+  },
+  "still": 4.33,
+  "nchanges": 6,
+  "load": 2.66748046875
+ },
+ {
+  "name": "32-wb",
+  "agent": 3.73,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 47.2",
+   "Kickstart 40.68, Workbench 47.2"
+  ],
+  "marks": {
+   "ver": [
+    2.03,
+    2.55
+   ],
+   "s0": [
+    2.03,
+    2.55
+   ],
+   "s1": [
+    3.68
+   ],
+   "ready": [
+    3.89
+   ]
+  },
+  "still": 4.33,
+  "nchanges": 6,
+  "load": 2.71923828125
+ },
+ {
+  "name": "32-wb",
+  "agent": 3.72,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 47.2",
+   "Kickstart 40.68, Workbench 47.2"
+  ],
+  "marks": {
+   "ver": [
+    2.05,
+    2.57
+   ],
+   "s0": [
+    2.05,
+    2.56
+   ],
+   "s1": [
+    3.7
+   ],
+   "ready": [
+    3.95
+   ]
+  },
+  "still": 4.39,
+  "nchanges": 6,
+  "load": 2.732421875
+ },
+ {
+  "name": "32-wb",
+  "agent": 3.71,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 47.2",
+   "Kickstart 40.68, Workbench 47.2"
+  ],
+  "marks": {
+   "ver": [
+    2.01,
+    2.53
+   ],
+   "s0": [
+    2.01,
+    2.52
+   ],
+   "s1": [
+    3.66
+   ],
+   "ready": [
+    3.86
+   ]
+  },
+  "still": 4.27,
+  "nchanges": 5,
+  "load": 2.693359375
+ },
+ {
+  "name": "32-zorro",
+  "agent": 3.7,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 47.2",
+   "Kickstart 40.68, Workbench 47.2"
+  ],
+  "marks": {
+   "ver": [
+    2.02,
+    2.54
+   ],
+   "s0": [
+    2.02,
+    2.54
+   ],
+   "s1": [
+    3.67
+   ],
+   "ready": [
+    3.96
+   ]
+  },
+  "still": 6.74,
+  "nchanges": 10,
+  "load": 2.6669921875
+ },
+ {
+  "name": "32-zorro",
+  "agent": 3.69,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 47.2",
+   "Kickstart 40.68, Workbench 47.2"
+  ],
+  "marks": {
+   "ver": [
+    2.02,
+    2.54
+   ],
+   "s0": [
+    2.02,
+    2.53
+   ],
+   "s1": [
+    3.67
+   ],
+   "ready": [
+    3.95
+   ]
+  },
+  "still": 6.74,
+  "nchanges": 9,
+  "load": 2.53125
+ },
+ {
+  "name": "32-zorro",
+  "agent": 3.73,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 47.2",
+   "Kickstart 40.68, Workbench 47.2"
+  ],
+  "marks": {
+   "ver": [
+    2.02,
+    2.04,
+    2.55
+   ],
+   "s0": [
+    2.04,
+    2.55
+   ],
+   "s1": [
+    3.69
+   ],
+   "ready": [
+    3.98
+   ]
+  },
+  "still": 6.72,
+  "nchanges": 9,
+  "load": 2.548828125
+ },
+ {
+  "name": "32-zorro",
+  "agent": 3.72,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 47.2",
+   "Kickstart 40.68, Workbench 47.2"
+  ],
+  "marks": {
+   "ver": [
+    2.05,
+    2.56
+   ],
+   "s0": [
+    2.04,
+    2.56
+   ],
+   "s1": [
+    3.7
+   ],
+   "ready": [
+    4.0
+   ]
+  },
+  "still": 6.67,
+  "nchanges": 9,
+  "load": 2.54443359375
+ },
+ {
+  "name": "32-zorro",
+  "agent": 3.74,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 47.2",
+   "Kickstart 40.68, Workbench 47.2"
+  ],
+  "marks": {
+   "ver": [
+    2.02,
+    2.53
+   ],
+   "s0": [
+    2.02,
+    2.53
+   ],
+   "s1": [
+    3.69
+   ],
+   "ready": [
+    3.97
+   ]
+  },
+  "still": 6.66,
+  "nchanges": 10,
+  "load": 2.4296875
+ },
+ {
+  "name": "39-wb",
+  "agent": 6.31,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 45.1",
+   "Kickstart 40.68, Workbench 45.1"
+  ],
+  "marks": {
+   "ver": [
+    2.07,
+    5.68
+   ],
+   "s0": [
+    2.07,
+    5.68
+   ],
+   "s1": [
+    6.29
+   ],
+   "ready": [
+    6.46
+   ]
+  },
+  "still": 6.54,
+  "nchanges": 5,
+  "load": 2.9326171875
+ },
+ {
+  "name": "39-wb",
+  "agent": 6.29,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 45.1",
+   "Kickstart 40.68, Workbench 45.1"
+  ],
+  "marks": {
+   "ver": [
+    2.05,
+    5.66
+   ],
+   "s0": [
+    2.05,
+    5.66
+   ],
+   "s1": [
+    6.27
+   ],
+   "ready": [
+    6.44
+   ]
+  },
+  "still": 6.46,
+  "nchanges": 5,
+  "load": 2.87451171875
+ },
+ {
+  "name": "39-wb",
+  "agent": 6.35,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 45.1",
+   "Kickstart 40.68, Workbench 45.1"
+  ],
+  "marks": {
+   "ver": [
+    2.1,
+    5.71
+   ],
+   "s0": [
+    2.1,
+    5.71
+   ],
+   "s1": [
+    6.32
+   ],
+   "ready": [
+    6.49
+   ]
+  },
+  "still": 6.57,
+  "nchanges": 5,
+  "load": 2.9609375
+ },
+ {
+  "name": "39-wb",
+  "agent": 6.31,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 45.1",
+   "Kickstart 40.68, Workbench 45.1"
+  ],
+  "marks": {
+   "ver": [
+    2.06,
+    5.68
+   ],
+   "s0": [
+    2.06,
+    5.67
+   ],
+   "s1": [
+    6.28
+   ],
+   "ready": [
+    6.45
+   ]
+  },
+  "still": 6.47,
+  "nchanges": 5,
+  "load": 2.982421875
+ },
+ {
+  "name": "39-wb",
+  "agent": 6.35,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 45.1",
+   "Kickstart 40.68, Workbench 45.1"
+  ],
+  "marks": {
+   "ver": [
+    2.12,
+    5.73
+   ],
+   "s0": [
+    2.11,
+    5.73
+   ],
+   "s1": [
+    6.34
+   ],
+   "ready": [
+    6.51
+   ]
+  },
+  "still": 6.54,
+  "nchanges": 5,
+  "load": 2.83203125
+ },
+ {
+  "name": "39-zorro",
+  "agent": 6.33,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 45.1",
+   "Kickstart 40.68, Workbench 45.1"
+  ],
+  "marks": {
+   "ver": [
+    2.06,
+    5.67
+   ],
+   "s0": [
+    2.06,
+    5.67
+   ],
+   "s1": [
+    6.28
+   ],
+   "ready": [
+    7.38
+   ]
+  },
+  "still": 9.89,
+  "nchanges": 11,
+  "load": 2.94140625
+ },
+ {
+  "name": "39-zorro",
+  "agent": 6.29,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 45.1",
+   "Kickstart 40.68, Workbench 45.1"
+  ],
+  "marks": {
+   "ver": [
+    2.06,
+    5.67
+   ],
+   "s0": [
+    2.06,
+    5.67
+   ],
+   "s1": [
+    6.28
+   ],
+   "ready": [
+    7.42
+   ]
+  },
+  "still": 9.92,
+  "nchanges": 11,
+  "load": 3.4658203125
+ },
+ {
+  "name": "39-zorro",
+  "agent": 6.31,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 45.1",
+   "Kickstart 40.68, Workbench 45.1"
+  ],
+  "marks": {
+   "ver": [
+    2.07,
+    5.68
+   ],
+   "s0": [
+    2.07,
+    5.68
+   ],
+   "s1": [
+    6.29
+   ],
+   "ready": [
+    7.43
+   ]
+  },
+  "still": 9.91,
+  "nchanges": 11,
+  "load": 3.509765625
+ },
+ {
+  "name": "39-zorro",
+  "agent": 6.29,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 45.1",
+   "Kickstart 40.68, Workbench 45.1"
+  ],
+  "marks": {
+   "ver": [
+    2.05,
+    5.66
+   ],
+   "s0": [
+    2.05,
+    5.66
+   ],
+   "s1": [
+    6.27
+   ],
+   "ready": [
+    7.41
+   ]
+  },
+  "still": 9.86,
+  "nchanges": 12,
+  "load": 3.46875
+ },
+ {
+  "name": "39-zorro",
+  "agent": 6.27,
+  "s0runs": 2,
+  "ver": [
+   "Kickstart 40.68, Workbench 45.1",
+   "Kickstart 40.68, Workbench 45.1"
+  ],
+  "marks": {
+   "s0": [
+    2.03,
+    5.65
+   ],
+   "ver": [
+    2.03,
+    5.65
+   ],
+   "s1": [
+    6.25
+   ],
+   "ready": [
+    7.39
+   ]
+  },
+  "still": 9.89,
+  "nchanges": 11,
+  "load": 3.9501953125
+ },
+ {
+  "name": "caf-wb",
+  "agent": 3.03,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.11
+   ],
+   "s0": [
+    2.11
+   ],
+   "s1": [
+    3.04
+   ],
+   "ready": [
+    3.24
+   ]
+  },
+  "still": 4.26,
+  "nchanges": 6,
+  "load": 2.24853515625
+ },
+ {
+  "name": "caf-wb",
+  "agent": 3.01,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.09
+   ],
+   "s0": [
+    2.09
+   ],
+   "s1": [
+    3.02
+   ],
+   "ready": [
+    3.29
+   ]
+  },
+  "still": 4.21,
+  "nchanges": 7,
+  "load": 2.52490234375
+ },
+ {
+  "name": "caf-wb",
+  "agent": 3.07,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.15
+   ],
+   "s0": [
+    2.14
+   ],
+   "s1": [
+    3.08
+   ],
+   "ready": [
+    3.25,
+    3.3
+   ]
+  },
+  "still": 4.28,
+  "nchanges": 7,
+  "load": 2.48828125
+ },
+ {
+  "name": "caf-wb",
+  "agent": 2.99,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.07
+   ],
+   "s0": [
+    2.07
+   ],
+   "s1": [
+    3.0
+   ],
+   "ready": [
+    3.22
+   ]
+  },
+  "still": 4.2,
+  "nchanges": 8,
+  "load": 2.560546875
+ },
+ {
+  "name": "caf-wb",
+  "agent": 3.03,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.1
+   ],
+   "s0": [
+    2.09
+   ],
+   "s1": [
+    3.03
+   ],
+   "ready": [
+    3.21
+   ]
+  },
+  "still": 4.2,
+  "nchanges": 6,
+  "load": 2.5966796875
+ },
+ {
+  "name": "caf-magellan",
+  "agent": 2.98,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.12
+   ],
+   "s0": [
+    2.11
+   ],
+   "ready": [
+    3.33
+   ]
+  },
+  "still": 4.52,
+  "nchanges": 9,
+  "load": 1.8603515625
+ },
+ {
+  "name": "caf-magellan",
+  "agent": 2.97,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.1
+   ],
+   "s0": [
+    2.1
+   ],
+   "ready": [
+    3.22
+   ]
+  },
+  "still": 4.83,
+  "nchanges": 9,
+  "load": 1.96240234375
+ },
+ {
+  "name": "caf-magellan",
+  "agent": 2.93,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.08
+   ],
+   "s0": [
+    2.08
+   ],
+   "ready": [
+    3.19
+   ]
+  },
+  "still": 4.52,
+  "nchanges": 8,
+  "load": 2.125
+ },
+ {
+  "name": "caf-magellan",
+  "agent": 2.95,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.11
+   ],
+   "s0": [
+    2.1
+   ],
+   "ready": [
+    3.32
+   ]
+  },
+  "still": 4.73,
+  "nchanges": 9,
+  "load": 2.306640625
+ },
+ {
+  "name": "caf-magellan",
+  "agent": 3.05,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.19
+   ],
+   "s0": [
+    2.19
+   ],
+   "ready": [
+    3.3
+   ]
+  },
+  "still": 4.78,
+  "nchanges": 9,
+  "load": 2.31201171875
+ },
+ {
+  "name": "caf-zorro",
+  "agent": 3.05,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.13
+   ],
+   "s0": [
+    2.13
+   ],
+   "s1": [
+    3.06
+   ],
+   "ready": [
+    3.53
+   ]
+  },
+  "still": 4.98,
+  "nchanges": 8,
+  "load": 2.11865234375
+ },
+ {
+  "name": "caf-zorro",
+  "agent": 3.05,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.12
+   ],
+   "s0": [
+    2.12
+   ],
+   "s1": [
+    3.06
+   ],
+   "ready": [
+    3.51
+   ]
+  },
+  "still": 4.94,
+  "nchanges": 7,
+  "load": 2.1044921875
+ },
+ {
+  "name": "caf-zorro",
+  "agent": 3.01,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.08
+   ],
+   "s0": [
+    2.08
+   ],
+   "s1": [
+    3.01
+   ],
+   "ready": [
+    3.48
+   ]
+  },
+  "still": 4.92,
+  "nchanges": 8,
+  "load": 2.32861328125
+ },
+ {
+  "name": "caf-zorro",
+  "agent": 3.07,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.14
+   ],
+   "s0": [
+    2.14
+   ],
+   "s1": [
+    3.08
+   ],
+   "ready": [
+    3.53
+   ]
+  },
+  "still": 4.94,
+  "nchanges": 8,
+  "load": 2.4033203125
+ },
+ {
+  "name": "caf-zorro",
+  "agent": 3.03,
+  "s0runs": 1,
+  "ver": [
+   "Kickstart 45.57, Workbench 45.3"
+  ],
+  "marks": {
+   "ver": [
+    2.1
+   ],
+   "s0": [
+    2.1
+   ],
+   "s1": [
+    3.03
+   ],
+   "ready": [
+    3.5
+   ]
+  },
+  "still": 4.93,
+  "nchanges": 7,
+  "load": 2.4677734375
+ }
+]
